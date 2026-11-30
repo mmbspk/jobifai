@@ -15,10 +15,61 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/user/jobifai/internal/config"
 	"github.com/user/jobifai/internal/domain"
+	"github.com/user/jobifai/internal/recovery"
 )
 
 func legacySubmitFrameHTML(which string) string {
 	return fmt.Sprintf(`<!doctype html><html><body><div class="jobs-easy-apply-modal" role="dialog" aria-label="Easy Apply"><h2>Apply to Acme Works</h2><button id="frame-submit" type="button">Submit application</button></div><script>document.getElementById('frame-submit').onclick=event=>{if(!event.isTrusted)return;parent.postMessage({fixture:'legacy-native-iframe',which:%q,trusted:event.isTrusted},'*');};</script></body></html>`, which)
+}
+
+func TestAdaptiveNativeSubmit_UnrelatedFrameCannotBorrowParentIdentity(t *testing.T) {
+	const id = "82346712"
+	job := linkedInJob{ID: id, URL: "https://www.linkedin.com/jobs/view/" + id, Title: "Coordinator", Company: "Acme Works"}
+	database := openMappingDB(t)
+	ac := newAttemptContext("frame-ownership-fixture", "linkedin", id, job.URL, job.Title, job.Company, "fixture", "frame-ownership-run")
+	beginAttempt(database, ac)
+	br := workerFixtureBrowser(t, func(raw string) string {
+		parsed, _ := url.Parse(raw)
+		if strings.HasPrefix(parsed.Path, "/fixture-review/") {
+			return legacySubmitFrameHTML(strings.TrimPrefix(parsed.Path, "/fixture-review/"))
+		}
+		return legacySubmitFrameParentHTML(id, true)
+	})
+	parent := navigateAndWait(t, br, job.URL)
+	_, err := parent.Eval(`()=>{const frame=document.getElementById('unrelated-apply-frame');frame.style.position='fixed';frame.style.left='20px';frame.style.top='350px';}`)
+	require.NoError(t, err)
+	result, err := resolveLinkedInJob(parent, id, true, job)
+	require.NoError(t, err)
+	require.Equal(t, "clicked", result.Action)
+	owned, err := parent.Element("#owned-apply-frame")
+	require.NoError(t, err)
+	active, err := owned.Frame()
+	require.NoError(t, err)
+	require.NoError(t, active.Timeout(5*time.Second).WaitLoad())
+	unrelated, err := parent.Element("#unrelated-apply-frame")
+	require.NoError(t, err)
+	foreign, err := unrelated.Frame()
+	require.NoError(t, err)
+	ready, err := foreign.Eval(jsLinkedInAdaptiveSubmit, false)
+	require.NoError(t, err)
+	require.True(t, ready.Value.Bool(), "unrelated frame intentionally mimics native review controls")
+	b := New(Config{DB: database, UserID: ac.UserID, Platform: domain.PlatformLinkedIn, Profile: basicProfile()})
+	lazy := &lazyDocGen{b: b, job: job, attemptID: ac.AttemptID, ctx: t.Context()}
+	filler := linkedInRodFiller{page: foreign, identityPage: parent, bot: b, lazy: lazy, beforeClick: b.formRecoveryGuard(parent, lazy, nil)}
+	calls := 0
+	err = filler.ClickSubmitWithIntent(t.Context(), func() error {
+		calls++
+		return (&SubmitGuard{DB: database, AttemptID: ac.AttemptID, UserID: ac.UserID}).PersistIntent()
+	})
+	require.Error(t, err)
+	require.Equal(t, recovery.InvalidScope, recovery.ErrorCode(err))
+	require.Zero(t, calls, "unrelated frame is rejected before persisting intent")
+	var stage string
+	require.NoError(t, database.QueryRow("SELECT stage FROM apply_attempts WHERE id=?", ac.AttemptID).Scan(&stage))
+	require.NotEqual(t, "submit_dispatch", stage)
+	submitted, err := parent.Eval(`()=>window.ownedSubmits+window.unrelatedSubmits`)
+	require.NoError(t, err)
+	require.Zero(t, submitted.Value.Int())
 }
 
 func legacySubmitFrameParentHTML(id string, unrelated bool) string {

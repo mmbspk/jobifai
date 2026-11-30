@@ -28,6 +28,7 @@ import (
 	"github.com/go-rod/rod"
 	"github.com/rs/zerolog/log"
 	"github.com/user/jobifai/internal/domain"
+	"github.com/user/jobifai/internal/recovery"
 )
 
 // errShadowBrowserAction is returned when shadow-mode code attempts a browser
@@ -622,6 +623,18 @@ func (f *linkedInRodFiller) ClickSubmitWithIntent(ctx context.Context, persistIn
 			identityPage := f.identityPage
 			if identityPage == nil {
 				identityPage = f.page
+			}
+			if f.page.IsIframe() && f.identityPage != nil {
+				owned, verifyFrame, err := f.bot.legacyLinkedInSubmitPage(ctx, identityPage, f.lazy.job)
+				if err != nil {
+					return err
+				}
+				if owned.TargetID != f.page.TargetID || owned.FrameID != f.page.FrameID {
+					return recovery.Fail(recovery.InvalidScope, nil)
+				}
+				if err := verifyFrame(ctx); err != nil {
+					return err
+				}
 			}
 			r, err := resolveLinkedInJob(identityPage.Context(ctx), linkedInExpectedID(f.lazy.job.URL), false, f.lazy.job)
 			if err != nil {
