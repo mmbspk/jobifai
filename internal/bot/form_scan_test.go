@@ -982,7 +982,7 @@ document.getElementById('upload-btn').addEventListener('click', function() {
 // fires (no label, not required) → field dropped. After Fix A: lbl resolved → returned.
 func TestJsScanFields_TextInput_AriaLabelledBy_Detected(t *testing.T) {
 	const html = `<!DOCTYPE html><html><body>
-<div role="dialog">
+<div role="dialog" class="jobs-easy-apply-modal">
   <span id="loc-q">Current location</span>
   <input id="location" type="text" aria-labelledby="loc-q" style="display:block;width:200px;height:40px">
 </div>
@@ -998,7 +998,7 @@ func TestJsScanFields_TextInput_AriaLabelledBy_Detected(t *testing.T) {
 // the attribute value. Before Fix A: exclusion gate fires → field dropped.
 func TestJsScanFields_TextInput_AriaLabel_Detected(t *testing.T) {
 	const html = `<!DOCTYPE html><html><body>
-<div role="dialog">
+<div role="dialog" class="jobs-easy-apply-modal">
   <input id="yoe" type="text" aria-label="Years of experience" style="display:block;width:200px;height:40px">
 </div>
 </body></html>`
@@ -1012,7 +1012,7 @@ func TestJsScanFields_TextInput_AriaLabel_Detected(t *testing.T) {
 // multi-ID aria-labelledby joins all referenced elements' text with a space.
 func TestJsScanFields_TextInput_AriaLabelledBy_MultiID_Detected(t *testing.T) {
 	const html = `<!DOCTYPE html><html><body>
-<div role="dialog">
+<div role="dialog" class="jobs-easy-apply-modal">
   <span id="part1">Earliest</span>
   <span id="part2">start date</span>
   <input id="startdate" type="text" aria-labelledby="part1 part2" style="display:block;width:200px;height:40px">
@@ -1031,7 +1031,7 @@ func TestJsScanFields_TextInput_AriaLabelledBy_MultiID_Detected(t *testing.T) {
 // label is indistinguishable from no label for accessibility purposes.
 func TestJsScanFields_TextInput_AriaLabelledBy_EmptyTarget_Skipped(t *testing.T) {
 	const html = `<!DOCTYPE html><html><body>
-<div role="dialog">
+<div role="dialog" class="jobs-easy-apply-modal">
   <span id="loc-label">   </span>
   <input id="location" type="text" aria-labelledby="loc-label" style="display:block;width:200px;height:40px">
 </div>
@@ -1046,7 +1046,7 @@ func TestJsScanFields_TextInput_AriaLabelledBy_EmptyTarget_Skipped(t *testing.T)
 // gate drops the field.
 func TestJsScanFields_TextInput_AriaLabelledBy_MissingRef_Skipped(t *testing.T) {
 	const html = `<!DOCTYPE html><html><body>
-<div role="dialog">
+<div role="dialog" class="jobs-easy-apply-modal">
   <input id="q" type="text" aria-labelledby="nonexistent-xyz" style="display:block;width:200px;height:40px">
 </div>
 </body></html>`
@@ -1061,7 +1061,7 @@ func TestJsScanFields_TextInput_AriaLabelledBy_MissingRef_Skipped(t *testing.T) 
 // An empty reference must not block a valid aria-label on the same element.
 func TestJsScanFields_TextInput_AriaLabelledBy_EmptyTarget_FallsBackToAriaLabel(t *testing.T) {
 	const html = `<!DOCTYPE html><html><body>
-<div role="dialog">
+<div role="dialog" class="jobs-easy-apply-modal">
   <span id="loc-label">   </span>
   <input id="location" type="text" aria-labelledby="loc-label" aria-label="Current location"
          style="display:block;width:200px;height:40px">

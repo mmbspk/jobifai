@@ -13,6 +13,7 @@ import (
 	"github.com/rs/zerolog/log"
 	"github.com/user/jobifai/internal/domain"
 	"github.com/user/jobifai/internal/llm"
+	"github.com/user/jobifai/internal/recovery"
 )
 
 const keyApplyEngineConfig = "apply_engine_config"
@@ -27,6 +28,9 @@ func (m *Manager) configureApplyEngine(cfg *Config, client *llm.Client) {
 		cfg.EnableExternalATS = loadEngineConfig(m.cfgStore).ExternalATSEnabled
 	}
 	cfg.AdaptiveMapping = &DBMappingStore{DB: m.db, UserID: cfg.UserID}
+	if m.db != nil {
+		cfg.RecoveryStore = &recovery.DBStore{DB: m.db}
+	}
 	if client != nil {
 		adapter := NewLLMFormInterpreter(client)
 		adapter.learning = m.formLearning
@@ -34,12 +38,29 @@ func (m *Manager) configureApplyEngine(cfg *Config, client *llm.Client) {
 		settingsHash := sha256.Sum256(settings)
 		adapter.scope = fmt.Sprintf("%s\x00%s\x00%s\x00%x", cfg.UserID, client.ProviderName(), client.ModelName(), settingsHash)
 		cfg.AdaptiveLLM = adapter
+		operationalSettings := cfg.Settings
+		cfg.RecoveryModel = &automationRecoveryModel{client: func(stage recovery.Stage) (*llm.Client, error) {
+			if stage == recovery.Search {
+				return m.taskClient(client, operationalSettings, domain.TaskJobPageReading)
+			}
+			return client, nil
+		}}
 	}
 }
 
 // applyAttempt is the only engine dispatch used by batch, queue and direct apply.
 // The pinned attempt selects the executor; a rollback never switches executors.
 func (b *Bot) applyAttempt(ctx context.Context, page *rod.Page, lazy *lazyDocGen, ac *AttemptContext) error {
+	ctx = recovery.WithBudget(ctx, 60, 80)
+	if b.cfg.Platform == domain.PlatformLinkedIn && page != nil {
+		if err := clearLinkedInApplyScope(ctx, page); err != nil {
+			return err
+		}
+		defer func() { _ = clearLinkedInApplyScope(context.WithoutCancel(ctx), page) }()
+	}
+	if lazy != nil {
+		ctx = withFormRecovery(ctx, lazy.job, b.formRecoveryGuard(page, lazy, ac))
+	}
 	if lazy != nil {
 		lazy.answerProfileDigest = ""
 	}

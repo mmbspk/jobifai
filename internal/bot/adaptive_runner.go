@@ -189,7 +189,7 @@ func (b *Bot) adaptiveEasyApply(ctx context.Context, page *rod.Page, lazy *lazyD
 		}
 		return nil
 	}
-	filler := &linkedInRodFiller{page: activePage, bot: b, lazy: lazy, beforeClick: se.BeforeSideEffect}
+	filler := &linkedInRodFiller{page: activePage, identityPage: page, bot: b, lazy: lazy, beforeClick: se.BeforeSideEffect}
 	defer func() {
 		if retErr != nil {
 			if dir := saveAdaptiveDiagnostic(filler.page, "linkedin"); dir != "" {
@@ -264,11 +264,11 @@ func (b *Bot) adaptiveEasyApply(ctx context.Context, page *rod.Page, lazy *lazyD
 		if reviewErr != nil {
 			return reviewErr
 		}
-		se.AfterFieldFill = b.answerFillRecorder(reviewIDs)
+		se.AfterFieldFill = b.recoveredAnswerFillRecorder(filler.page, fields, reviewIDs)
 		result, err := se.ExecuteStep(ctx, snap, interp, filler)
 		verifiedRefs := writeVerifiedFilledStep(ctx, b.cfg.AdaptiveMapping, snap, interp, result)
 		invalidateFailedMappings(ctx, b.cfg.AdaptiveMapping, snap, interp, result)
-		if errors.Is(err, errAdaptiveStepUnchanged) && rescannedSteps[stepIdx] < se.Bounds.MaxFillAttempts && !interpretationUploads(interp) {
+		if adaptiveRecoveryCanRescan(err, result) && rescannedSteps[stepIdx] < se.Bounds.MaxFillAttempts && !interpretationUploads(interp) {
 			fresh, freshPage, changed, scanErr := b.newAdaptiveControls(ctx, page, snap, lazy.job)
 			if scanErr != nil {
 				return fmt.Errorf("adaptive: changed form could not be bound: %w", scanErr)
@@ -460,6 +460,10 @@ func (b *Bot) scanAdaptiveStep(ctx context.Context, page *rod.Page) ([]formField
 			}
 			continue
 		}
+		fields, err = b.recoverCurrentForm(ctx, p, fields)
+		if err != nil {
+			return nil, nil, err
+		}
 		if len(fields) > 0 {
 			if err := b.prepareLinkedInScannedFields(ctx, p, fields); err != nil {
 				return nil, nil, err
@@ -531,6 +535,7 @@ func writeConfirmedStep(ctx context.Context, store MappingReadWriter, snap StepS
 // existing Rod-based JS helpers (jsFillByQuestionAnswer, jsClickApplyNavigation).
 type linkedInRodFiller struct {
 	page             *rod.Page
+	identityPage     *rod.Page
 	bot              *Bot
 	lazy             *lazyDocGen
 	previousProgress int
@@ -614,7 +619,11 @@ func (f *linkedInRodFiller) ClickSubmitWithIntent(ctx context.Context, persistIn
 			}
 		}
 		if f.lazy != nil {
-			r, err := resolveLinkedInJob(f.page.Context(ctx), linkedInExpectedID(f.lazy.job.URL), false, f.lazy.job)
+			identityPage := f.identityPage
+			if identityPage == nil {
+				identityPage = f.page
+			}
+			r, err := resolveLinkedInJob(identityPage.Context(ctx), linkedInExpectedID(f.lazy.job.URL), false, f.lazy.job)
 			if err != nil {
 				return err
 			}
@@ -633,9 +642,10 @@ func (f *linkedInRodFiller) ClickSubmitWithIntent(ctx context.Context, persistIn
 	}, persistIntent)
 }
 
-const jsLinkedInAdaptiveSubmit = `(element)=>{` + jsLinkedInApplyContainerFn + `
+const jsLinkedInAdaptiveSubmit = `(element,ownDocumentOnly=false)=>{` + jsLinkedInApplyContainerFn + `
  const scope=resolveApplyContainer();if(!scope)return element?null:false;
  const candidates=allInDOM(scope,'button,[role=button]').filter(el=>{
+  if(ownDocumentOnly&&el.ownerDocument!==document)return false;
   const label=(el.getAttribute('aria-label')||el.textContent||'').trim().toLowerCase();
   if(!/^(submit|submit application|send application)$/.test(label))return false;
   if(el.disabled||el.getAttribute('aria-disabled')==='true')return false;
@@ -643,7 +653,7 @@ const jsLinkedInAdaptiveSubmit = `(element)=>{` + jsLinkedInApplyContainerFn + `
   for(let p=el;p;p=p.parentElement){const s=getComputedStyle(p);if(p.hidden||p.inert||p.getAttribute('aria-hidden')==='true'||s.display==='none'||s.visibility==='hidden')return false;}
   return true;
  });
- return element?(candidates.length===1?candidates[0]:null):candidates.length===1;
+ return element==='count'?candidates.length:element?(candidates.length===1?candidates[0]:null):candidates.length===1;
 }`
 
 // refIndex extracts the numeric index from a SnapField ref of the form "f{n}".
@@ -792,6 +802,8 @@ func (b *Bot) adaptiveSeekApply(ctx context.Context, page *rod.Page, lazy *lazyD
 	filler := &seekRodFiller{page: page, bot: b, lazy: lazy, beforeClick: se.BeforeSideEffect}
 
 	const maxFormSteps = 15
+	rescannedSteps := map[int]int{}
+	var retryFields []formField
 	for stepIdx := 0; stepIdx < maxFormSteps; stepIdx++ {
 		if ctx.Err() != nil {
 			return ctx.Err()
@@ -806,7 +818,11 @@ func (b *Bot) adaptiveSeekApply(ctx context.Context, page *rod.Page, lazy *lazyD
 		_, _ = page.Eval(`() => { window.scrollTo(0, document.body.scrollHeight); }`)
 		time.Sleep(300 * time.Millisecond)
 
-		fields, scanPage, scanErr := b.scanAdaptiveStep(ctx, page)
+		fields, scanPage, scanErr := retryFields, filler.page, error(nil)
+		if retryFields == nil {
+			fields, scanPage, scanErr = b.scanAdaptiveStep(ctx, page)
+		}
+		retryFields = nil
 		if scanErr != nil {
 			return fmt.Errorf("seek adaptive: scan step %d: %w", stepIdx, scanErr)
 		}
@@ -848,10 +864,23 @@ func (b *Bot) adaptiveSeekApply(ctx context.Context, page *rod.Page, lazy *lazyD
 		if reviewErr != nil {
 			return reviewErr
 		}
-		se.AfterFieldFill = b.answerFillRecorder(reviewIDs)
+		se.AfterFieldFill = b.recoveredAnswerFillRecorder(filler.page, fields, reviewIDs)
 		result, err := se.ExecuteStep(ctx, snap, interp, filler)
 		verifiedRefs := writeVerifiedFilledStep(ctx, b.cfg.AdaptiveMapping, snap, interp, result)
 		invalidateFailedMappings(ctx, b.cfg.AdaptiveMapping, snap, interp, result)
+		if adaptiveRecoveryCanRescan(err, result) && rescannedSteps[stepIdx] < se.Bounds.MaxFillAttempts && !interpretationUploads(interp) {
+			fresh, freshPage, changed, scanErr := b.newAdaptiveControls(ctx, page, snap, lazy.job)
+			if scanErr != nil {
+				return fmt.Errorf("seek adaptive: changed form could not be bound: %w", scanErr)
+			}
+			if changed && freshPage != nil {
+				retryFields, filler.page = fresh, freshPage
+				rescannedSteps[stepIdx]++
+				b.log.Debug().Int("step", stepIdx).Int("rescan", rescannedSteps[stepIdx]).Msg("seek adaptive: newly rendered controls require fresh interpretation")
+				stepIdx--
+				continue
+			}
+		}
 		if err != nil && result.Outcome != StepOutcomeSubmitted {
 			return fmt.Errorf("seek adaptive: execute step %d: %w", stepIdx, err)
 		}
@@ -948,7 +977,7 @@ func (f *seekRodFiller) NavigateNext(ctx context.Context) (bool, error) {
 			document.querySelectorAll('[aria-invalid="true"],[data-testid*="error"],[class*="error-message"]').length > 0
 		`)
 		if hasErrors != nil && hasErrors.Value.Bool() {
-			return false, fmt.Errorf("seek adaptive: continue rejected — validation errors visible after click")
+			return false, fmt.Errorf("%w: SEEK continue rejected by visible validation", errAdaptiveStepUnchanged)
 		}
 		if newProgress := seekStepProgress(page); newProgress >= 0 && prevProgress >= 0 && newProgress > prevProgress {
 			return true, nil
@@ -961,7 +990,7 @@ func (f *seekRodFiller) NavigateNext(ctx context.Context) (bool, error) {
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
-	return false, fmt.Errorf("seek adaptive: step did not advance — no progress-bar, heading or submit-button signal within 2s (prev=%d)", prevProgress)
+	return false, fmt.Errorf("%w: SEEK has no progress, heading or submit-button signal within 2s (prev=%d)", errAdaptiveStepUnchanged, prevProgress)
 }
 
 func seekApplicationHeading(page *rod.Page) string {

@@ -8,6 +8,8 @@ import (
 	"sync"
 	"time"
 	"unicode/utf8"
+
+	autorecovery "github.com/user/jobifai/internal/recovery"
 )
 
 // Reader owns the common resolution order. Each interpretation session belongs
@@ -284,6 +286,25 @@ func (r *Reader) Read(ctx context.Context, page Page, target Target) (out Result
 		}
 	}()
 	logicalRequests := 0
+	rejected := map[string]bool{}
+	var lastCorrectionError error
+	correct := func(failure error, plan Plan, verification Verification) error {
+		if !readingCorrectionAllowed(failure) {
+			return failure
+		}
+		lastCorrectionError = failure
+		rejected[readingEvidenceKey(snap)+"/"+readingPlanKey(snap, plan)] = true
+		feedback := newReadFeedback(failure, plan, verification, limits)
+		e := timed(func() error { var e error; snap, e = page.Capture(ctx, target, limits); return e })
+		if e != nil {
+			return e
+		}
+		if e = ValidateSnapshot(snap, limits); e != nil {
+			return e
+		}
+		snap.Feedback = feedback
+		return nil
+	}
 	for round := 0; round < limits.MaxRequests; round++ {
 		if ctx.Err() != nil {
 			return out, ctx.Err()
@@ -297,6 +318,9 @@ func (r *Reader) Read(ctx context.Context, page Page, target Target) (out Result
 		}
 		if logicalRequests >= limits.MaxRequests {
 			return out, &ReadError{Code: FailureBudget}
+		}
+		if e = reserveReadingRequest(ctx); e != nil {
+			return out, e
 		}
 		logicalRequests++
 		if vision, ok := model.(interface{ SupportsScreenshot() bool }); ok && vision.SupportsScreenshot() {
@@ -315,10 +339,20 @@ func (r *Reader) Read(ctx context.Context, page Page, target Target) (out Result
 		}
 		plan, e := model.Propose(ctx, snap)
 		if e != nil {
-			return out, modelFailure(e)
+			if e = correct(modelFailure(e), plan, Verification{}); e != nil {
+				return out, e
+			}
+			continue
 		}
 		if e = ValidatePlan(snap, plan, limits); e != nil {
-			return out, e
+			if e = correct(e, plan, Verification{}); e != nil {
+				return out, e
+			}
+			continue
+		}
+		key := readingEvidenceKey(snap) + "/" + readingPlanKey(snap, plan)
+		if rejected[key] {
+			return out, lastCorrectionError
 		}
 		if len(plan.Actions) > 0 {
 			if metrics.RecoveryActions >= limits.MaxRecoveryActions {
@@ -333,9 +367,15 @@ func (r *Reader) Read(ctx context.Context, page Page, target Target) (out Result
 			if !on {
 				return out, knownErr
 			}
+			if e = reserveReadingActions(ctx, 1); e != nil {
+				return out, e
+			}
 			e = timed(func() error { return page.Act(ctx, target, snap, plan.Actions[0]) })
 			if e != nil {
-				return out, e
+				if e = correct(e, plan, Verification{}); e != nil {
+					return out, e
+				}
+				continue
 			}
 			metrics.RecoveryActions++
 			e = timed(func() error { var e error; snap, e = page.Capture(ctx, target, limits); return e })
@@ -357,31 +397,33 @@ func (r *Reader) Read(ctx context.Context, page Page, target Target) (out Result
 		if logicalRequests >= limits.MaxRequests {
 			return out, &ReadError{Code: FailureBudget}
 		}
+		if e = reserveReadingRequest(ctx); e != nil {
+			return out, e
+		}
 		logicalRequests++
 		verification, e := model.Verify(ctx, snap, plan)
 		if e != nil {
-			return out, modelFailure(e)
-		}
-		if e = ValidateVerification(snap, plan, verification); e != nil {
-			return out, e
-		}
-		var result Result
-		e = timed(func() error { var e error; result, e = page.Read(ctx, target, snap, plan, limits); return e })
-		if ErrorCode(e) == FailureStale {
-			e = timed(func() error { var e error; snap, e = page.Capture(ctx, target, limits); return e })
-			if e != nil {
-				return out, e
-			}
-			if e = ValidateSnapshot(snap, limits); e != nil {
+			if e = correct(modelFailure(e), plan, verification); e != nil {
 				return out, e
 			}
 			continue
 		}
-		if e != nil {
-			return out, e
+		if e = ValidateVerification(snap, plan, verification); e != nil {
+			if e = correct(e, plan, verification); e != nil {
+				return out, e
+			}
+			continue
 		}
-		if e = ValidateResult(target, result, limits); e != nil {
-			return out, e
+		var result Result
+		e = timed(func() error { var e error; result, e = page.Read(ctx, target, snap, plan, limits); return e })
+		if e == nil {
+			e = ValidateResult(target, result, limits)
+		}
+		if e != nil {
+			if e = correct(e, plan, verification); e != nil {
+				return out, e
+			}
+			continue
 		}
 		if ctx.Err() != nil {
 			return out, ctx.Err()
@@ -402,7 +444,10 @@ func (r *Reader) Read(ctx context.Context, page Page, target Target) (out Result
 			if errors.Is(e, ErrNoSafeRecipe) {
 				return result, nil
 			}
-			return out, e
+			if e = correct(e, plan, verification); e != nil {
+				return out, e
+			}
+			continue
 		}
 		if r.Store != nil {
 			recipe, e = r.Store.SaveVerified(ctx, recipe)
@@ -416,7 +461,29 @@ func (r *Reader) Read(ctx context.Context, page Page, target Target) (out Result
 		}
 		return result, nil
 	}
+	if lastCorrectionError != nil {
+		return out, lastCorrectionError
+	}
 	return out, &ReadError{Code: FailureBudget}
+}
+
+func reserveReadingRequest(ctx context.Context) error {
+	if err := autorecovery.ReserveRequest(ctx); err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		return &ReadError{Code: FailureBudget, Cause: err}
+	}
+	return nil
+}
+func reserveReadingActions(ctx context.Context, n int) error {
+	if err := autorecovery.ReserveActions(ctx, n); err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		return &ReadError{Code: FailureBudget, Cause: err}
+	}
+	return nil
 }
 
 var errRecoveryDisabled = errors.New("page recovery disabled during read")
@@ -451,6 +518,9 @@ func (p *recoveryGuard) Act(ctx context.Context, target Target, snapshot Snapsho
 	if err := p.before(ctx); err != nil {
 		return err
 	}
+	if err := reserveReadingActions(ctx, 1); err != nil {
+		return err
+	}
 	p.attempts++
 	return p.Page.Act(ctx, target, snapshot, action)
 }
@@ -474,7 +544,7 @@ func ValidateResult(t Target, result Result, limits Limits) error {
 	if e != nil {
 		return e
 	}
-	if current.JobID != t.JobID || scope != want || !result.Identity.Verified || result.Identity.JobID != t.JobID || (t.Title != "" && normalizeText(t.Title) != normalizeText(result.Identity.Title)) || (t.Company != "" && normalizeText(t.Company) != normalizeText(result.Identity.Company)) {
+	if current.JobID != t.JobID || scope != want || !result.Identity.Verified || result.Identity.JobID != t.JobID || (t.Title != "" && normalizeText(t.Title) != normalizeText(result.Identity.Title)) || (t.Company != "" && normalizeCompanyText(t.Company) != normalizeCompanyText(result.Identity.Company)) {
 		return &ReadError{Code: FailureIdentity}
 	}
 	length := utf8.RuneCountInString(strings.TrimSpace(result.Description))

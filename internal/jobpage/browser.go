@@ -142,9 +142,12 @@ func (p *BrowserPage) options(ctx context.Context, target Target, limits Limits)
 	if p.baseline.Verify != nil {
 		identity, err := p.baseline.Verify(ctx, target)
 		if err != nil {
+			if ErrorCode(err) == FailureMissing {
+				return opts, nil
+			}
 			return nil, err
 		}
-		if !identity.Verified || identity.JobID != target.JobID || (target.Title != "" && normalizeText(target.Title) != normalizeText(identity.Title)) || (target.Company != "" && normalizeText(target.Company) != normalizeText(identity.Company)) {
+		if !identity.Verified || identity.JobID != target.JobID || (target.Title != "" && normalizeText(target.Title) != normalizeText(identity.Title)) || (target.Company != "" && normalizeCompanyText(target.Company) != normalizeCompanyText(identity.Company)) {
 			return nil, &ReadError{Code: FailureIdentity}
 		}
 		opts["trusted_verified"], opts["trusted_title"], opts["trusted_company"] = true, identity.Title, identity.Company
@@ -229,7 +232,7 @@ func (p *BrowserPage) Known(ctx context.Context, target Target, limits Limits) (
 		if _, _, err := p.checkTarget(ctx, target); err != nil {
 			return Result{}, err
 		}
-		if !r.Identity.Verified || r.Identity.JobID != target.JobID || (target.Title != "" && normalizeText(target.Title) != normalizeText(r.Identity.Title)) || (target.Company != "" && normalizeText(target.Company) != normalizeText(r.Identity.Company)) {
+		if !r.Identity.Verified || r.Identity.JobID != target.JobID || (target.Title != "" && normalizeText(target.Title) != normalizeText(r.Identity.Title)) || (target.Company != "" && normalizeCompanyText(target.Company) != normalizeCompanyText(r.Identity.Company)) {
 			return Result{}, &ReadError{Code: FailureIdentity}
 		}
 		// Native extraction proves identity and reads its own layout. Recheck

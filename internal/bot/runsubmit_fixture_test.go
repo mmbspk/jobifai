@@ -60,11 +60,12 @@ func TestRunSubmit_PostApplyDriftNoAppliedRecord(t *testing.T) {
 		_, _ = fmt.Fprint(w, `<!DOCTYPE html><html><body>
 <main data-job-id="123456789">
   <h1>Test Role at TestCo</h1>
+  <a aria-label="Company, TestCo">TestCo</a>
   <button data-live-test-easy-apply
           onclick="this.remove();document.getElementById('apply-modal').style.display='block'">Easy Apply</button>
-<div id="apply-modal" role="dialog" aria-label="Easy Apply" style="display:none">
+<div id="apply-modal" class="jobs-easy-apply-modal" role="dialog" aria-label="Easy Apply" style="display:none">
   <button data-live-test-easy-apply-submit-button
-          onclick="history.replaceState({},'', '/jobs/view/999888');this.parentElement.innerHTML='Application submitted. Your application was sent to TestCo.'">Submit Application</button>
+          onclick="if(!event.isTrusted)return;history.replaceState({},'', '/jobs/view/999888');this.parentElement.innerHTML='Application submitted. Your application was sent to TestCo.'">Submit Application</button>
 </div></main>
 </body></html>`)
 	})

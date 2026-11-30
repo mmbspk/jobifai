@@ -100,7 +100,13 @@ for(const [name,html,path,kind] of [
 test('captured SDUI controls alone do not prove pane ownership',()=>{
  for(const control of [sduiNative,sduiExternal]) {
   const p=page('<main>'+control+'</main>');
-  try {const r=p.resolve(false);assert.equal(r.reason,'job_pane_not_unique');assert.equal(r.identity_verified,false);}finally{p.dom.window.close()}
+  try {
+   let clicks=0;p.dom.window.document.addEventListener('click',()=>clicks++);
+   for(const click of [false,true]) {
+    const r=p.resolve(click);assert.equal(r.reason,'job_pane_structure_missing');assert.equal(r.identity_verified,false);assert.equal(r.kind,'unknown');
+   }
+   assert.equal(clicks,0);
+  }finally{p.dom.window.close()}
  }
 });
 test('identity rechecked between detection and click',()=>{

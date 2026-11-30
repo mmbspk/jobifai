@@ -47,10 +47,11 @@ func (m *Manager) SetJobPageReading(store *jobpage.SQLStore) {
 }
 
 func pageIdentity(r linkedInResolution, t jobpage.Target) jobpage.Identity {
-	if r.Title == "" {
-		r.Title = t.Title
-	}
 	return jobpage.Identity{JobID: r.ObservedID, Title: r.Title, Company: r.Company, Verified: r.IdentityVerified, Evidence: []string{"primary_header", "subject_attribute"}}
+}
+
+func missingNativeReadingMarkers(r linkedInResolution, t jobpage.Target) bool {
+	return linkedInStructureMissing(r) || r.IdentityVerified && r.ObservedID == t.JobID && (t.Title != "" && r.Title == "" || t.Company != "" && r.Company == "")
 }
 
 func activateReadMeter(ctx context.Context, meter BrowserUsageMeter, jobID string) (context.Context, error) {
@@ -218,6 +219,9 @@ func (b *Bot) readJobPage(ctx context.Context, page *rod.Page, platform domain.P
 				logLinkedInResolution(r, linkedInJob{ID: t.JobID, URL: t.URL}, "", "reading")
 			}
 			result := jobpage.Result{Target: t, Identity: pageIdentity(r, t), Description: r.Description}
+			if missingNativeReadingMarkers(r, t) {
+				return result, &jobpage.ReadError{Code: jobpage.FailureMissing, Cause: err}
+			}
 			if err != nil {
 				if ctx.Err() != nil {
 					return result, ctx.Err()
@@ -236,6 +240,9 @@ func (b *Bot) readJobPage(ctx context.Context, page *rod.Page, platform domain.P
 			r, err := evalLinkedInJob(page.Context(ctx), t.JobID, false, false, linkedInJob{ID: t.JobID, URL: t.URL, Title: t.Title, Company: t.Company})
 			if err != nil {
 				return jobpage.Identity{}, err
+			}
+			if missingNativeReadingMarkers(r, t) {
+				return jobpage.Identity{}, &jobpage.ReadError{Code: jobpage.FailureMissing}
 			}
 			return pageIdentity(r, t), nil
 		}
@@ -307,7 +314,20 @@ func (b *Bot) readAdaptiveLinkedInDescription(ctx context.Context, page *rod.Pag
 		return r, err
 	}
 	if !r.IdentityVerified {
-		return r, r.resolutionError()
+		if !linkedInStructureMissing(r) {
+			return r, r.resolutionError()
+		}
+		// Independent live reading verified the listing, while the native Apply
+		// control remains unresolved. Content may be evaluated; no click is granted.
+		r.IdentityVerified = result.Identity.Verified
+		r.ObservedID, r.Title, r.Company = result.Identity.JobID, result.Identity.Title, result.Identity.Company
+		r.Kind, r.Reason = "unknown", "application_structure_unrecognized"
+	}
+	if r.Title == "" {
+		r.Title = result.Identity.Title
+	}
+	if r.Company == "" {
+		r.Company = result.Identity.Company
 	}
 	r.Description = result.Description
 	return r, nil

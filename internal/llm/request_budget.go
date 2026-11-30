@@ -3,6 +3,7 @@ package llm
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"image/png"
 )
@@ -55,6 +56,29 @@ func requestInputTokenBound(ctx context.Context, payloadBytes int) int64 {
 
 func WithRequestBudget(ctx context.Context, budget RequestBudget) context.Context {
 	return context.WithValue(ctx, requestBudgetKey{}, budget)
+}
+
+// Additional stage limits cannot replace an inherited caller's budget.
+func WithAdditionalRequestBudget(ctx context.Context, budget RequestBudget) context.Context {
+	if budget == nil {
+		return ctx
+	}
+	if existing := requestBudgetFrom(ctx); existing != nil {
+		budget = combinedRequestBudget{existing, budget}
+	}
+	return WithRequestBudget(ctx, budget)
+}
+
+type combinedRequestBudget struct{ parent, additional RequestBudget }
+
+func (b combinedRequestBudget) BeforeRequest(ctx context.Context, o RequestObservation) error {
+	if err := b.parent.BeforeRequest(ctx, o); err != nil {
+		return err
+	}
+	return b.additional.BeforeRequest(ctx, o)
+}
+func (b combinedRequestBudget) ObserveUsage(ctx context.Context, o UsageObservation) error {
+	return errors.Join(b.parent.ObserveUsage(ctx, o), b.additional.ObserveUsage(ctx, o))
 }
 func requestBudgetFrom(ctx context.Context) RequestBudget {
 	b, _ := ctx.Value(requestBudgetKey{}).(RequestBudget)

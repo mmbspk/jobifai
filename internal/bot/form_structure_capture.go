@@ -1,0 +1,158 @@
+package bot
+
+// The registry is local browser state only. A model sees opaque observation refs
+// and sanitized UI relationships; it never receives selectors or executable JS.
+const jsCaptureOwnedFormStructure = `(known)=>{` + jsLinkedInApplyContainerFn + `
+ const normalize=s=>String(s||'').replace(/\s+/g,' ').trim();
+ const visible=el=>{if(!el)return false;for(let p=el;p;p=p.parentElement){const s=getComputedStyle(p);if(p.hidden||p.inert||p.getAttribute('aria-hidden')==='true'||s.display==='none'||s.visibility==='hidden'||s.visibility==='collapse'||Number(s.opacity)===0)return false;}const r=el.getBoundingClientRect();return r.width>0&&r.height>0&&r.right>0&&r.left<innerWidth;};
+ let scope=resolveApplyFormContainer();
+ // Scope discovery on the authenticated native application route does not
+ // depend on a particular SEEK navigation-button release.
+ if(!scope&&isNativeSeekApplyPage()){
+  const mains=[...document.querySelectorAll('main,[role=main]')].filter(visible);
+  if(mains.length===1&&mains[0].querySelector('h1,h2,h3'))scope=mains[0];
+ }
+ if(!scope)return JSON.stringify({epoch:'',nodes:[],scope_found:false});
+ if([...scope.querySelectorAll('input')].some(el=>el.type==='password'||el.autocomplete==='one-time-code'||/\b(otp|one.?time|verification.?code|security.?code)\b/i.test([el.name,el.id,el.getAttribute('aria-label')].join(' '))))return JSON.stringify({epoch:'',nodes:[],scope_found:true,auth:true});
+ const excluded=el=>el.matches('script,style,noscript,template,nav,[role=navigation],[role=banner]')||el.closest('[id*=captcha i],[class*=captcha i]');
+ const nodes=[],elements=[],refs=new Map(),paths=new Map();let truncated=false;
+ const walk=(el,path,parent)=>{
+  if(excluded(el)||refs.has(el))return;
+  if(elements.length>=240){truncated=true;return;}
+  const ref='n'+elements.length;elements.push(el);refs.set(el,ref);paths.set(el,path);
+  // Editable rich text is one control, not a source of candidate-filled nodes.
+  if(el.isContentEditable)return;
+  [...el.children].forEach((child,i)=>walk(child,path+'.'+i,ref));
+  if(el.shadowRoot)[...el.shadowRoot.children].forEach((child,i)=>walk(child,path+'.s'+i,ref));
+  if(el.tagName==='IFRAME'||el.tagName==='FRAME'){try{const body=el.contentDocument&&el.contentDocument.body;if(body)walk(body,path+'.f',ref);}catch(e){}}
+ };
+ walk(scope,'0','');
+ const portals=[];
+ const owners=elements.filter(el=>el.getAttribute('role')==='combobox'&&!el.parentElement?.closest('[role=combobox]'));
+ const controlledIDs=el=>[...(el.getAttribute('aria-controls')||'').split(/\s+/),...(el.getAttribute('aria-owns')||'').split(/\s+/)].filter(Boolean);
+ for(const owner of owners){
+  for(const id of [...new Set(controlledIDs(owner))]){
+   const matches=allInDOM(owner.ownerDocument,'[id]').filter(el=>el.id===id);
+   if(matches.length!==1||refs.has(matches[0])||matches[0].getAttribute('role')!=='listbox'||owners.filter(el=>controlledIDs(el).includes(id)).length!==1)continue;
+   const root=matches[0];portals.push({owner,root,id});walk(root,paths.get(owner)+'.owned'+(portals.length-1),refs.get(owner));
+  }
+ }
+ const referencedIDs=el=>[...controlledIDs(el),...(el.getAttribute('aria-labelledby')||'').split(/\s+/),...(el.getAttribute('aria-describedby')||'').split(/\s+/)].filter(Boolean);
+ for(const owner of [...elements]){
+  const ids=[...(owner.getAttribute('aria-labelledby')||'').split(/\s+/),...(owner.getAttribute('aria-describedby')||'').split(/\s+/)].filter(Boolean);
+  for(const id of [...new Set(ids)]){
+   const matches=allInDOM(owner.ownerDocument,'[id]').filter(el=>el.id===id);
+   if(matches.length!==1||refs.has(matches[0]))continue;
+   const root=matches[0];if(root.matches('input,textarea,select,[contenteditable=true],[role=combobox],[role=radio],[role=checkbox]')||root.querySelector('input,textarea,select,[contenteditable=true],[role=combobox],[role=radio],[role=checkbox]'))continue;
+   portals.push({owner,root,id});walk(root,paths.get(owner)+'.referenced'+(portals.length-1),refs.get(owner));
+  }
+ }
+ if(elements.some(el=>el.tagName==='INPUT'&&(el.type==='password'||el.autocomplete==='one-time-code')))return JSON.stringify({epoch:'',nodes:[],scope_found:true,auth:true});
+ const values=elements.filter(el=>el.matches('input:not([type=radio]):not([type=checkbox]):not([type=file]),textarea,[contenteditable=true]')).map(el=>normalize(el.isContentEditable?el.textContent:el.value)).filter(Boolean);
+ const clean=s=>{let out=normalize(s).replace(/[^<>"'\n\r]*?\.(pdf|docx?|rtf|txt)\b/gi,'[document]');for(const value of values)out=out.split(value).join('[value]');if(out.length>600){truncated=true;out=out.slice(0,600);}return out;};
+ const staticText=el=>!el||el.isContentEditable||el.matches('input,textarea,select,[role=combobox],[role=textbox]')?'':clean([...el.childNodes].filter(n=>n.nodeType===3).map(n=>n.textContent).join(' '));
+ const text=el=>{if(!el||el.isContentEditable||el.matches('input,textarea,select,[role=combobox],[role=textbox]'))return '';const clone=el.cloneNode(true);clone.querySelectorAll('input,textarea,select,[contenteditable],[role=combobox],[role=textbox],script,style').forEach(n=>n.remove());return clean(clone.textContent);};
+ const byID=id=>{const found=allInDOM(scope.ownerDocument,'[id]').filter(el=>el.id===id);return found.length===1&&refs.has(found[0])?found[0]:null;};
+ const relation=(el,attr)=>String(el.getAttribute(attr)||'').split(/\s+/).filter(Boolean).map(byID).filter(Boolean);
+ const labelFor=el=>{
+  const labelled=relation(el,'aria-labelledby');if(labelled.length===1)return labelled[0];if(labelled.length>1)return null;
+  const labels=elements.filter(n=>n.tagName==='LABEL'&&n.htmlFor&&n.htmlFor===el.id);if(labels.length===1)return labels[0];if(labels.length>1)return null;
+  const enclosing=el.closest('label');if(enclosing&&refs.has(enclosing))return enclosing;
+  const previous=el.previousElementSibling;if(previous&&refs.has(previous)&&previous.matches('label,legend,p,h1,h2,h3,h4,h5,h6')&&!previous.querySelector('input,textarea,select,[contenteditable],[role=checkbox],[role=radio],[role=combobox]')&&text(previous))return previous;
+  return null;
+ };
+ const customAncestor=el=>{for(let p=el.parentElement;p&&p!==scope;p=p.parentElement)if(['textbox','combobox','radio','checkbox'].includes(p.getAttribute('role')))return p;return null;};
+ const ownerGroup=el=>{for(let p=el.parentElement;p&&refs.has(p);p=p.parentElement){if(p.tagName==='FIELDSET'||['group','radiogroup'].includes(p.getAttribute('role')))return p;}return null;};
+ const groupLabel=el=>{if(!el)return null;const labelled=labelFor(el);if(labelled)return labelled;const captions=[...el.children].filter(n=>n.matches('legend,label,p,h1,h2,h3,h4,h5,h6')&&!n.querySelector('input,textarea,select,[contenteditable],[role=radio],[role=checkbox],[role=combobox]')&&text(n));return captions.length===1?captions[0]:null;};
+ const knownControl=el=>{
+  if(el.type==='file')return true;
+  return (known||[]).some(f=>{
+   if(f.id&&el.id===f.id)return true;
+   if((f.options||[]).some(o=>o.id&&el.id===o.id))return true;
+   if(f.name&&el.name===f.name&&['radio','checkbox'].includes(el.type))return true;
+   if(!f.id&&f.type==='text'){
+    const inputs=elements.filter(n=>n.matches('input,textarea')&&!['hidden','file','radio','checkbox','submit','button','reset','image'].includes(n.type)&&visible(n));return inputs[f.index]===el;
+   }
+   return false;
+  });
+ };
+ const roleOptions=el=>{
+  const role=el.getAttribute('role');
+  if(el.tagName==='SELECT')return [...el.options].filter(n=>refs.has(n)&&!n.disabled&&n.value!=='');
+  if(role==='radiogroup')return elements.filter(n=>n.getAttribute('role')==='radio'&&ownerGroup(n)===el);
+  if(role==='group')return elements.filter(n=>n.getAttribute('role')==='checkbox'&&ownerGroup(n)===el);
+  if(role==='combobox'){
+   const lists=[...relation(el,'aria-controls'),...relation(el,'aria-owns')].filter(n=>n.getAttribute('role')==='listbox');
+   if(new Set(lists).size!==1)return [];
+   return elements.filter(n=>n.getAttribute('role')==='option'&&lists[0].contains(n));
+  }
+  return [];
+ };
+ const describe=el=>{
+  const role=el.getAttribute('role')||'',tag=el.tagName.toLowerCase(),type=el.isContentEditable?'contenteditable':el.type||'';
+  const options=roleOptions(el).filter(n=>!n.disabled&&n.getAttribute('aria-disabled')!=='true'&&!n.querySelector('input:disabled')),proxyInputs=[...el.querySelectorAll('input:not([type=hidden]),textarea')].filter(n=>refs.has(n));
+  const proxy=['textbox','combobox','radio','checkbox'].includes(role)&&proxyInputs.length===1?proxyInputs[0]:null;
+  const group=ownerGroup(el),groupCaption=groupLabel(group),ownLabel=labelFor(el)||groupLabel(el);
+  let label=ownLabel?text(ownLabel):clean(el.getAttribute('aria-label')||'');
+  if(!label&&(['radio','checkbox','option'].includes(role)||tag==='option'))label=text(el);
+  if(!label&&el.matches('input,textarea'))label=clean(el.getAttribute('placeholder')||'');
+  const parentCustom=customAncestor(el);
+  let editable=!parentCustom&&(el.matches('input:not([type=hidden]):not([type=file]):not([type=submit]):not([type=button]):not([type=reset]):not([type=image]),textarea')||el.isContentEditable||['textbox','combobox','radio','checkbox','switch','slider','spinbutton','listbox'].includes(role)||options.length>0);
+  if((role==='radio'||role==='checkbox')&&group&&roleOptions(group).includes(el))editable=false;
+  if(role==='listbox'&&elements.some(n=>n.getAttribute('role')==='combobox'&&[...relation(n,'aria-controls'),...relation(n,'aria-owns')].includes(el)))editable=false;
+  const documentControl=type==='file'||!!proxy&&proxy.type==='file'||/^(resume-method|coverLetter-method|document-select-)/.test(el.name||'')||/^make this my default (resume|resum[ée]|résumé|cv)$/i.test(label)||el.id==='follow-company-checkbox'||/follow-company/.test(el.name||'');
+  const help=relation(el,'aria-describedby');
+  return {ref:refs.get(el),path:paths.get(el),parent:refs.get(el.parentElement)||'',tag,role,type,text:staticText(el),label,group:groupCaption?text(groupCaption):'',help:help.map(text).join(' '),label_ref:ownLabel?refs.get(ownLabel):'',group_ref:groupCaption?refs.get(groupCaption):'',help_refs:help.map(n=>refs.get(n)),option_refs:undefined,options:options.map(n=>refs.get(n)),proxy:proxy?refs.get(proxy):'',editable,known:knownControl(el)||!!proxy&&knownControl(proxy)&&(known||[]).some(f=>f.id===proxy.id&&clean(f.question)===label)||options.length>0&&options.every(n=>knownControl(n)||[...n.querySelectorAll('input')].some(knownControl)),document:documentControl,required:el.required||el.getAttribute('aria-required')==='true'||!!proxy&&proxy.required,disabled:el.disabled||el.getAttribute('aria-disabled')==='true'||!!proxy&&proxy.disabled,read_only:el.readOnly||el.getAttribute('aria-readonly')==='true',visible:visible(el),max_chars:Number(el.getAttribute('maxlength')||proxy&&proxy.getAttribute('maxlength'))||0,min:el.getAttribute('min')||proxy&&proxy.getAttribute('min')||'',max:el.getAttribute('max')||proxy&&proxy.getAttribute('max')||'',step:el.getAttribute('step')||proxy&&proxy.getAttribute('step')||'',pattern:el.getAttribute('pattern')||proxy&&proxy.getAttribute('pattern')||'',attributes:Object.fromEntries(['inputmode','aria-multiselectable','aria-orientation'].filter(key=>({inputmode:/^(none|text|decimal|numeric|tel|search|email|url)$/, 'aria-multiselectable':/^(true|false)$/, 'aria-orientation':/^(horizontal|vertical)$/}[key]).test(el.getAttribute(key)||'')).map(key=>[key,el.getAttribute(key)]))};
+ };
+ for(const el of elements)nodes.push(describe(el));
+ const epoch=String(Date.now())+'-'+Math.random().toString(36).slice(2);
+ const intact=()=>{const current=[],seen=new Set();const visit=el=>{if(excluded(el)||seen.has(el))return;seen.add(el);current.push(el);if(el.isContentEditable)return;[...el.children].forEach(visit);if(el.shadowRoot)[...el.shadowRoot.children].forEach(visit);if(el.tagName==='IFRAME'||el.tagName==='FRAME'){try{const body=el.contentDocument&&el.contentDocument.body;if(body)visit(body);}catch(e){}}};visit(scope);portals.forEach(p=>{if(p.root.isConnected)visit(p.root);});return current.length===elements.length&&current.every((el,i)=>el===elements[i]);};
+ const owns=el=>{for(let n=el;n;){if(n===scope||scope.contains(n))return true;if(portals.some(p=>p.root.isConnected&&p.owner.isConnected&&(n===p.root||p.root.contains(n))&&referencedIDs(p.owner).includes(p.id)&&allInDOM(p.owner.ownerDocument,'[id]').filter(el=>el.id===p.id).length===1))return true;const root=n.getRootNode();if(root.host){n=root.host;continue;}try{const frame=n.ownerDocument&&n.ownerDocument.defaultView.frameElement;if(frame){n=frame;continue;}}catch(e){}return false;}return false;};
+ const registry={epoch,scope,elements,refs,describe,options:roleOptions,visible,text,clean,intact,owns,baseline:nodes};
+ Object.defineProperty(window,'__jobifaiFormRecovery',{value:registry,writable:true,configurable:true});
+ const out={epoch,nodes,scope_found:true,truncated};if(JSON.stringify(out).length>60000)out.truncated=true;
+ return JSON.stringify(out);
+}`
+
+const jsFormStructureCurrent = `(epoch)=>{` + jsLinkedInApplyContainerFn + `
+ const r=window.__jobifaiFormRecovery;
+ if(!r||r.epoch!==epoch||!r.scope.isConnected||!r.intact())return false;
+ const current=resolveApplyFormContainer();
+ if(current&&current!==r.scope)return false;
+ return r.elements.every((el,i)=>el.isConnected&&r.owns(el)&&JSON.stringify(r.describe(el))===JSON.stringify(r.baseline[i]));
+}`
+
+const jsRecoveredFormTarget = `(epoch,ref,expected)=>{` + jsLinkedInApplyContainerFn + `
+ const r=window.__jobifaiFormRecovery;if(!r||r.epoch!==epoch||!r.scope.isConnected||!r.intact())return null;
+ const scope=resolveApplyFormContainer();if(scope&&scope!==r.scope)return null;
+ const matches=r.elements.filter(el=>r.refs.get(el)===ref);if(matches.length!==1)return null;
+ const el=matches[0];if(!el.isConnected||!r.owns(el))return null;
+ const node=r.describe(el);
+ for(const key of ['tag','role','type','label','group','help','label_ref','group_ref','proxy','required','disabled','read_only','max_chars','min','max','step','pattern'])if((node[key]||'')!==(expected[key]||''))return null;
+ if(node.disabled||node.read_only||!node.visible)return null;
+ if(JSON.stringify(node.options||[])!==JSON.stringify(expected.options||[])||JSON.stringify(node.attributes||{})!==JSON.stringify(expected.attributes||{}))return null;
+ return el;
+}`
+
+const jsRetainKnownFormFields = `(known,recoveredRefs)=>{
+ const r=window.__jobifaiFormRecovery;if(!r)return JSON.stringify([]);
+ const covered=new Set(recoveredRefs);
+ const recoveredOwners=r.elements.filter(el=>covered.has(r.refs.get(el))&&r.describe(el).editable);
+ const represented=el=>covered.has(r.refs.get(el))||recoveredOwners.some(owner=>owner.contains(el));
+ const indices=[];
+ (known||[]).forEach((f,index)=>{
+  if(f.type==='file'||f.documentKind&&f.documentKind!=='unknown'){indices.push(index);return;}
+  const ids=[f.id,...(f.options||[]).map(o=>o.id)].filter(Boolean);
+  const matches=r.elements.filter(el=>ids.includes(el.id)||ids.includes(el.getAttribute('data-seek-cb-id')));
+  if(!matches.length||matches.some(el=>!represented(el)))indices.push(index);
+ });
+ return JSON.stringify(indices);
+}`
+
+// Browser IDs remain in the ordinary in-memory scanner identity, so existing
+// education/document ownership checks can bind recovered controls to their row.
+// They are not part of recovery model evidence or reusable definitions.
+const jsRecoveredFormIdentities = `()=>{
+ const r=window.__jobifaiFormRecovery;if(!r)return JSON.stringify({});
+ return JSON.stringify(Object.fromEntries(r.elements.map(el=>[r.refs.get(el),el.id||''])));
+}`

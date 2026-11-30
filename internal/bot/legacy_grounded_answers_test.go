@@ -116,18 +116,41 @@ func TestLegacyAnswers_SensitiveFactsUseIndependentGrounding(t *testing.T) {
 			proposal := LLMFieldProposal{Ref: "f0", Action: "fill", IntentType: FieldIntentLLM, Value: tc.answer, Evidence: []ProfileEvidence{{Path: tc.path, Quote: tc.quote}}}
 			raw, err := json.Marshal([]LLMFieldProposal{proposal})
 			require.NoError(t, err)
-			server := newGroundedCountingServer(t, func([]byte) string { return string(raw) })
+			var initialProposalCalls, correctionCalls, verifierCalls, approvalCalls atomic.Int32
+			server := newCountingServer(t, func(body []byte) string {
+				if strings.Contains(string(body), "VERIFY_GROUNDED_FORM_ANSWERS_V1") {
+					verifierCalls.Add(1)
+					approvalCalls.Add(1)
+					return fixtureGroundedVerdicts(body, true)
+				}
+				if strings.Contains(string(body), "FORM_SEMANTIC_ANSWER_CORRECTION_V1") {
+					correctionCalls.Add(1)
+				} else {
+					initialProposalCalls.Add(1)
+				}
+				// The correction repeats the unsupported sponsorship citation;
+				// it cannot obtain independent approval for work authorization.
+				return string(raw)
+			})
 			b := New(Config{Profile: profile, Platform: domain.PlatformLinkedIn, AdaptiveLLM: NewLLMFormInterpreter(server.newClient(t))})
 			lazy := &lazyDocGen{b: b, job: linkedInJob{ID: "fixture", Location: "Sydney, Australia", Title: "Payroll officer", Company: "Fixture company"}}
 			answer, err := b.answerFormQuestion(context.Background(), lazy, tc.question, tc.options)
+			require.Equal(t, int32(1), initialProposalCalls.Load())
 			if tc.allowed {
 				require.NoError(t, err)
 				require.Equal(t, tc.answer, answer)
 				require.Equal(t, int32(2), server.requests.Load(), "proposal and independent verification both run")
+				require.Zero(t, correctionCalls.Load())
+				require.Equal(t, int32(1), verifierCalls.Load())
+				require.Equal(t, int32(1), approvalCalls.Load())
 			} else {
 				require.ErrorIs(t, err, errAdaptiveQuestionReview)
 				require.Empty(t, answer)
-				require.Equal(t, int32(1), server.requests.Load(), "unsupported citation is rejected before verifier approval")
+				require.False(t, shouldAdvanceApplyForm(err))
+				require.Equal(t, int32(2), server.requests.Load(), "the unsupported claim receives only one correction proposal")
+				require.Equal(t, int32(1), correctionCalls.Load())
+				require.Zero(t, verifierCalls.Load(), "sponsorship preference never reaches the approving work-rights verifier")
+				require.Zero(t, approvalCalls.Load())
 			}
 		})
 	}

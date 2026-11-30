@@ -3,6 +3,7 @@ package bot
 import (
 	"context"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/go-rod/rod"
@@ -38,8 +39,10 @@ func TestApplicationAnswerPrepareRejectsUnverifiedCompositionWithoutLearning(t *
 	database := openMappingDB(t)
 	store := &DBMappingStore{DB: database, UserID: "candidate"}
 	recorder := &answerRecorderStub{}
+	var verificationRequests atomic.Int32
 	server := newCountingServer(t, func(body []byte) string {
 		if strings.Contains(string(body), "VERIFY_GROUNDED_FORM_ANSWERS_V1") {
+			verificationRequests.Add(1)
 			return fixtureGroundedVerdicts(body, false)
 		}
 		return groundedFixtureProposals(extractRefsFromPromptBody(body), false)
@@ -57,7 +60,8 @@ func TestApplicationAnswerPrepareRejectsUnverifiedCompositionWithoutLearning(t *
 	require.NoError(t, database.QueryRow("SELECT COUNT(*) FROM form_field_mappings WHERE provenance != 'pending'").Scan(&learned))
 	require.Zero(t, learned)
 	require.Zero(t, tailor.calls.Load())
-	require.EqualValues(t, 2, server.requests.Load())
+	require.EqualValues(t, 3, server.requests.Load(), "one new proposal is allowed, while the unchanged rejected composition remains held")
+	require.Equal(t, int32(1), verificationRequests.Load(), "the unchanged composition cannot receive a second verifier verdict")
 }
 
 func TestApplicationAnswerUnplannedControlCannotCallLegacyProvider(t *testing.T) {

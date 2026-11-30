@@ -100,3 +100,33 @@ func TestOutputLimitDoesNotRaiseUnconfiguredDefault(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, 8192, b.before[0].MaxOutputTokens)
 }
+
+func TestAdditionalRequestBudgetRetainsInheritedHoldAndUsage(t *testing.T) {
+	t.Run("parent hold prevents provider request", func(t *testing.T) {
+		var sent atomic.Int32
+		srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { sent.Add(1) }))
+		t.Cleanup(srv.Close)
+		hold := errors.New("inherited quota hold")
+		parent := &fixtureRequestBudget{beforeErr: hold}
+		additional := &fixtureRequestBudget{}
+		ctx := llm.WithAdditionalRequestBudget(llm.WithRequestBudget(context.Background(), parent), additional)
+		_, err := newClaudeClient(t, srv).Chat(ctx, []llm.Message{{Role: "user", Content: "fixture"}})
+		require.ErrorIs(t, err, hold)
+		require.Zero(t, sent.Load())
+		require.Len(t, parent.before, 1)
+		require.Empty(t, additional.before)
+	})
+	t.Run("both receive accounted successful usage", func(t *testing.T) {
+		srv := claudeOKServer(t, "ok", 5, 2)
+		t.Cleanup(srv.Close)
+		parent, additional := &fixtureRequestBudget{}, &fixtureRequestBudget{}
+		ctx := llm.WithAdditionalRequestBudget(llm.WithRequestBudget(context.Background(), parent), additional)
+		_, err := newClaudeClient(t, srv).Chat(ctx, []llm.Message{{Role: "user", Content: "fixture"}})
+		require.NoError(t, err)
+		require.Len(t, parent.before, 1)
+		require.Len(t, additional.before, 1)
+		require.Len(t, parent.usage, 1)
+		require.Len(t, additional.usage, 1)
+		require.Equal(t, parent.usage, additional.usage)
+	})
+}

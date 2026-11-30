@@ -99,6 +99,15 @@ type Snapshot struct {
 	CapturedAt             time.Time `json:"captured_at"`
 	// Captures are owned runtime data, never reusable recipe fields.
 	Screenshot []byte `json:"-"`
+	// Feedback belongs to this read only. It is projected into a correction
+	// request, never persisted as listing content or a reusable recipe.
+	Feedback *ReadFeedback `json:"-"`
+}
+
+type ReadFeedback struct {
+	Code         FailureCode   `json:"code"`
+	Previous     *Plan         `json:"previous_plan,omitempty"`
+	Verification *Verification `json:"verification,omitempty"`
 }
 
 type ActionKind string

@@ -3,6 +3,8 @@ package bot
 import (
 	"context"
 	"encoding/json"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -175,14 +177,21 @@ func TestCurrentProfileFacts_ExpiredWorkRightsCannotReceiveFreshProof(t *testing
 	profile := basicProfile()
 	profile.ApplicationDefaults.WorkRights = []domain.ApplicationWorkRight{{Country: "Australia", Status: "Holder of a work visa", VisaExpiryDate: "2000-01-01"}}
 	snap := makeSnap(SnapField{Ref: "f0", Label: "Are you currently authorized to work in Australia?", Type: SnapTypeRadio, Options: []string{"Yes", "No"}, Required: true})
-	server := newGroundedCountingServer(t, func([]byte) string {
+	var verificationRequests atomic.Int32
+	server := newCountingServer(t, func(body []byte) string {
+		if strings.Contains(string(body), "VERIFY_GROUNDED_FORM_ANSWERS_V1") {
+			verificationRequests.Add(1)
+			return fixtureGroundedVerdicts(body, true)
+		}
 		return `[{"ref":"f0","action":"fill","intent_type":"llm","value":"Yes","evidence":[{"path":"/application_defaults/work_rights/0/status","quote":"Holder of a work visa"}]}]`
 	})
 	result, err := (&StepInterpreter{LLM: NewLLMFormInterpreter(server.newClient(t))}).InterpretStep(context.Background(), snap, profile)
 	require.NoError(t, err)
 	require.True(t, result.Paused)
 	require.Empty(t, result.Fields[0].Value)
-	require.Equal(t, int32(1), server.requests.Load(), "an expired affirmative answer stops before independent approval")
+	require.Equal(t, int32(2), server.requests.Load(), "one new proposal is allowed, while the expired affirmative answer remains held")
+	require.Zero(t, verificationRequests.Load(), "the expired answer and its unchanged correction both stop before independent approval")
+	require.Nil(t, result.Fields[0].grounded)
 	profile.ApplicationDefaults.FormAnswers["work_rights_au"] = "Yes"
 	trusted := &stubMapping{fieldSig: snap.Fields[0].FieldSignature(snap.Platform), res: FieldResolution{Action: ActionFill, IntentType: FieldIntentProfile, BindingKey: "application_defaults.form_answers.work_rights_au", Provenance: ProvenanceTrustedReference}}
 	warm, err := (&StepInterpreter{Mapping: trusted}).InterpretStep(context.Background(), snap, profile)

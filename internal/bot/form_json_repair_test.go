@@ -95,12 +95,16 @@ func TestFormJSONRepair_VerifierRepairsFormatOnceWithoutChangingNegativeSemantic
 			require.NoError(t, err)
 			resolution := validateLLMProposals(proposals, []string{"f0"}, snap, profile)
 			require.Equal(t, !approved, resolution[0].Pending)
-			require.Equal(t, int32(3), server.requests.Load(), "a repaired negative verdict never triggers a fourth request")
+			expectedRequests := int32(3)
+			if !approved {
+				expectedRequests++ // semantic correction proposes anew; the repeated claim is held
+			}
+			require.Equal(t, expectedRequests, server.requests.Load(), "format repair cannot approve a negative verdict or reverify the same claim")
 		})
 	}
 }
 
-func TestFormJSONRepair_ValidNegativeMissingFactAndInvalidChoiceDoNotRetry(t *testing.T) {
+func TestFormJSONRepair_SemanticFailuresDoNotRequestFormattingRepair(t *testing.T) {
 	profile, snap, proposal := formRepairFixture(t)
 	for _, kind := range []string{"negative", "missing fact", "invalid choice"} {
 		t.Run(kind, func(t *testing.T) {
@@ -128,8 +132,11 @@ func TestFormJSONRepair_ValidNegativeMissingFactAndInvalidChoiceDoNotRetry(t *te
 			require.NoError(t, err)
 			require.True(t, validateLLMProposals(proposals, []string{"f0"}, currentSnap, profile)[0].Pending)
 			requests := int32(1)
-			if kind == "negative" {
-				requests = 2
+			switch kind {
+			case "negative":
+				requests = 3 // proposal, verification, one new semantic proposal
+			case "invalid choice":
+				requests = 2 // one new semantic proposal, with no repeated verification
 			}
 			require.Equal(t, requests, server.requests.Load())
 		})

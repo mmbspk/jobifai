@@ -267,7 +267,11 @@ const jsLinkedInResolve = `(expectedID, click = false, expandDescription = false
    if(descPanes.length === 1) scope = descPanes[0];
  }
  out.pane_diagnostics={candidate_roots:roots.length,verified_roots:verified.length,scoped_panes:scopes.length,matching_descriptions:descriptions.length,semantic_descriptions:semanticDescriptions.size};
- if(!scope) {out.reason='job_pane_not_unique'; return finish();}
+ if(!scope) {
+   const conflict=roots.some(root=>!excluded(root)&&visible(root)&&(foreignHeadingJob(root)||(ownID(root)&&ownID(root)!==expectedID)));
+   out.reason=scopes.length===0&&!conflict?'job_pane_structure_missing':'job_pane_not_unique';
+   return finish();
+ }
  const root = scope;
  const ownedDescriptionForHeader=sduiPanes.get(root)?.description;
  const headerElement=el=>!el.closest('.jobs-description,.jobs-description-content__text,[data-job-description],[id^="JobDetails_AboutTheJob_"]') && !(ownedDescriptionForHeader&&ownedDescriptionForHeader.contains(el));
@@ -279,7 +283,7 @@ const jsLinkedInResolve = `(expectedID, click = false, expandDescription = false
  const companyName=s=>normalized(s).replace(/\b(pty|ltd|limited|inc|llc)\b\.?/g,'').replace(/\s+/g,' ').trim();
  const companyNames=[...new Set(all(root,'[aria-label^="Company,"], .job-details-jobs-unified-top-card__company-name, .jobs-unified-top-card__company-name, [data-testid="job-detail-company-name"]').filter(el=>headerElement(el)&&visible(el)&&belongs(el)).map(el=>{
    const label=el.getAttribute('aria-label')||'';
-   return (/^Company,/i.test(label)?label.replace(/^Company,\s*/i,''):el.textContent||'').replace(/\s+/g,' ').replace(/[.,]\s*$/,'').trim();
+   return (/^Company,/i.test(label)?label.replace(/^Company,\s*/i,''):el.textContent||'').replace(/\s+/g,' ').replace(/[.,]+\s*$/,'').trim();
  }).filter(Boolean))];
  if(companyNames.length>1) {out.reason='company_not_unique';return finish();}
  const company=companyNames[0]||'';

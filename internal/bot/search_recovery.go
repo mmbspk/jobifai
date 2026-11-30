@@ -1,0 +1,1183 @@
+package bot
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/url"
+	"regexp"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/go-rod/rod"
+	"github.com/google/uuid"
+	"github.com/user/jobifai/internal/browser"
+	"github.com/user/jobifai/internal/recovery"
+)
+
+type searchRecoveryRequest struct {
+	Platform    string
+	ExpectedURL string
+	Keyword     string
+	Location    string
+	Filters     map[string]string
+	// Action defaults to read. Advance permits only observed next/scroll controls.
+	Action string
+	Model  recovery.Model
+	Store  recovery.Store
+	Limits recovery.Limits
+}
+
+type searchRecoveryNavigation struct {
+	Kind       string `json:"kind"`
+	Ref        string `json:"ref"`
+	SnapshotID string `json:"snapshot_id"`
+}
+
+type searchRecoveryResult struct {
+	Jobs        []linkedInJob             `json:"jobs,omitempty"`
+	Empty       bool                      `json:"empty,omitempty"`
+	End         bool                      `json:"end,omitempty"`
+	Loading     bool                      `json:"loading,omitempty"`
+	Advanced    bool                      `json:"advanced,omitempty"`
+	NeedsRescan bool                      `json:"needs_rescan,omitempty"`
+	Navigation  *searchRecoveryNavigation `json:"navigation,omitempty"`
+	Metrics     recovery.Metrics          `json:"-"`
+	MethodID    string                    `json:"-"`
+}
+
+type searchRecoveryNode struct {
+	Ref            string            `json:"ref"`
+	ParentRef      string            `json:"parent_ref,omitempty"`
+	Tag            string            `json:"tag"`
+	Role           string            `json:"role,omitempty"`
+	Text           string            `json:"text,omitempty"`
+	Attributes     map[string]string `json:"attributes,omitempty"`
+	Href           string            `json:"href,omitempty"`
+	JobID          string            `json:"job_id,omitempty"`
+	Truncated      bool              `json:"truncated,omitempty"`
+	CanScroll      bool              `json:"can_scroll,omitempty"`
+	DocumentScroll bool              `json:"document_scroll,omitempty"`
+	CanNext        bool              `json:"can_next,omitempty"`
+	Disabled       bool              `json:"disabled,omitempty"`
+	Zero           bool              `json:"zero_results,omitempty"`
+	Loading        bool              `json:"loading,omitempty"`
+	End            bool              `json:"end_results,omitempty"`
+}
+
+type searchRecoveryData struct {
+	NativeNavigation  bool                 `json:"native_navigation,omitempty"`
+	URL               string               `json:"url"`
+	Nodes             []searchRecoveryNode `json:"nodes"`
+	Loading           bool                 `json:"loading"`
+	Truncated         bool                 `json:"truncated"`
+	NavigationPending bool                 `json:"navigation_pending,omitempty"`
+}
+
+type searchRecoveryTemplate struct {
+	CardRef     string `json:"card_ref"`
+	TitleRef    string `json:"title_ref"`
+	CompanyRef  string `json:"company_ref"`
+	LocationRef string `json:"location_ref,omitempty"`
+	LinkRef     string `json:"link_ref"`
+}
+type searchRecoveryPlan struct {
+	Templates   []searchRecoveryTemplate `json:"templates,omitempty"`
+	Mode        string                   `json:"mode"`
+	ListRef     string                   `json:"list_ref,omitempty"`
+	CardRef     string                   `json:"card_ref,omitempty"`
+	TitleRef    string                   `json:"title_ref,omitempty"`
+	CompanyRef  string                   `json:"company_ref,omitempty"`
+	LocationRef string                   `json:"location_ref,omitempty"`
+	LinkRef     string                   `json:"link_ref,omitempty"`
+	ZeroRef     string                   `json:"zero_ref,omitempty"`
+	EndRef      string                   `json:"end_ref,omitempty"`
+	ControlRef  string                   `json:"control_ref,omitempty"`
+	Amount      int                      `json:"amount,omitempty"`
+}
+
+type searchRecoverySelector struct {
+	Tag        string            `json:"tag"`
+	Role       string            `json:"role,omitempty"`
+	Attributes map[string]string `json:"attributes,omitempty"`
+	ParentTag  string            `json:"parent_tag,omitempty"`
+	ParentRole string            `json:"parent_role,omitempty"`
+}
+type searchRecoveryMethod struct {
+	Templates []map[string]searchRecoverySelector `json:"templates,omitempty"`
+	Version   int                                 `json:"version"`
+	Mode      string                              `json:"mode"`
+	Selectors map[string]searchRecoverySelector   `json:"selectors"`
+	Amount    int                                 `json:"amount,omitempty"`
+}
+
+type searchRecoveryAdapter struct {
+	bot                  *Bot
+	page                 *rod.Page
+	request              searchRecoveryRequest
+	scope                recovery.Scope
+	navigationPending    bool
+	pendingIDs           string
+	postActionSnapshotID string
+	nativeNavigation     bool
+}
+
+var searchListingID = regexp.MustCompile(`^/(?:jobs/view|job)/([0-9]+)(?:/|$)`)
+var searchRefPattern = regexp.MustCompile(`^n[0-9]{1,4}$`)
+var searchStableValue = regexp.MustCompile(`^[A-Za-z][A-Za-z _.-]{0,95}$`)
+
+func searchOrigin(platform, raw string) (string, error) {
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme != "https" || u.User != nil || u.Port() != "" {
+		return "", recovery.Fail(recovery.InvalidScope, nil)
+	}
+	host := strings.ToLower(u.Hostname())
+	if platform == "linkedin" && (host == "linkedin.com" || host == "www.linkedin.com") {
+		return "https://www.linkedin.com", nil
+	}
+	if platform == "seek" {
+		switch host {
+		case "au.seek.com", "seek.com.au", "www.seek.com.au", "seek.com", "www.seek.com":
+			return "https://www.seek.com.au", nil
+		case "nz.seek.com", "seek.co.nz", "www.seek.co.nz":
+			return "https://www.seek.co.nz", nil
+		}
+	}
+	return "", recovery.Fail(recovery.InvalidScope, nil)
+}
+
+func searchQueryMatches(req searchRecoveryRequest, current string) error {
+	expected, err := url.Parse(req.ExpectedURL)
+	if err != nil {
+		return recovery.Fail(recovery.InvalidScope, err)
+	}
+	actual, err := url.Parse(current)
+	if err != nil {
+		return recovery.Fail(recovery.InvalidScope, err)
+	}
+	wantedOrigin, err := searchOrigin(req.Platform, req.ExpectedURL)
+	if err != nil {
+		return err
+	}
+	actualOrigin, err := searchOrigin(req.Platform, current)
+	if err != nil || wantedOrigin != actualOrigin {
+		return recovery.Fail(recovery.InvalidScope, err)
+	}
+	searchPath := func(path string) string {
+		path = strings.TrimRight(strings.ToLower(path), "/")
+		if req.Platform == "linkedin" && (path == "/jobs/search" || path == "/jobs/search-results") {
+			return "linkedin_search"
+		}
+		return path
+	}
+	if searchPath(expected.Path) != searchPath(actual.Path) || req.Platform == "linkedin" && searchPath(actual.Path) != "linkedin_search" || req.Platform == "seek" && !strings.HasPrefix(strings.ToLower(actual.Path), "/jobs") {
+		return recovery.Fail(recovery.InvalidScope, nil)
+	}
+	ignored := map[string]bool{"start": true, "page": true, "pageNumber": true, "currentJobId": true, "origin": true, "refId": true, "trackingId": true, "ref": true, "referrer": true, "refresh": true}
+	canonical := func(values []string) string {
+		copy := append([]string(nil), values...)
+		sort.Strings(copy)
+		return strings.Join(copy, "\x00")
+	}
+	for key, values := range expected.Query() {
+		if !ignored[key] && canonical(values) != canonical(actual.Query()[key]) {
+			return recovery.Fail(recovery.InvalidScope, nil)
+		}
+	}
+	for key, values := range actual.Query() {
+		if !ignored[key] && canonical(values) != canonical(expected.Query()[key]) {
+			return recovery.Fail(recovery.InvalidScope, nil)
+		}
+	}
+	if strings.TrimSpace(req.Keyword) != "" && !strings.EqualFold(strings.TrimSpace(req.Keyword), strings.TrimSpace(expected.Query().Get("keywords"))) {
+		return recovery.Fail(recovery.InvalidScope, nil)
+	}
+	if strings.TrimSpace(req.Location) != "" {
+		located := expected.Query().Get("location") != "" || expected.Query().Get("geoId") != "" || expected.Query().Get("where") != "" || strings.Contains(strings.ToLower(expected.Path), "/in-")
+		if !located {
+			return recovery.Fail(recovery.InvalidScope, nil)
+		}
+	}
+	for key, value := range req.Filters {
+		if actual.Query().Get(key) != value || expected.Query().Get(key) != value {
+			return recovery.Fail(recovery.InvalidScope, nil)
+		}
+	}
+	return nil
+}
+
+func sanitizedSearchURL(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return ""
+	}
+	q := u.Query()
+	for _, key := range []string{"origin", "refId", "trackingId", "ref", "referrer", "refresh"} {
+		q.Del(key)
+	}
+	u.RawQuery, u.Fragment = q.Encode(), ""
+	return u.String()
+}
+
+func (b *Bot) recoverSearch(ctx context.Context, page *rod.Page, req searchRecoveryRequest) (searchRecoveryResult, error) {
+	var result searchRecoveryResult
+	origin, err := searchOrigin(req.Platform, req.ExpectedURL)
+	if err != nil {
+		return result, err
+	}
+	if req.Action == "" {
+		req.Action = "read"
+	}
+	if req.Action != "read" && req.Action != "advance" {
+		return result, recovery.Fail(recovery.InvalidPlan, nil)
+	}
+	scope := recovery.Scope{Stage: recovery.Search, Platform: req.Platform, Origin: origin, UserID: b.cfg.UserID, RunID: b.cfg.AutomationRunID}
+	adapter := &searchRecoveryAdapter{bot: b, page: page, request: req, scope: scope}
+	store := req.Store
+	if store == nil {
+		store = b.cfg.RecoveryStore
+	}
+	if store == nil && b.cfg.DB != nil {
+		store = &recovery.DBStore{DB: b.cfg.DB}
+	}
+	model := req.Model
+	if model == nil {
+		model = b.cfg.RecoveryModel
+	}
+	requestData, _ := json.Marshal(struct {
+		ExpectedURL string `json:"expected_url"`
+		Keyword     string `json:"keyword"`
+		Location    string `json:"location"`
+		Action      string `json:"action"`
+	}{sanitizedSearchURL(req.ExpectedURL), req.Keyword, req.Location, req.Action})
+	engine := recovery.Engine{Store: store, Model: model, Limits: req.Limits}
+	out, err := engine.Recover(ctx, recovery.Request{Scope: scope, Failure: recovery.Failure{Code: recovery.Unrecognized}, Context: requestData}, adapter)
+	result.Metrics, result.MethodID = out.Metrics, out.MethodID
+	if err != nil {
+		return result, err
+	}
+	if err = json.Unmarshal(out.Evidence.Output, &result); err != nil {
+		return result, recovery.Fail(recovery.InvalidPlan, err)
+	}
+	result.Metrics, result.MethodID = out.Metrics, out.MethodID
+	return result, nil
+}
+
+func (a *searchRecoveryAdapter) check(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if err := checkRecoveryBrowserGuard(ctx); err != nil {
+		return err
+	}
+	if a.page == nil {
+		return recovery.Fail(recovery.InvalidScope, nil)
+	}
+	if a.bot != nil && a.bot.stopped(ctx) {
+		return context.Canceled
+	}
+	if a.bot != nil && a.bot.cfg.BrowserMeter != nil && !DestructiveActionAllowed(a.bot.cfg.BrowserMeter) {
+		if err := a.bot.cfg.BrowserMeter.Err(); err != nil {
+			return err
+		}
+		return recovery.Fail(recovery.BudgetExceeded, nil)
+	}
+	return nil
+}
+
+// CaptureNativeNext observes known native pagination for trusted execution only.
+// It never supplies a compact snapshot to a model or activates a recipe.
+func (a *searchRecoveryAdapter) CaptureNativeNext(ctx context.Context, request recovery.Request) (recovery.Snapshot, error) {
+	if a.request.Platform != "linkedin" || a.request.Action != "advance" {
+		return recovery.Snapshot{}, recovery.Fail(recovery.InvalidScope, nil)
+	}
+	a.nativeNavigation = true
+	return a.Capture(ctx, request)
+}
+
+func (a *searchRecoveryAdapter) Capture(ctx context.Context, request recovery.Request) (recovery.Snapshot, error) {
+	var out recovery.Snapshot
+	if err := a.check(ctx); err != nil {
+		return out, err
+	}
+	page := a.page.Context(ctx).Timeout(8 * time.Second)
+	state, err := browser.PageLoginState(page, a.request.Platform)
+	if err != nil {
+		return out, recovery.Fail(recovery.InvalidScope, err)
+	}
+	if state == browser.LoginStateNo {
+		return out, recovery.Fail(recovery.AuthRequired, nil)
+	}
+	info, err := page.Info()
+	if err != nil {
+		return out, recovery.Fail(recovery.InvalidScope, err)
+	}
+	if err = searchQueryMatches(a.request, info.URL); err != nil {
+		return out, err
+	}
+	epoch := uuid.NewString()
+	script := jsCaptureSearchRecovery
+	if a.nativeNavigation {
+		script = jsCaptureNativeSearchNavigation
+	}
+	value, err := page.Eval(script, epoch, a.request.Platform)
+	if err != nil {
+		return out, recovery.Fail(recovery.InvalidScope, err)
+	}
+	var captured struct {
+		Auth     bool `json:"authenticated"`
+		Apply    bool `json:"application"`
+		Conflict bool `json:"identity_conflict"`
+		searchRecoveryData
+	}
+	if err = json.Unmarshal([]byte(value.Value.String()), &captured); err != nil {
+		return out, recovery.Fail(recovery.InvalidScope, err)
+	}
+	if captured.Apply {
+		return out, recovery.Fail(recovery.InvalidScope, nil)
+	}
+	if !captured.Auth {
+		return out, recovery.Fail(recovery.AuthRequired, nil)
+	}
+	if captured.Conflict {
+		return out, recovery.Fail(recovery.IdentityConflict, nil)
+	}
+	data := captured.searchRecoveryData
+	data.URL = sanitizedSearchURL(info.URL)
+	data.NavigationPending = a.navigationPending
+	if data.Truncated {
+		return out, recovery.Fail(recovery.Unrecognized, nil)
+	}
+	raw, _ := json.Marshal(data)
+	var shapes []any
+	var evidence []any
+	for _, node := range data.Nodes {
+		selector := searchSelector(data, node)
+		var keys []string
+		for key := range node.Attributes {
+			keys = append(keys, key)
+		}
+		sort.Strings(keys)
+		// Observed attribute values are checked in a bound method, not used as
+		// a cache namespace: renamed widgets must invalidate and repair, while
+		// a different title/employer cannot change the structural signature.
+		shapes = append(shapes, struct {
+			Tag, Role, ParentTag, ParentRole string
+			Attributes                       []string
+		}{selector.Tag, selector.Role, selector.ParentTag, selector.ParentRole, keys})
+		evidence = append(evidence, struct {
+			Selector                     searchRecoverySelector
+			Text, Href, JobID            string
+			Disabled, Loading, Zero, End bool
+		}{selector, node.Text, node.Href, node.JobID, node.Disabled, node.Loading, node.Zero, node.End})
+	}
+	// A set makes repeated rows and different current job counts compatible.
+	shapeSet := map[string]bool{}
+	for _, shape := range shapes {
+		shapeSet[recovery.Signature(shape)] = true
+	}
+	var ordered []string
+	for shape := range shapeSet {
+		ordered = append(ordered, shape)
+	}
+	sort.Strings(ordered)
+	out = recovery.Snapshot{ID: epoch, Scope: request.Scope, Signature: recovery.Signature([]any{a.request.Action, ordered}), EvidenceKey: recovery.Signature([]any{data.URL, data.Loading, data.NavigationPending, evidence}), Data: raw}
+	return out, nil
+}
+
+func searchDecode(raw json.RawMessage, target any) error {
+	if len(raw) == 0 || len(raw) > 65536 {
+		return recovery.Fail(recovery.InvalidPlan, nil)
+	}
+	decoder := json.NewDecoder(strings.NewReader(string(raw)))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(target); err != nil {
+		return recovery.Fail(recovery.InvalidPlan, nil)
+	}
+	if decoder.Decode(new(any)) != io.EOF {
+		return recovery.Fail(recovery.InvalidPlan, nil)
+	}
+	return nil
+}
+func searchData(snapshot recovery.Snapshot) (searchRecoveryData, error) {
+	var data searchRecoveryData
+	err := searchDecode(snapshot.Data, &data)
+	return data, err
+}
+func searchPlan(plan recovery.Plan) (searchRecoveryPlan, error) {
+	var p searchRecoveryPlan
+	err := searchDecode(plan.Data, &p)
+	return p, err
+}
+func searchNode(data searchRecoveryData, ref string) (searchRecoveryNode, bool) {
+	for _, node := range data.Nodes {
+		if node.Ref == ref {
+			return node, true
+		}
+	}
+	return searchRecoveryNode{}, false
+}
+func searchWithin(data searchRecoveryData, ref, ancestor string) bool {
+	for depth := 0; depth <= len(data.Nodes); depth++ {
+		if ref == ancestor {
+			return true
+		}
+		node, ok := searchNode(data, ref)
+		if !ok || node.ParentRef == "" {
+			return false
+		}
+		ref = node.ParentRef
+	}
+	return false
+}
+func searchSelector(data searchRecoveryData, node searchRecoveryNode) searchRecoverySelector {
+	selector := searchRecoverySelector{Tag: node.Tag, Role: node.Role, Attributes: map[string]string{}}
+	letters := func(value string) string {
+		return strings.Map(func(r rune) rune {
+			if r >= 'A' && r <= 'Z' {
+				return r + ('a' - 'A')
+			}
+			if r >= 'a' && r <= 'z' {
+				return r
+			}
+			return -1
+		}, value)
+	}
+	for key, value := range node.Attributes {
+		if !searchStableValue.MatchString(value) {
+			continue
+		}
+		private := false
+		for _, observed := range data.Nodes {
+			fact := letters(observed.Text)
+			if len(fact) >= 3 && strings.Contains(letters(value), fact) {
+				private = true
+				break
+			}
+		}
+		if !private {
+			selector.Attributes[key] = value
+		}
+	}
+	if parent, ok := searchNode(data, node.ParentRef); ok {
+		selector.ParentTag, selector.ParentRole = parent.Tag, parent.Role
+	}
+	return selector
+}
+func searchSelectorMatches(data searchRecoveryData, selector searchRecoverySelector, node searchRecoveryNode) bool {
+	if selector.Tag == "" || node.Tag != selector.Tag || node.Role != selector.Role {
+		return false
+	}
+	for key, value := range selector.Attributes {
+		if node.Attributes[key] != value {
+			return false
+		}
+	}
+	if selector.ParentTag != "" {
+		parent, ok := searchNode(data, node.ParentRef)
+		if !ok || parent.Tag != selector.ParentTag || parent.Role != selector.ParentRole {
+			return false
+		}
+	}
+	return true
+}
+func searchMatches(data searchRecoveryData, selector searchRecoverySelector, within string) []searchRecoveryNode {
+	var matches []searchRecoveryNode
+	for _, node := range data.Nodes {
+		if searchSelectorMatches(data, selector, node) && (within == "" || searchWithin(data, node.Ref, within)) {
+			matches = append(matches, node)
+		}
+	}
+	return matches
+}
+
+func searchTemplateRefs(t searchRecoveryTemplate) map[string]string {
+	return map[string]string{"card": t.CardRef, "title": t.TitleRef, "company": t.CompanyRef, "location": t.LocationRef, "link": t.LinkRef}
+}
+func searchTemplates(p searchRecoveryPlan) []searchRecoveryTemplate {
+	if len(p.Templates) > 0 {
+		return p.Templates
+	}
+	if p.CardRef == "" {
+		return nil
+	}
+	return []searchRecoveryTemplate{{p.CardRef, p.TitleRef, p.CompanyRef, p.LocationRef, p.LinkRef}}
+}
+func searchPlanRefs(p searchRecoveryPlan) map[string]string {
+	refs := map[string]string{"list": p.ListRef, "card": p.CardRef, "title": p.TitleRef, "company": p.CompanyRef, "location": p.LocationRef, "link": p.LinkRef, "zero": p.ZeroRef, "end": p.EndRef, "control": p.ControlRef}
+	for i, t := range p.Templates {
+		for key, ref := range searchTemplateRefs(t) {
+			refs[fmt.Sprintf("template%d_%s", i, key)] = ref
+		}
+	}
+	return refs
+}
+func compileSearchMethod(data searchRecoveryData, plan searchRecoveryPlan) (searchRecoveryMethod, error) {
+	method := searchRecoveryMethod{Version: 2, Mode: plan.Mode, Amount: plan.Amount, Selectors: map[string]searchRecoverySelector{}}
+	for key, ref := range map[string]string{"list": plan.ListRef, "zero": plan.ZeroRef, "end": plan.EndRef, "control": plan.ControlRef} {
+		if ref == "" {
+			continue
+		}
+		node, ok := searchNode(data, ref)
+		if !ok {
+			return method, recovery.Fail(recovery.Stale, nil)
+		}
+		method.Selectors[key] = searchSelector(data, node)
+	}
+	canonical := map[string]map[string]searchRecoverySelector{}
+	for _, t := range searchTemplates(plan) {
+		selectors := map[string]searchRecoverySelector{}
+		for key, ref := range searchTemplateRefs(t) {
+			if ref == "" {
+				continue
+			}
+			node, ok := searchNode(data, ref)
+			if !ok {
+				return method, recovery.Fail(recovery.Stale, nil)
+			}
+			selectors[key] = searchSelector(data, node)
+		}
+		canonical[recovery.Signature(selectors)] = selectors
+	}
+	var keys []string
+	for key := range canonical {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	for _, key := range keys {
+		method.Templates = append(method.Templates, canonical[key])
+	}
+	return method, nil
+}
+func bindSearchSelectors(data searchRecoveryData, selectors map[string]searchRecoverySelector, list string) (searchRecoveryTemplate, error) {
+	for _, card := range searchMatches(data, selectors["card"], list) {
+		refs := map[string]string{"card": card.Ref}
+		valid := true
+		for _, key := range []string{"title", "company", "location", "link"} {
+			selector, ok := selectors[key]
+			if !ok {
+				continue
+			}
+			matches := searchMatches(data, selector, card.Ref)
+			if len(matches) != 1 {
+				valid = false
+				break
+			}
+			refs[key] = matches[0].Ref
+		}
+		if valid {
+			return searchRecoveryTemplate{refs["card"], refs["title"], refs["company"], refs["location"], refs["link"]}, nil
+		}
+	}
+	if data.Loading {
+		return searchRecoveryTemplate{}, recovery.Fail(recovery.Stale, nil)
+	}
+	return searchRecoveryTemplate{}, recovery.Fail(recovery.Rejected, nil)
+}
+func bindSearchMethod(data searchRecoveryData, method searchRecoveryMethod) (searchRecoveryPlan, error) {
+	plan := searchRecoveryPlan{Mode: method.Mode, Amount: method.Amount}
+	refs := map[string]string{}
+	for _, key := range []string{"list", "zero", "end", "control"} {
+		selector, ok := method.Selectors[key]
+		if !ok {
+			continue
+		}
+		matches := searchMatches(data, selector, "")
+		if len(matches) == 0 {
+			if data.Loading {
+				return plan, recovery.Fail(recovery.Stale, nil)
+			}
+			return plan, recovery.Fail(recovery.Rejected, nil)
+		}
+		if len(matches) != 1 {
+			return plan, recovery.Fail(recovery.Rejected, nil)
+		}
+		refs[key] = matches[0].Ref
+	}
+	plan.ListRef, plan.ZeroRef, plan.EndRef, plan.ControlRef = refs["list"], refs["zero"], refs["end"], refs["control"]
+	templates := method.Templates
+	if method.Version == 1 && method.Mode == "results" {
+		templates = []map[string]searchRecoverySelector{method.Selectors}
+	}
+	for _, selectors := range templates {
+		t, err := bindSearchSelectors(data, selectors, plan.ListRef)
+		if err != nil {
+			return plan, err
+		}
+		plan.Templates = append(plan.Templates, t)
+	}
+	return plan, nil
+}
+func (a *searchRecoveryAdapter) Bind(_ context.Context, snapshot recovery.Snapshot, method recovery.Method) (recovery.Plan, error) {
+	var definition searchRecoveryMethod
+	if err := searchDecode(method.Definition, &definition); err != nil {
+		return recovery.Plan{}, err
+	}
+	if definition.Version != 1 && definition.Version != 2 {
+		return recovery.Plan{}, recovery.Fail(recovery.InvalidPlan, nil)
+	}
+	data, err := searchData(snapshot)
+	if err != nil {
+		return recovery.Plan{}, err
+	}
+	bound, err := bindSearchMethod(data, definition)
+	if err != nil {
+		return recovery.Plan{}, err
+	}
+	raw, _ := json.Marshal(bound)
+	return recovery.Plan{SnapshotID: snapshot.ID, Data: raw}, nil
+}
+
+func (a *searchRecoveryAdapter) Validate(ctx context.Context, snapshot recovery.Snapshot, plan recovery.Plan) error {
+	if err := a.check(ctx); err != nil {
+		return err
+	}
+	if snapshot.Scope != a.scope || plan.SnapshotID != snapshot.ID {
+		return recovery.Fail(recovery.Stale, nil)
+	}
+	data, err := searchData(snapshot)
+	if err != nil {
+		return err
+	}
+	if err = searchQueryMatches(a.request, data.URL); err != nil {
+		return err
+	}
+	p, err := searchPlan(plan)
+	if err != nil {
+		return err
+	}
+	if data.NativeNavigation {
+		if !a.nativeNavigation || p.Mode != "next" {
+			return recovery.Fail(recovery.InvalidPlan, nil)
+		}
+		control, ok := searchNode(data, p.ControlRef)
+		if !ok || control.Tag != "button" || control.Attributes["aria-label"] != "View next page" {
+			return recovery.Fail(recovery.InvalidPlan, nil)
+		}
+	}
+	for _, ref := range searchPlanRefs(p) {
+		if ref != "" {
+			node, ok := searchNode(data, ref)
+			if !searchRefPattern.MatchString(ref) || !ok || node.Truncated {
+				return recovery.Fail(recovery.InvalidPlan, nil)
+			}
+		}
+	}
+	if a.request.Action == "read" && (p.Mode == "next" || p.Mode == "scroll" || p.Mode == "end") {
+		return recovery.Fail(recovery.InvalidPlan, nil)
+	}
+	if a.request.Action == "advance" && p.Mode == "results" {
+		return recovery.Fail(recovery.InvalidPlan, nil)
+	}
+	if p.Mode != "scroll" && p.Mode != "wait" && p.Amount != 0 {
+		return recovery.Fail(recovery.InvalidPlan, nil)
+	}
+	if len(p.Templates) > 8 || len(p.Templates) > 0 && (p.CardRef != "" || p.TitleRef != "" || p.CompanyRef != "" || p.LocationRef != "" || p.LinkRef != "") {
+		return recovery.Fail(recovery.InvalidPlan, nil)
+	}
+	if p.Mode != "results" && (len(p.Templates) > 0 || p.ListRef != "" || p.CardRef != "" || p.TitleRef != "" || p.CompanyRef != "" || p.LocationRef != "" || p.LinkRef != "") {
+		return recovery.Fail(recovery.InvalidPlan, nil)
+	}
+	if p.Mode != "results" && p.Mode != "next" && p.Mode != "scroll" && p.ControlRef != "" || p.Mode != "empty" && p.ZeroRef != "" || p.Mode != "end" && p.Mode != "results" && p.EndRef != "" {
+		return recovery.Fail(recovery.InvalidPlan, nil)
+	}
+	switch p.Mode {
+	case "results":
+		if data.Loading {
+			return recovery.Fail(recovery.Stale, nil)
+		}
+		if p.ListRef == "" || len(searchTemplates(p)) == 0 {
+			return recovery.Fail(recovery.InvalidPlan, nil)
+		}
+		for _, t := range searchTemplates(p) {
+			if t.CardRef == "" || t.TitleRef == "" || t.CompanyRef == "" || t.LinkRef == "" || t.TitleRef == t.CompanyRef || t.CardRef == p.ListRef || !searchWithin(data, t.CardRef, p.ListRef) {
+				return recovery.Fail(recovery.InvalidPlan, nil)
+			}
+			for _, ref := range []string{t.TitleRef, t.CompanyRef, t.LinkRef, t.LocationRef} {
+				if ref != "" && (ref == t.CardRef || !searchWithin(data, ref, t.CardRef)) {
+					return recovery.Fail(recovery.InvalidPlan, nil)
+				}
+			}
+		}
+		jobs, err := a.extract(data, p)
+		if err != nil {
+			return err
+		}
+		if len(jobs) == 0 {
+			return recovery.Fail(recovery.Rejected, nil)
+		}
+		if p.ControlRef != "" {
+			node, _ := searchNode(data, p.ControlRef)
+			if !node.CanNext || node.Disabled {
+				return recovery.Fail(recovery.InvalidPlan, nil)
+			}
+		}
+		if p.EndRef != "" {
+			node, _ := searchNode(data, p.EndRef)
+			if !node.End {
+				return recovery.Fail(recovery.Rejected, nil)
+			}
+		}
+	case "empty":
+		node, ok := searchNode(data, p.ZeroRef)
+		if !ok || !node.Zero || data.Loading || searchJobIDs(data) != "" {
+			return recovery.Fail(recovery.Rejected, nil)
+		}
+	case "end":
+		node, ok := searchNode(data, p.EndRef)
+		if !ok || !node.End || data.Loading {
+			return recovery.Fail(recovery.Rejected, nil)
+		}
+	case "next":
+		node, ok := searchNode(data, p.ControlRef)
+		if !ok || !node.CanNext || node.Disabled || data.NavigationPending {
+			return recovery.Fail(recovery.InvalidPlan, nil)
+		}
+	case "scroll":
+		node, ok := searchNode(data, p.ControlRef)
+		if !ok || !node.CanScroll || data.NavigationPending || p.Amount < 1 || p.Amount > 1000 || searchJobIDs(data) == "" {
+			return recovery.Fail(recovery.InvalidPlan, nil)
+		}
+	case "wait":
+		if !data.Loading && !data.NavigationPending || p.Amount < 1 || p.Amount > 1500 {
+			return recovery.Fail(recovery.InvalidPlan, nil)
+		}
+	default:
+		return recovery.Fail(recovery.InvalidPlan, nil)
+	}
+	return nil
+}
+
+func (a *searchRecoveryAdapter) extract(data searchRecoveryData, p searchRecoveryPlan) ([]linkedInJob, error) {
+	method, err := compileSearchMethod(data, p)
+	if err != nil {
+		return nil, err
+	}
+	// Every observed native listing must be represented. A heterogeneous row or
+	// missing required field is an unresolved structure, never a partial success.
+	expected := map[string]bool{}
+	for _, id := range strings.Split(searchJobIDs(data), ",") {
+		if id != "" {
+			expected[id] = true
+		}
+	}
+	byCard := map[string]linkedInJob{}
+	covered := map[string]bool{}
+	for _, selectors := range method.Templates {
+		for _, card := range searchMatches(data, selectors["card"], p.ListRef) {
+			ownedIDs := map[string]bool{}
+			for _, node := range data.Nodes {
+				if node.Href != "" && searchWithin(data, node.Ref, card.Ref) {
+					u, _ := url.Parse(node.Href)
+					if u != nil {
+						if m := searchListingID.FindStringSubmatch(u.Path); len(m) == 2 {
+							ownedIDs[m[1]] = true
+						}
+					}
+				}
+			}
+			if len(ownedIDs) == 0 {
+				continue
+			}
+			if len(ownedIDs) != 1 {
+				return nil, recovery.Fail(recovery.Rejected, nil)
+			}
+			values := map[string]searchRecoveryNode{}
+			valid := true
+			for _, key := range []string{"title", "company", "link", "location"} {
+				selector, exists := selectors[key]
+				if !exists {
+					continue
+				}
+				matches := searchMatches(data, selector, card.Ref)
+				if len(matches) != 1 || matches[0].Truncated {
+					valid = false
+					break
+				}
+				values[key] = matches[0]
+			}
+			if !valid {
+				continue
+			} // Another explicitly observed template may own this row.
+			href := values["link"].Href
+			u, parseErr := url.Parse(href)
+			if href == "" || parseErr != nil {
+				continue
+			}
+			m := searchListingID.FindStringSubmatch(u.Path)
+			origin, originErr := searchOrigin(a.request.Platform, href)
+			if len(m) != 2 || originErr != nil || origin != a.scope.Origin {
+				continue
+			}
+			id := m[1]
+			for _, node := range data.Nodes {
+				if node.JobID != "" && (searchWithin(data, node.Ref, card.Ref) || searchWithin(data, card.Ref, node.Ref) && searchWithin(data, node.Ref, p.ListRef)) && node.JobID != id {
+					return nil, recovery.Fail(recovery.IdentityConflict, nil)
+				}
+			}
+			if !ownedIDs[id] || strings.TrimSpace(values["title"].Text) == "" || strings.TrimSpace(values["company"].Text) == "" {
+				continue
+			}
+			// Scope normalizes same-country host aliases for recipe reuse,
+			// but navigation keeps the exact observed authenticated host.
+			canonical := href
+			job := linkedInJob{ID: id, Title: deduplicateTitle(values["title"].Text), Company: strings.TrimSpace(values["company"].Text), Location: strings.TrimSpace(values["location"].Text), URL: canonical}
+			for _, node := range data.Nodes {
+				if searchWithin(data, node.Ref, card.Ref) {
+					text := strings.ToLower(strings.TrimSpace(node.Text))
+					job.EasyApply = job.EasyApply || text == "easy apply" || text == "quick apply"
+					job.AlreadyApplied = job.AlreadyApplied || text == "applied" || strings.HasPrefix(text, "you applied") || strings.HasPrefix(text, "applied on ")
+				}
+			}
+			if previous, exists := byCard[card.Ref]; exists && previous != job {
+				return nil, recovery.Fail(recovery.Rejected, nil)
+			}
+			byCard[card.Ref] = job
+			covered[id] = true
+		}
+	}
+	if len(covered) != len(expected) {
+		var missing []string
+		for id := range expected {
+			if !covered[id] {
+				missing = append(missing, id)
+			}
+		}
+		sort.Strings(missing)
+		diagnostic, _ := json.Marshal(struct {
+			Reason     string   `json:"reason"`
+			MissingIDs []string `json:"missing_native_listing_ids"`
+		}{"incomplete_listing_coverage", missing})
+		return nil, recovery.FailWithDiagnostic(recovery.Rejected, diagnostic)
+	}
+	var jobs []linkedInJob
+	seen := map[string]linkedInJob{}
+	for _, node := range data.Nodes {
+		if job, ok := byCard[node.Ref]; ok {
+			if previous, exists := seen[job.ID]; exists {
+				if previous != job {
+					return nil, recovery.Fail(recovery.IdentityConflict, nil)
+				}
+				continue
+			}
+			seen[job.ID] = job
+			jobs = append(jobs, job)
+		}
+	}
+	if len(jobs) > 50 {
+		return nil, recovery.Fail(recovery.Unrecognized, nil)
+	}
+	return jobs, nil
+}
+func searchJobIDs(data searchRecoveryData) string {
+	set := map[string]bool{}
+	for _, node := range data.Nodes {
+		if node.JobID != "" {
+			set[node.JobID] = true
+		}
+		if node.Href != "" {
+			u, err := url.Parse(node.Href)
+			if err == nil {
+				if m := searchListingID.FindStringSubmatch(u.Path); len(m) == 2 {
+					set[m[1]] = true
+				}
+			}
+		}
+	}
+	var ids []string
+	for id := range set {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	return strings.Join(ids, ",")
+}
+
+func (a *searchRecoveryAdapter) PlanKey(_ context.Context, snapshot recovery.Snapshot, plan recovery.Plan) (string, error) {
+	if a.nativeNavigation {
+		return "", recovery.Fail(recovery.InvalidPlan, nil)
+	}
+	data, err := searchData(snapshot)
+	if err != nil {
+		return "", err
+	}
+	p, err := searchPlan(plan)
+	if err != nil {
+		return "", err
+	}
+	method, err := compileSearchMethod(data, p)
+	return recovery.Signature(method), err
+}
+func (*searchRecoveryAdapter) ActionCount(_ context.Context, _ recovery.Snapshot, plan recovery.Plan) (int, error) {
+	p, err := searchPlan(plan)
+	if err != nil {
+		return 0, err
+	}
+	if p.Mode == "next" || p.Mode == "scroll" || p.Mode == "wait" {
+		return 1, nil
+	}
+	return 0, nil
+}
+
+func (a *searchRecoveryAdapter) Execute(ctx context.Context, snapshot recovery.Snapshot, plan recovery.Plan) (recovery.Evidence, error) {
+	if err := a.check(ctx); err != nil {
+		return recovery.Evidence{}, err
+	}
+	data, err := searchData(snapshot)
+	if err != nil {
+		return recovery.Evidence{}, err
+	}
+	p, err := searchPlan(plan)
+	if err != nil {
+		return recovery.Evidence{}, err
+	}
+	info, err := a.page.Context(ctx).Info()
+	if err != nil {
+		return recovery.Evidence{}, err
+	}
+	if err = searchQueryMatches(a.request, info.URL); err != nil {
+		return recovery.Evidence{}, err
+	}
+	probe, err := a.page.Context(ctx).Eval(jsCheckSearchRecovery, snapshot.ID)
+	if err != nil || probe == nil || !probe.Value.Bool() {
+		return recovery.Evidence{}, recovery.Fail(recovery.Stale, err)
+	}
+	result := searchRecoveryResult{}
+	switch p.Mode {
+	case "results":
+		result.Jobs, err = a.extract(data, p)
+		if err != nil {
+			return recovery.Evidence{}, err
+		}
+		result.End = p.EndRef != ""
+	case "empty":
+		result.Empty = true
+	case "end":
+		result.End = true
+	case "next", "scroll", "wait":
+		before := searchJobIDs(data)
+		if a.navigationPending {
+			before = a.pendingIDs
+		}
+		if p.Mode == "wait" {
+			select {
+			case <-ctx.Done():
+				return recovery.Evidence{}, ctx.Err()
+			case <-time.After(time.Duration(p.Amount) * time.Millisecond):
+			}
+		}
+		if p.Mode == "scroll" {
+			if err = a.check(ctx); err != nil {
+				return recovery.Evidence{}, err
+			}
+			a.navigationPending, a.pendingIDs = true, before
+			value, e := a.page.Context(ctx).Eval(jsScrollSearchRecovery, snapshot.ID, p.ControlRef, p.Amount)
+			if e != nil || value == nil || !value.Value.Bool() {
+				return recovery.Evidence{}, recovery.Fail(recovery.Stale, e)
+			}
+		}
+		if p.Mode == "next" {
+			control, e := a.page.Context(ctx).ElementByJS(rod.Eval(jsSearchRecoveryElement, snapshot.ID, p.ControlRef))
+			if e != nil {
+				return recovery.Evidence{}, recovery.Fail(recovery.Stale, e)
+			}
+			if e = control.Context(ctx).ScrollIntoView(); e != nil {
+				return recovery.Evidence{}, recovery.Fail(recovery.Stale, e)
+			}
+			point, e := control.Context(ctx).Interactable()
+			if e != nil {
+				return recovery.Evidence{}, recovery.Fail(recovery.Stale, e)
+			}
+			if e = moveBoundedMouse(ctx, a.page, *point); e != nil {
+				return recovery.Evidence{}, e
+			}
+			if e = a.check(ctx); e != nil {
+				return recovery.Evidence{}, e
+			}
+			currentURL, e := a.page.Context(ctx).Info()
+			if e != nil {
+				return recovery.Evidence{}, e
+			}
+			if e = searchQueryMatches(a.request, currentURL.URL); e != nil {
+				return recovery.Evidence{}, e
+			}
+			point, e = control.Context(ctx).Interactable()
+			if e != nil {
+				return recovery.Evidence{}, recovery.Fail(recovery.Stale, e)
+			}
+			current, e := a.page.Context(ctx).Eval(jsCheckSearchRecovery, snapshot.ID)
+			if e != nil || current == nil || !current.Value.Bool() {
+				return recovery.Evidence{}, recovery.Fail(recovery.Stale, e)
+			}
+			a.navigationPending, a.pendingIDs = true, before
+			if e = clickBoundedMouse(ctx, a.page, *point); e != nil {
+				return recovery.Evidence{}, recovery.Fail(recovery.NoProgress, e)
+			}
+		}
+		var fresh recovery.Snapshot
+		var after searchRecoveryData
+		for attempt := 0; attempt < 12; attempt++ {
+			if err = a.check(ctx); err != nil {
+				return recovery.Evidence{}, err
+			}
+			select {
+			case <-ctx.Done():
+				return recovery.Evidence{}, ctx.Err()
+			case <-time.After(200 * time.Millisecond):
+			}
+			fresh, err = a.Capture(ctx, recovery.Request{Scope: a.scope})
+			if err != nil {
+				return recovery.Evidence{}, err
+			}
+			after, err = searchData(fresh)
+			if err != nil {
+				return recovery.Evidence{}, err
+			}
+			if !after.Loading && (searchJobIDs(after) != before && searchJobIDs(after) != "" || p.Mode == "wait" && data.Loading && !a.navigationPending) {
+				break
+			}
+		}
+		advanced := searchJobIDs(after) != before && searchJobIDs(after) != "" && !after.Loading
+		settled := p.Mode == "wait" && data.Loading && !a.navigationPending && !after.Loading
+		if !advanced && !settled {
+			return recovery.Evidence{}, recovery.Fail(recovery.NoProgress, nil)
+		}
+		a.navigationPending, a.pendingIDs = false, ""
+		a.postActionSnapshotID = fresh.ID
+		result.Advanced, result.NeedsRescan = advanced, true
+	}
+	if p.Mode == "results" && p.ControlRef != "" {
+		result.Navigation = &searchRecoveryNavigation{Kind: "next", Ref: p.ControlRef, SnapshotID: snapshot.ID}
+	}
+	raw, _ := json.Marshal(result)
+	return recovery.Evidence{Progress: len(result.Jobs) > 0 || result.Empty || result.End || result.Advanced || result.NeedsRescan, Learnable: p.Mode != "wait" && !a.nativeNavigation, Output: raw}, nil
+}
+func (a *searchRecoveryAdapter) Verify(ctx context.Context, snapshot recovery.Snapshot, plan recovery.Plan, evidence recovery.Evidence) error {
+	if err := a.check(ctx); err != nil {
+		return err
+	}
+	var result searchRecoveryResult
+	if err := searchDecode(evidence.Output, &result); err != nil {
+		return err
+	}
+	if !evidence.Progress {
+		return recovery.Fail(recovery.NoProgress, nil)
+	}
+	info, err := a.page.Context(ctx).Info()
+	if err != nil {
+		return err
+	}
+	if err = searchQueryMatches(a.request, info.URL); err != nil {
+		return err
+	}
+	p, err := searchPlan(plan)
+	if err != nil {
+		return err
+	}
+	if p.Mode == "next" || p.Mode == "scroll" || p.Mode == "wait" {
+		if !result.Advanced && (p.Mode != "wait" || !result.NeedsRescan) {
+			return recovery.Fail(recovery.NoProgress, nil)
+		}
+		probe, e := a.page.Context(ctx).Eval(jsCheckSearchRecovery, a.postActionSnapshotID)
+		if e != nil || probe == nil || !probe.Value.Bool() {
+			return recovery.Fail(recovery.Stale, e)
+		}
+		return nil
+	}
+	value, err := a.page.Context(ctx).Eval(jsCheckSearchRecovery, snapshot.ID)
+	if err != nil || value == nil || !value.Value.Bool() {
+		return recovery.Fail(recovery.Stale, err)
+	}
+	return a.Validate(ctx, snapshot, plan)
+}
+func (a *searchRecoveryAdapter) Definition(_ context.Context, snapshot recovery.Snapshot, plan recovery.Plan) (json.RawMessage, error) {
+	if a.nativeNavigation {
+		return nil, recovery.ErrNotReusable
+	}
+	data, err := searchData(snapshot)
+	if err != nil {
+		return nil, err
+	}
+	p, err := searchPlan(plan)
+	if err != nil {
+		return nil, err
+	}
+	if p.Mode == "wait" {
+		return nil, recovery.ErrNotReusable
+	}
+	definition, err := compileSearchMethod(data, p)
+	if err != nil {
+		return nil, err
+	}
+	bound, err := bindSearchMethod(data, definition)
+	if err != nil {
+		return nil, recovery.ErrNotReusable
+	}
+	if p.Mode == "results" {
+		original, err := a.extract(data, p)
+		if err != nil {
+			return nil, err
+		}
+		replayed, err := a.extract(data, bound)
+		if err != nil {
+			return nil, recovery.ErrNotReusable
+		}
+		left, _ := json.Marshal(original)
+		right, _ := json.Marshal(replayed)
+		if string(left) != string(right) || bound.ListRef != p.ListRef || bound.ControlRef != p.ControlRef || bound.EndRef != p.EndRef {
+			return nil, recovery.ErrNotReusable
+		}
+	}
+	raw, err := json.Marshal(definition)
+	return raw, err
+}
+
+// verifiedSearchZeroResults never interprets absence of recognized cards as zero.
+func (b *Bot) verifiedSearchZeroResults(ctx context.Context, page *rod.Page, req searchRecoveryRequest) (bool, error) {
+	origin, err := searchOrigin(req.Platform, req.ExpectedURL)
+	if err != nil {
+		return false, err
+	}
+	scope := recovery.Scope{Stage: recovery.Search, Platform: req.Platform, Origin: origin, UserID: b.cfg.UserID, RunID: b.cfg.AutomationRunID}
+	a := &searchRecoveryAdapter{bot: b, page: page, request: req, scope: scope}
+	snap, err := a.Capture(ctx, recovery.Request{Scope: scope})
+	if err != nil {
+		return false, err
+	}
+	data, err := searchData(snap)
+	if err != nil {
+		return false, err
+	}
+	if data.Loading || searchJobIDs(data) != "" {
+		return false, nil
+	}
+	for _, node := range data.Nodes {
+		if node.Zero {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+var _ recovery.Adapter = (*searchRecoveryAdapter)(nil)
+
+func validateSearchJobIdentities(req searchRecoveryRequest, jobs []linkedInJob) error {
+	origin, err := searchOrigin(req.Platform, req.ExpectedURL)
+	if err != nil {
+		return err
+	}
+	for _, job := range jobs {
+		parsed, err := url.Parse(job.URL)
+		if err != nil {
+			return recovery.Fail(recovery.IdentityConflict, nil)
+		}
+		observed, err := searchOrigin(req.Platform, job.URL)
+		id := searchListingID.FindStringSubmatch(parsed.Path)
+		pathMatches := req.Platform == "linkedin" && strings.HasPrefix(parsed.Path, "/jobs/view/") || req.Platform == "seek" && strings.HasPrefix(parsed.Path, "/job/")
+		if err != nil || observed != origin || !pathMatches || len(id) != 2 || id[1] != job.ID {
+			return recovery.Fail(recovery.IdentityConflict, nil)
+		}
+	}
+	return nil
+}
