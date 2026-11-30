@@ -244,16 +244,17 @@ func TestLinkedInPrepare_DriftStopsBeforeFormScan(t *testing.T) {
 func TestSubmitEasyApply_VerifiedNativeConfirmation(t *testing.T) {
 	br := launchTestBrowser(t)
 	html := `<main data-job-id="4479748087"><h1>Verified role</h1>
+ <a aria-label="Company, Company">Company</a>
  <button onclick="this.remove();document.getElementById('modal').style.display='block'">Easy Apply</button>
  <div id="modal" class="jobs-easy-apply-modal" role="dialog" aria-label="Easy Apply" style="display:none">
- <button data-live-test-easy-apply-submit-button onclick="this.parentElement.innerHTML='Your application was sent to Company'">Submit application</button>
+ <button data-live-test-easy-apply-submit-button onclick="if(!event.isTrusted)return;this.parentElement.innerHTML='Your application was sent to Company'">Submit application</button>
  </div></main>`
 	srv := fixtureServer(t, "4479748087", "", html, "")
 	db, err := appdb.Open(filepath.Join(t.TempDir(), "test.db"))
 	require.NoError(t, err)
 	defer func() { _ = db.Close() }()
 	b := &Bot{cfg: Config{DB: db, UserID: "u1"}, stopCh: make(chan struct{})}
-	job := linkedInJob{ID: "4479748087", URL: srv.URL + "/jobs/view/4479748087", Title: "Role", Company: "Company"}
+	job := linkedInJob{ID: "4479748087", URL: srv.URL + "/jobs/view/4479748087", Title: "Verified role", Company: "Company"}
 	lazy := &lazyDocGen{b: b, job: job, ctx: context.Background()}
 	require.True(t, b.submitEasyApply(context.Background(), br, job, lazy, 8, "match", nil, llm.UsageSnapshot{}))
 	var count int
