@@ -1123,7 +1123,9 @@ type linkedInJob struct {
 
 func (b *Bot) scrapeLinkedInJobs(ctx context.Context, page *rod.Page, keyword string, target domain.SearchTarget) ([]linkedInJob, error) {
 	page = page.Context(ctx)
-	b.navigateLinkedInSearch(page, keyword, target)
+	if err := b.navigateLinkedInSearch(page, keyword, target); err != nil {
+		return nil, err
+	}
 
 	cap := b.cfg.Settings.MaxJobsPerKeyword
 	if cap <= 0 {
@@ -1139,7 +1141,7 @@ func (b *Bot) scrapeLinkedInJobs(ctx context.Context, page *rod.Page, keyword st
 	return jobs, nil
 }
 
-func (b *Bot) navigateLinkedInSearch(page *rod.Page, keyword string, target domain.SearchTarget) {
+func (b *Bot) navigateLinkedInSearch(page *rod.Page, keyword string, target domain.SearchTarget) error {
 	searchURL := b.buildLinkedInSearchURL(keyword, target)
 	arrangement := searchArrangementLabel(target)
 	b.log.Info().
@@ -1149,19 +1151,28 @@ func (b *Bot) navigateLinkedInSearch(page *rod.Page, keyword string, target doma
 		Msg("linkedin: searching")
 	b.log.Debug().Str("url", redactURL(searchURL)).Msg("linkedin: navigating to search URL")
 	if err := page.Timeout(30 * time.Second).Navigate(searchURL); err != nil {
+		if browserTransportLost(err) {
+			return err
+		}
 		b.log.Warn().Err(err).Msg("linkedin: navigate timed out, proceeding anyway")
 	}
 	b.log.Info().Msg("linkedin: navigate done, waiting for load")
 	if err := page.Timeout(30 * time.Second).WaitLoad(); err != nil {
+		if browserTransportLost(err) {
+			return err
+		}
 		b.log.Warn().Err(err).Msg("linkedin: WaitLoad timed out, proceeding anyway")
 	}
-	_ = page.Timeout(10 * time.Second).WaitStable(2 * time.Second)
+	if err := page.Timeout(10 * time.Second).WaitStable(2 * time.Second); browserTransportLost(err) {
+		return err
+	}
 	b.interactionPause()
 	b.interactionPause()
 	if !linkedInSearchPageAuthenticated(page) {
 		b.log.Warn().Msg("linkedin: search page does not look authenticated (authwall or login)")
 	}
 	b.log.Info().Msg("linkedin: page ready, scraping cards")
+	return nil
 }
 
 // deduplicateTitle removes the duplicated-line artefact LinkedIn's DOM produces,

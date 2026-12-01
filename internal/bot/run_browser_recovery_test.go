@@ -8,6 +8,7 @@ import (
 	"net"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/go-rod/rod"
 	"github.com/stretchr/testify/require"
@@ -155,6 +156,10 @@ func TestRunBrowserRecoveryRetriesCurrentSearch(t *testing.T) {
 				return replacement, navigateAndWait(t, replacement, req.ExpectedURL), nil
 			}
 			require.NoError(t, br.Close())
+			require.Eventually(t, func() bool {
+				_, err := br.Timeout(time.Second).Version()
+				return browserTransportLost(err)
+			}, 5*time.Second, 10*time.Millisecond, "the search starts after the transport has disconnected")
 			var applied int
 			if platform == domain.PlatformLinkedIn {
 				applied = b.processKeyword(t.Context(), br, page, "Engineer", 0, domain.SearchTarget{Location: "Adelaide"})
