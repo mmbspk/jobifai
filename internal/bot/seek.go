@@ -2595,8 +2595,7 @@ func (b *Bot) seekUploadCoverLetter(page *rod.Page, filePath string) error {
 		}
 	}
 	time.Sleep(600 * time.Millisecond)
-	input, err := seekDocumentInput(page, "cover_letter")
-	if err != nil {
+	if _, err := seekDocumentInput(page, "cover_letter"); err != nil {
 		return err
 	}
 	if _, err := b.seekActivateCoverUpload(page); err != nil {
@@ -2604,7 +2603,7 @@ func (b *Bot) seekUploadCoverLetter(page *rod.Page, filePath string) error {
 	}
 	// The Upload action may rerender the document slot. Deliver only to the
 	// current cover input after its chooser has been verified.
-	input, err = seekDocumentInput(page, "cover_letter")
+	input, err := seekDocumentInput(page, "cover_letter")
 	if err != nil {
 		return err
 	}
