@@ -10,6 +10,7 @@ import (
 
 	"github.com/go-rod/rod"
 	"github.com/go-rod/rod/lib/input"
+	"github.com/go-rod/rod/lib/proto"
 	"github.com/google/uuid"
 	"github.com/user/jobifai/internal/browser"
 	"github.com/user/jobifai/internal/recovery"
@@ -31,6 +32,7 @@ type linkedInCriteriaNode struct {
 	Name     string `json:"name"`
 	Selected bool   `json:"selected"`
 	Value    string `json:"value,omitempty"`
+	Kind     string `json:"kind,omitempty"`
 }
 type linkedInCriteriaFrame struct {
 	ID            string                 `json:"id"`
@@ -547,8 +549,19 @@ func (r *linkedInCriteriaRecovery) restoreLocation(ctx context.Context, wanted s
 	if e != nil {
 		return recovery.Fail(recovery.Stale, e)
 	}
-	if e = el.SelectAllText(); e != nil {
-		return e
+	if node.Kind == "rich_text" {
+		if e = el.Focus(); e != nil {
+			return e
+		}
+		// Chromium's closed editing command selects the owned editor across
+		// host platforms without assuming an input's select() method.
+		if e = (proto.InputDispatchKeyEvent{Type: proto.InputDispatchKeyEventTypeRawKeyDown, Key: "a", Code: "KeyA", Commands: []string{"selectAll"}}).Call(r.page.Context(ctx)); e != nil {
+			return e
+		}
+	} else {
+		if e = el.SelectAllText(); e != nil {
+			return e
+		}
 	}
 	valid, e := r.page.Context(ctx).Eval(jsLinkedInCriteriaCheck, frame.ID, node.Ref)
 	if e != nil || valid == nil || !valid.Value.Bool() {

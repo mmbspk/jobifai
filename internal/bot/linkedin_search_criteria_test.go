@@ -59,6 +59,58 @@ func linkedInCriteriaRequest() searchRecoveryRequest {
 
 const linkedInDroppedCriteriaURL = "https://www.linkedin.com/jobs/search-results/?keywords=Engineer&f_TPR=r604800"
 
+func linkedInNativeRichCriteriaFixture(mode string) string {
+	html := linkedInNativeCriteriaFixture(mode)
+	html = strings.ReplaceAll(html, ` aria-controls="native-filter"`, "")
+	html = strings.ReplaceAll(html, ` aria-controls="native-location"`, "")
+	html = strings.ReplaceAll(html, `popup.setAttribute('role','dialog')`, `popup.setAttribute('popover','manual')`)
+	html = strings.Replace(html, `const input=document.createElement('input');input.setAttribute('aria-label','Location');input.value=window.savedLocation;popup.append(input);`, `const input=document.createElement('div');input.setAttribute('role','textbox');input.setAttribute('contenteditable','true');input.setAttribute('aria-label','Location');input.setAttribute('componentkey','LocationTypeahead_TextEditor');input.textContent=window.savedLocation;const options=document.createElement('div');options.setAttribute('componentkey','semanticSearchBoxLocationList');popup.append(input,options);`, 1)
+	html = strings.Replace(html, `popup.querySelectorAll('[role=option]').forEach(x=>x.remove());const option=document.createElement('div');option.setAttribute('role','option');`, `options.querySelectorAll('button').forEach(x=>x.remove());const option=document.createElement('button');option.type='button';`, 1)
+	html = strings.Replace(html, `:input.value;option.onclick`, `:input.textContent;option.onclick`, 1)
+	html = strings.Replace(html, `popup.append(option);`, `options.append(option);`, 1)
+	html = strings.ReplaceAll(html, `document.body.append(popup);`, `document.body.append(popup);popup.showPopover();`)
+	if mode == "rebound-editor" {
+		html = strings.Replace(html, `input.textContent=window.savedLocation;`, `input.textContent=window.savedLocation;input.onfocus=()=>input.setAttribute('contenteditable','false');`, 1)
+	}
+	return html
+}
+
+func TestLinkedInNativeCriteriaRestoresRichLocationAndUncontrolledPopovers(t *testing.T) {
+	b := New(Config{UserID: "criteria-fixture"})
+	br := workerFixtureBrowser(t, func(string) string { return linkedInNativeRichCriteriaFixture("success") })
+	page := navigateAndWait(t, br, linkedInDroppedCriteriaURL)
+	_, err := page.Eval(`()=>{const unrelated=document.createElement('div');unrelated.setAttribute('popover','manual');unrelated.innerHTML='<input aria-label="Location" value="Adelaide, South Australia, Australia"><button onclick="window.wrongClick=true">Adelaide, South Australia, Australia</button>';document.body.append(unrelated);unrelated.showPopover();}`)
+	require.NoError(t, err)
+	resolved, err := b.restoreLinkedInSearchCriteria(t.Context(), page, linkedInCriteriaRequest())
+	require.NoError(t, err)
+	require.NoError(t, searchQueryMatches(resolved, currentPageURL(page)))
+	u, err := url.Parse(resolved.ExpectedURL)
+	require.NoError(t, err)
+	require.Equal(t, "104123456", u.Query().Get("geoId"))
+	require.Equal(t, "F,C", u.Query().Get("f_JT"))
+	require.Equal(t, "4,5", u.Query().Get("f_E"))
+	state, err := page.Eval(`()=>({wrong:!!window.wrongClick,location:window.savedLocation,opens:window.opens})`)
+	require.NoError(t, err)
+	require.False(t, state.Value.Get("wrong").Bool())
+	require.Equal(t, "Adelaide, South Australia, Australia", state.Value.Get("location").String())
+}
+
+func TestLinkedInNativeRichCriteriaRejectsWrongUnpersistedAndReboundLocations(t *testing.T) {
+	for _, mode := range []string{"wrong-location", "not-persisted", "rebound-editor"} {
+		t.Run(mode, func(t *testing.T) {
+			b := New(Config{UserID: "criteria-fixture"})
+			br := workerFixtureBrowser(t, func(string) string { return linkedInNativeRichCriteriaFixture(mode) })
+			page := navigateAndWait(t, br, linkedInDroppedCriteriaURL)
+			jobs, _, err := b.readSearchBatch(t.Context(), page, linkedInCriteriaRequest(), "Adelaide")
+			require.Error(t, err)
+			require.Empty(t, jobs)
+			if mode == "rebound-editor" {
+				require.Equal(t, recovery.Stale, recovery.ErrorCode(err))
+			}
+		})
+	}
+}
+
 func TestLinkedInNativeCriteriaRestoresExactSelectionsBeforeReadingCards(t *testing.T) {
 	b := New(Config{UserID: "criteria-fixture", RecoveryModel: &searchFixtureModel{}, RecoveryStore: &recovery.MemoryStore{}})
 	br := workerFixtureBrowser(t, func(string) string { return linkedInNativeCriteriaFixture("success") })
