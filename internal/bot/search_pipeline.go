@@ -18,7 +18,15 @@ func (b *Bot) readSearchBatch(ctx context.Context, page *rod.Page, req searchRec
 	if err := ctx.Err(); err != nil {
 		return nil, false, err
 	}
+	var err error
+	req, err = b.restoreLinkedInSearchCriteria(ctx, page, req)
+	if err != nil {
+		return nil, false, err
+	}
 	if err := searchQueryMatches(req, currentPageURL(page.Context(ctx))); err != nil {
+		if dir := saveSearchScopeDiagnostic(page.Context(ctx), req); dir != "" {
+			b.log.Info().Str("path", dir).Msg("search: private intent diagnostic saved")
+		}
 		return nil, false, err
 	}
 	origin, err := searchOrigin(req.Platform, req.ExpectedURL)
@@ -27,6 +35,9 @@ func (b *Bot) readSearchBatch(ctx context.Context, page *rod.Page, req searchRec
 	}
 	coverage, _, err := b.currentNativeSearchCoverage(ctx, page, req)
 	if err != nil {
+		if dir := saveSearchScopeDiagnostic(page.Context(ctx), req); dir != "" {
+			b.log.Info().Str("path", dir).Msg("search: private ownership diagnostic saved")
+		}
 		return nil, false, err
 	}
 	var jobs []linkedInJob
@@ -119,6 +130,11 @@ func validSearchJob(platform string, job linkedInJob) bool {
 	return pathMatches && len(match) == 2 && match[1] == job.ID && (platform != "linkedin" || !linkedInBadgeCompany(job.Company))
 }
 func (b *Bot) advanceSearchResults(ctx context.Context, page *rod.Page, req searchRecoveryRequest) (bool, bool, error) {
+	var err error
+	req, err = b.restoreLinkedInSearchCriteria(ctx, page, req)
+	if err != nil {
+		return false, false, err
+	}
 	req.Action = "advance"
 	origin, err := searchOrigin(req.Platform, req.ExpectedURL)
 	if err != nil {
@@ -199,6 +215,11 @@ func (b *Bot) advanceSearchResults(ctx context.Context, page *rod.Page, req sear
 	return false, false, recovery.Fail(recovery.NoProgress, nil)
 }
 func (b *Bot) collectSearchResults(ctx context.Context, page *rod.Page, req searchRecoveryRequest, cap int, fallbackLocation string) ([]linkedInJob, error) {
+	var err error
+	req, err = b.restoreLinkedInSearchCriteria(ctx, page, req)
+	if err != nil {
+		return nil, err
+	}
 	var jobs []linkedInJob
 	seen := map[string]bool{}
 	for round := 0; round < 10 && len(jobs) < cap; round++ {
@@ -240,6 +261,10 @@ func (b *Bot) logSearchBoundary(platform string, jobs int, err error) error {
 	if err == nil {
 		return nil
 	}
+	var failure *recovery.Error
+	if errors.As(err, &failure) && failure.Code == recovery.InvalidScope && len(failure.Diagnostic) <= 4096 && json.Valid(failure.Diagnostic) {
+		b.log.Warn().Str("platform", platform).RawJSON("scope_diagnostic", failure.Diagnostic).Msg("search: current intent could not be verified")
+	}
 	if lenSafe := jobs; lenSafe > 0 && !searchGlobalHold(err) {
 		b.log.Warn().Str("platform", platform).Int("verified_jobs", jobs).Err(err).Msg("search: recovery exhausted; processing verified results from this query")
 		return nil
@@ -251,7 +276,7 @@ func searchGlobalHold(err error) bool {
 		return true
 	}
 	switch recovery.ErrorCode(err) {
-	case recovery.AuthRequired, recovery.ProviderFailed, recovery.PersistenceFailed, recovery.BudgetExceeded, recovery.IdentityConflict, recovery.SubmissionUnknown:
+	case recovery.InvalidScope, recovery.AuthRequired, recovery.ProviderFailed, recovery.PersistenceFailed, recovery.BudgetExceeded, recovery.IdentityConflict, recovery.SubmissionUnknown:
 		return true
 	}
 	return false

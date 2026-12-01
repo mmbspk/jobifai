@@ -151,11 +151,11 @@ func searchOrigin(platform, raw string) (string, error) {
 func searchQueryMatches(req searchRecoveryRequest, current string) error {
 	expected, err := url.Parse(req.ExpectedURL)
 	if err != nil {
-		return recovery.Fail(recovery.InvalidScope, err)
+		return searchScopeMismatch("expected_url_invalid", "", err)
 	}
 	actual, err := url.Parse(current)
 	if err != nil {
-		return recovery.Fail(recovery.InvalidScope, err)
+		return searchScopeMismatch("current_url_invalid", "", err)
 	}
 	wantedOrigin, err := searchOrigin(req.Platform, req.ExpectedURL)
 	if err != nil {
@@ -163,7 +163,7 @@ func searchQueryMatches(req searchRecoveryRequest, current string) error {
 	}
 	actualOrigin, err := searchOrigin(req.Platform, current)
 	if err != nil || wantedOrigin != actualOrigin {
-		return recovery.Fail(recovery.InvalidScope, err)
+		return searchScopeMismatch("origin_changed", "", err)
 	}
 	searchPath := func(path string) string {
 		path = strings.TrimRight(strings.ToLower(path), "/")
@@ -172,8 +172,13 @@ func searchQueryMatches(req searchRecoveryRequest, current string) error {
 		}
 		return path
 	}
-	if searchPath(expected.Path) != searchPath(actual.Path) || req.Platform == "linkedin" && searchPath(actual.Path) != "linkedin_search" || req.Platform == "seek" && !strings.HasPrefix(strings.ToLower(actual.Path), "/jobs") {
-		return recovery.Fail(recovery.InvalidScope, nil)
+	expectedQuery, actualQuery := expected.Query(), actual.Query()
+	actualPath := actual.Path
+	if req.Platform == "seek" {
+		actualPath, actualQuery = normalizeSeekCanonicalSearch(expected, actual)
+	}
+	if searchPath(expected.Path) != searchPath(actualPath) || req.Platform == "linkedin" && searchPath(actualPath) != "linkedin_search" || req.Platform == "seek" && !strings.HasPrefix(strings.ToLower(actualPath), "/jobs") {
+		return searchScopeMismatch("search_path_changed", "", nil)
 	}
 	ignored := map[string]bool{"start": true, "page": true, "pageNumber": true, "currentJobId": true, "origin": true, "refId": true, "trackingId": true, "ref": true, "referrer": true, "refresh": true}
 	canonical := func(values []string) string {
@@ -181,31 +186,78 @@ func searchQueryMatches(req searchRecoveryRequest, current string) error {
 		sort.Strings(copy)
 		return strings.Join(copy, "\x00")
 	}
-	for key, values := range expected.Query() {
-		if !ignored[key] && canonical(values) != canonical(actual.Query()[key]) {
-			return recovery.Fail(recovery.InvalidScope, nil)
+	for key, values := range expectedQuery {
+		if !ignored[key] && canonical(values) != canonical(actualQuery[key]) {
+			return searchScopeMismatch("requested_query_changed", key, nil)
 		}
 	}
-	for key, values := range actual.Query() {
-		if !ignored[key] && canonical(values) != canonical(expected.Query()[key]) {
-			return recovery.Fail(recovery.InvalidScope, nil)
+	for key, values := range actualQuery {
+		if !ignored[key] && canonical(values) != canonical(expectedQuery[key]) {
+			return searchScopeMismatch("unexpected_query_changed", key, nil)
 		}
 	}
 	if strings.TrimSpace(req.Keyword) != "" && !strings.EqualFold(strings.TrimSpace(req.Keyword), strings.TrimSpace(expected.Query().Get("keywords"))) {
-		return recovery.Fail(recovery.InvalidScope, nil)
+		return searchScopeMismatch("declared_keyword_mismatch", "keywords", nil)
 	}
 	if strings.TrimSpace(req.Location) != "" {
 		located := expected.Query().Get("location") != "" || expected.Query().Get("geoId") != "" || expected.Query().Get("where") != "" || strings.Contains(strings.ToLower(expected.Path), "/in-")
 		if !located {
-			return recovery.Fail(recovery.InvalidScope, nil)
+			return searchScopeMismatch("requested_location_missing", "", nil)
 		}
 	}
 	for key, value := range req.Filters {
-		if actual.Query().Get(key) != value || expected.Query().Get(key) != value {
-			return recovery.Fail(recovery.InvalidScope, nil)
+		if actualQuery.Get(key) != value || expectedQuery.Get(key) != value {
+			return searchScopeMismatch("requested_filter_changed", key, nil)
 		}
 	}
 	return nil
+}
+
+// SEEK moves query-based keywords/where into its canonical native path. Only
+// an exact rendering of the requested terms can supply an omitted query value;
+// contradictory query values and every other filter remain independently checked.
+func normalizeSeekCanonicalSearch(expected, actual *url.URL) (string, url.Values) {
+	query := actual.Query()
+	wanted := expected.Query()
+	slug := func(value string) string { return strings.ToLower(strings.Join(strings.Fields(value), "-")) }
+	keyword, where := wanted.Get("keywords"), wanted.Get("where")
+	expectedPath := strings.TrimRight(strings.ToLower(expected.Path), "/")
+	if keyword == "" || len(wanted["keywords"]) != 1 || strings.ContainsAny(keyword, "/"+string(rune(0x5c))) || strings.ContainsAny(where, "/"+string(rune(0x5c))) {
+		return actual.Path, query
+	}
+	suffix := ""
+	if where != "" && expectedPath == "/jobs" && len(wanted["where"]) == 1 {
+		suffix = "/in-" + slug(where)
+	} else if where == "" && strings.HasPrefix(expectedPath, "/jobs/in-") {
+		suffix = strings.TrimPrefix(expectedPath, "/jobs")
+	} else if expectedPath != "/jobs" || where != "" {
+		return actual.Path, query
+	}
+	canonicalPath := "/" + slug(keyword) + "-jobs" + suffix
+	if strings.TrimRight(strings.ToLower(actual.Path), "/") != canonicalPath {
+		return actual.Path, query
+	}
+	if !query.Has("keywords") {
+		query.Set("keywords", keyword)
+	}
+	if where != "" && !query.Has("where") {
+		query.Set("where", where)
+	}
+	return expected.Path, query
+}
+
+// Scope failures must be diagnosable without recording the search values,
+// applicant facts, current listing URL, or untrusted query parameter names.
+func searchScopeMismatch(reason, key string, cause error) error {
+	knownKeys := map[string]bool{"keywords": true, "location": true, "geoId": true, "where": true, "distance": true, "f_AL": true, "f_E": true, "f_WT": true, "f_TPR": true, "f_JT": true, "sortBy": true, "sortmode": true, "salaryrange": true, "salarytype": true, "worktype": true, "workarrangement": true}
+	if key != "" && !knownKeys[key] {
+		key = "other_parameter"
+	}
+	raw, _ := json.Marshal(struct {
+		Reason   string `json:"reason"`
+		QueryKey string `json:"query_key,omitempty"`
+	}{reason, key})
+	return &recovery.Error{Code: recovery.InvalidScope, Cause: cause, Diagnostic: raw}
 }
 
 func sanitizedSearchURL(raw string) string {
