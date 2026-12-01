@@ -10,9 +10,10 @@ import (
 	"time"
 )
 
-const jsSeekResumeUploadButton = `()=>{` + jsLinkedInApplyContainerFn + `
+const jsSeekDocumentUploadButton = `(kind)=>{` + jsLinkedInApplyContainerFn + `
  const scope=resolveApplyContainer();if(!scope)return null;
- const slots=allInDOM(scope,'[data-testid=resumeFileInput]');if(slots.length!==1)return null;
+ const marker=kind==='cover_letter'?'coverLetterFileInput':'resumeFileInput';
+ const slots=allInDOM(scope,'[data-testid='+marker+']');if(slots.length!==1)return null;
  const buttons=allInDOM(slots[0],'button').filter(el=>{const r=el.getBoundingClientRect();return r.width>2&&r.height>2&&!el.disabled&&el.getAttribute('aria-disabled')!=='true'&&/^upload$/i.test((el.textContent||'').trim());});
  return buttons.length===1?buttons[0]:null;
 }`
@@ -34,7 +35,17 @@ func (b *Bot) seekActivateResumeUpload(page *rod.Page, approvedPaths ...string) 
 }
 
 func (b *Bot) seekActivateResumeUploadOnce(page *rod.Page) (bool, error) {
-	probe, err := page.Timeout(3 * time.Second).Eval(`()=>!!(` + jsSeekResumeUploadButton + `)()`)
+	return b.seekActivateDocumentUploadOnce(page, "resume")
+}
+
+// The cover slot has its own Upload action even when no legacy upload radio
+// exists. Verify its chooser before delivering the approved cover file.
+func (b *Bot) seekActivateCoverUpload(page *rod.Page) (bool, error) {
+	return b.seekActivateDocumentUploadOnce(page, "cover_letter")
+}
+
+func (b *Bot) seekActivateDocumentUploadOnce(page *rod.Page, kind string) (bool, error) {
+	probe, err := page.Timeout(3*time.Second).Eval(`kind=>!!(`+jsSeekDocumentUploadButton+`)(kind)`, kind)
 	if err != nil {
 		return false, err
 	}
@@ -63,7 +74,7 @@ func (b *Bot) seekActivateResumeUploadOnce(page *rod.Page) (bool, error) {
 		case <-time.After(time.Second):
 		}
 	}()
-	button, err := page.ElementByJS(rod.Eval(jsSeekResumeUploadButton))
+	button, err := page.ElementByJS(rod.Eval(jsSeekDocumentUploadButton, kind))
 	if err != nil {
 		return true, err
 	}
@@ -77,9 +88,9 @@ func (b *Bot) seekActivateResumeUploadOnce(page *rod.Page) (bool, error) {
 	if err = moveBoundedMouse(ctx, page, *point); err != nil {
 		return true, err
 	}
-	same, err := button.Eval(`()=>this===(` + jsSeekResumeUploadButton + `)()`)
+	same, err := button.Eval(`kind=>this===(`+jsSeekDocumentUploadButton+`)(kind)`, kind)
 	if err != nil || !same.Value.Bool() {
-		return true, fmt.Errorf("%w: resume upload action changed", errAdaptiveDocumentReview)
+		return true, fmt.Errorf("%w: %s upload action changed", errAdaptiveDocumentReview, kind)
 	}
 	point, err = adaptiveTypeaheadClickPoint(ctx, page, button)
 	if err != nil {
@@ -91,17 +102,19 @@ func (b *Bot) seekActivateResumeUploadOnce(page *rod.Page) (bool, error) {
 	ticker := time.NewTicker(100 * time.Millisecond)
 	defer ticker.Stop()
 	for {
-		if err = seekHandleResumeLimitDialog(page); err != nil {
-			return true, err
+		if kind == "resume" {
+			if err = seekHandleResumeLimitDialog(page); err != nil {
+				return true, err
+			}
 		}
 		select {
 		case <-ctx.Done():
-			return true, fmt.Errorf("%w: resume upload action did not open a verified chooser", errAdaptiveDocumentReview)
+			return true, fmt.Errorf("%w: %s upload action did not open a verified chooser", errAdaptiveDocumentReview, kind)
 		case <-done:
 			if ctx.Err() != nil {
 				return true, ctx.Err()
 			}
-			input, inputErr := seekDocumentInput(page, "resume")
+			input, inputErr := seekDocumentInput(page, kind)
 			if inputErr != nil {
 				return true, inputErr
 			}
@@ -110,7 +123,7 @@ func (b *Bot) seekActivateResumeUploadOnce(page *rod.Page) (bool, error) {
 				return true, nodeErr
 			}
 			if node.Node.BackendNodeID != chooser.BackendNodeID {
-				return true, fmt.Errorf("%w: chooser does not belong to the current resume slot", errAdaptiveDocumentReview)
+				return true, fmt.Errorf("%w: chooser does not belong to the current %s slot", errAdaptiveDocumentReview, kind)
 			}
 			return true, nil
 		case <-ticker.C:

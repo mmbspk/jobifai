@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"testing"
 	"time"
 
@@ -33,7 +34,7 @@ func TestSeekLoginStateRequiresVisibleAccountEvidence(t *testing.T) {
 				_, _ = w.Write([]byte("<!doctype html><html><body>" + tc.html + "</body></html>"))
 			}))
 			t.Cleanup(server.Close)
-			launch := browser.NewLauncher().Context(ctx).Headless(true).Leakless(false).UserDataDir(t.TempDir())
+			launch := browser.NewLauncher().Context(ctx).Headless(true).NoSandbox(os.Getenv("CI") != "").Leakless(false).UserDataDir(t.TempDir())
 			endpoint, err := launch.Launch()
 			require.NoError(t, err, "these ownership regressions require installed headless Chromium")
 			br := rod.New().ControlURL(endpoint)

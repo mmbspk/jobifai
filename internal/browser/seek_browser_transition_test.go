@@ -3,6 +3,7 @@ package browser_test
 import (
 	"context"
 	"net/url"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -17,7 +18,7 @@ func seekUpgradeFixtureBrowser(t *testing.T, body func(string) (string, bool)) *
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	t.Cleanup(cancel)
-	launch := browser.NewLauncher().Context(ctx).Headless(true).Leakless(false).UserDataDir(t.TempDir())
+	launch := browser.NewLauncher().Context(ctx).Headless(true).NoSandbox(os.Getenv("CI") != "").Leakless(false).UserDataDir(t.TempDir())
 	endpoint, err := launch.Launch()
 	require.NoError(t, err, "SEEK compatibility regressions require installed headless Chromium")
 	br := rod.New().ControlURL(endpoint)

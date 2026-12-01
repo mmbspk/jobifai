@@ -2584,7 +2584,8 @@ func seekHandleResumeLimitDialog(page *rod.Page) error {
 	return nil
 }
 
-// seekUploadCoverLetter activates the "Upload a cover letter" radio and sets the cover letter file.
+// seekUploadCoverLetter activates the cover upload control, delivers the prepared
+// document, and verifies that the form selected it.
 func (b *Bot) seekUploadCoverLetter(page *rod.Page, filePath string) error {
 	if ok, _ := page.Eval(jsFillRadio, "coverLetter-method", "upload"); ok == nil || !ok.Value.Bool() {
 		if ok, _ := page.Eval(jsClickUploadByText, `^upload( a| an| new)? cover`); ok != nil && ok.Value.Bool() {
@@ -2595,6 +2596,15 @@ func (b *Bot) seekUploadCoverLetter(page *rod.Page, filePath string) error {
 	}
 	time.Sleep(600 * time.Millisecond)
 	input, err := seekDocumentInput(page, "cover_letter")
+	if err != nil {
+		return err
+	}
+	if _, err := b.seekActivateCoverUpload(page); err != nil {
+		return fmt.Errorf("%w: cover letter upload activation: %w", errAdaptiveDocumentReview, err)
+	}
+	// The Upload action may rerender the document slot. Deliver only to the
+	// current cover input after its chooser has been verified.
+	input, err = seekDocumentInput(page, "cover_letter")
 	if err != nil {
 		return err
 	}

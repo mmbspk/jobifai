@@ -568,10 +568,13 @@ func (b *Bot) Start(ctx context.Context) error {
 // Stop signals the bot to stop after the current job.
 func (b *Bot) Stop() {
 	b.mu.Lock()
-	select {
-	case <-b.stopCh:
-	default:
-		close(b.stopCh)
+	// AI Apply and pre-start recovery can stop a bot without a running loop.
+	if b.stopCh != nil {
+		select {
+		case <-b.stopCh:
+		default:
+			close(b.stopCh)
+		}
 	}
 	b.mu.Unlock()
 	// Clear pauseCh so IsPaused() returns false after Stop, even if Pause was active.

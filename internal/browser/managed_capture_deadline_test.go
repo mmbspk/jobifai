@@ -2,6 +2,7 @@ package browser
 
 import (
 	"context"
+	"os"
 	"testing"
 	"time"
 
@@ -14,7 +15,7 @@ func managedDelayedCaptureBrowser(t *testing.T) *rod.Browser {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 40*time.Second)
 	t.Cleanup(cancel)
-	launch := NewLauncher().Context(ctx).Headless(true).Leakless(false).UserDataDir(t.TempDir())
+	launch := NewLauncher().Context(ctx).Headless(true).NoSandbox(os.Getenv("CI") != "").Leakless(false).UserDataDir(t.TempDir())
 	endpoint, err := launch.Launch()
 	require.NoError(t, err)
 	br := rod.New().ControlURL(endpoint)
