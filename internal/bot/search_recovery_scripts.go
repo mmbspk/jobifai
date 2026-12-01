@@ -92,7 +92,10 @@ const jsSearchRecoveryHelpers = `
   return {ref:'n'+index,parent_ref:parent?'n'+refs.get(parent):'',tag,role,text:text.slice(0,180),attributes:safeAttributes(el),href:nativeHref(el,platform),job_id:/^\d+$/.test(id)?id:'',truncated:text.length>180,can_scroll:canScroll,document_scroll:documentScroll,can_next:canNext,disabled,zero_results:zero,loading,end_results:end};
  };
  const searchAuth=platform=>{
-  const gate=[...document.querySelectorAll('input[type="password"],input[name="session_key"],form.login__form,[data-testid="login-form"],[data-automation="sign in"],[data-automation="sign-in"],[data-automation="sign-in-register"]')].some(physical);
+  // SEEK reuses sign-in-register for its authenticated avatar container.
+  // A wrapper name is not evidence of a visible authentication action.
+  const signInAction=el=>physical(el)&&!el.closest('footer')&&/^(sign in|log in|sign in or register)$/i.test(norm(el.getAttribute('aria-label')||el.textContent));
+  const gate=[...document.querySelectorAll('input[type="password"],input[name="session_key"],form.login__form,[data-testid="login-form"]')].some(el=>physical(el)&&!el.closest('footer'))||[...document.querySelectorAll('[data-automation="sign in"],[data-automation="sign-in"],[data-automation="sign-in-register"],header a,header button,[role="banner"] a,[role="banner"] button')].some(signInAction);
   const authSelector=platform==='linkedin'?'#global-nav,.global-nav,[data-test-global-nav],[componentkey="primaryNavLinksComponentRef"]':'[data-automation="profile-menu"],[data-automation="user-menu"],[data-automation="sign out"],[data-automation="sign-out"],[data-automation="account name"],[data-automation="mobile-profile-avatar-wrapper"],[data-automation="account-nav"],[data-automation="signed-in-nav"],[aria-label="My account"],[data-automation="profile-link"],[data-automation="profile"],a[href="/dashboard"],button[aria-label*="Profile"],button[aria-label*="profile"]';
   const authenticated=!gate&&[...document.querySelectorAll(authSelector)].some(physical);
   const application=[...document.querySelectorAll('[role="dialog"][aria-label*="Apply"],form[data-testid*="apply"],form[data-automation*="apply"]')].some(physical);
