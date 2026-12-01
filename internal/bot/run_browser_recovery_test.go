@@ -11,6 +11,7 @@ import (
 
 	"github.com/go-rod/rod"
 	"github.com/stretchr/testify/require"
+	"github.com/user/jobifai/internal/config"
 	"github.com/user/jobifai/internal/domain"
 	"github.com/user/jobifai/internal/jobpage"
 )
@@ -60,6 +61,7 @@ func reconnectLinkedInFixture(raw string) string {
 		return `<html><body><header id="global-nav">Signed in</header><main>` + cards.String() + `</main></body></html>`
 	}
 	html := linkedInWorkerHTML(linkedInExpectedID(raw), "Acme Inc.")
+	html = strings.Replace(html, "<h1>Coordinator at Acme Inc.</h1>", "<h1>Coordinator</h1>", 1)
 	html = strings.Replace(html, `<label for="notice">How soon can you leave?</label><input id="notice">`, "", 1)
 	html = strings.Replace(html, `localStorage.setItem('lastNotice',document.getElementById('notice').value);`, "", 1)
 	return strings.Replace(html, "</main>", `<section class="jobs-description-content__text">`+strings.Repeat("Build reliable software and maintain production systems. ", 8)+`</section></main>`, 1)
@@ -70,6 +72,8 @@ func TestRunBrowserRecoveryContinuesKeywordAfterConfirmedSubmission(t *testing.T
 		for _, platform := range []domain.Platform{domain.PlatformLinkedIn, domain.PlatformSeek} {
 			t.Run(string(mode)+"/"+string(platform), func(t *testing.T) {
 				database := openMappingDB(t)
+				settings := config.NewStore(database)
+				require.NoError(t, settings.Set(domain.SystemUserID, keyApplyEngineConfig, domain.ApplyEngineConfig{Mode: mode}))
 				dispatch := reconnectSeekFixture
 				if platform == domain.PlatformLinkedIn {
 					dispatch = reconnectLinkedInFixture
@@ -82,7 +86,7 @@ func TestRunBrowserRecoveryContinuesKeywordAfterConfirmedSubmission(t *testing.T
 					return jobpage.Config{Recovery: jobpage.ModeOff, Reuse: jobpage.ModeOff, Limits: jobpage.DefaultLimits()}, nil
 				}, nil)
 				completed := 0
-				b := New(Config{DB: database, UserID: "reconnect-worker", AutomationRunID: "single-reconnect-run", Platform: platform, EngineMode: mode, Profile: basicProfile(), Scorer: reconnectScorer{}, JobPageReader: reader, OnApplied: func() {
+				b := New(Config{DB: database, UserID: "reconnect-worker", AutomationRunID: "single-reconnect-run", Platform: platform, EngineStore: settings, EngineMode: mode, Profile: basicProfile(), Scorer: reconnectScorer{}, JobPageReader: reader, OnApplied: func() {
 					completed++
 					if completed == 1 {
 						require.NoError(t, br.Close())
@@ -106,7 +110,7 @@ func TestRunBrowserRecoveryContinuesKeywordAfterConfirmedSubmission(t *testing.T
 				require.True(t, b.runBrowser.used)
 				require.Same(t, replacement, br, "the owning run must adopt the new browser, not retain the dead connection")
 				var confirmed int
-				require.NoError(t, database.QueryRow("SELECT count(*) FROM apply_attempts WHERE user_id=? AND outcome='submitted_confirmed'", b.cfg.UserID).Scan(&confirmed))
+				require.NoError(t, database.QueryRow("SELECT count(*) FROM apply_attempts WHERE user_id=? AND outcome='submitted_confirmed' AND engine=?", b.cfg.UserID, mode).Scan(&confirmed))
 				require.Equal(t, 2, confirmed)
 				var skipped int
 				require.NoError(t, database.QueryRow("SELECT count(*) FROM jobs_skipped WHERE user_id=?", b.cfg.UserID).Scan(&skipped))
