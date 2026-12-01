@@ -340,8 +340,14 @@ func (m *Manager) captureCookies(ctx context.Context, userID, sessionID string, 
 	if sess.Browser == nil {
 		return nil, fmt.Errorf("browser: no browser connection")
 	}
-	pages, err := sess.Browser.Pages()
-	if err != nil || len(pages) == 0 {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	pages, err := sess.Browser.Context(ctx).Timeout(5 * time.Second).Pages()
+	if err != nil {
+		return nil, fmt.Errorf("browser: list open pages: %w", err)
+	}
+	if len(pages) == 0 {
 		return nil, fmt.Errorf("browser: no pages open")
 	}
 	page, err := selectSessionCapturePage(ctx, pages, sess.Platform)

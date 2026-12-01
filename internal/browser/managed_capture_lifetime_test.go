@@ -105,6 +105,24 @@ func TestManagedCaptureRequestCancellationRemainsRetryable(t *testing.T) {
 	require.EqualValues(t, 1, commits.Load())
 }
 
+func TestManagedCaptureAlreadyCancelledRequestRetainsPendingConnection(t *testing.T) {
+	br := managedCaptureBrowser(t)
+	capturePage(t, br, "https://au.seek.com/signed-in")
+	m := NewManager()
+	m.sessions["pending"] = &Session{ID: "pending", UserID: "owner", Platform: "seek", Browser: br}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	commits := 0
+	_, err := m.CaptureCookiesWithCommit(ctx, "owner", "pending", func([]byte) error { commits++; return nil })
+	require.ErrorIs(t, err, context.Canceled)
+	require.Zero(t, commits)
+	_, pending := m.PendingSession("owner", "seek")
+	require.True(t, pending)
+	_, err = m.CaptureCookiesWithCommit(t.Context(), "owner", "pending", func([]byte) error { commits++; return nil })
+	require.NoError(t, err, "cancelled page enumeration must release the capture flag for retry")
+	require.Equal(t, 1, commits)
+}
+
 func TestManagedCaptureClosedPendingSessionCannotPersistOrResurrect(t *testing.T) {
 	m, page := managedGatedCapture(t)
 	ctx, cancel := context.WithCancel(t.Context())
