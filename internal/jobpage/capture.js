@@ -61,7 +61,7 @@
   const excluded = memoize(el => {
     if(!el) return false;
     if(el.closest(excludedSelector) || foreign(el)) return true;
-    for(let n=el;n && n!==document.body;n=n.parentElement) if(companyHeading(n) && !knownDescription(n)) return true;
+    for(let n=el;n && n!==document.body;n=n.parentElement) if(companyHeading(n) && !inDescription(n)) return true;
     return false;
   });
   const rectFor = memoize(el => {
@@ -91,7 +91,7 @@
       const parent=node.parentElement;
       if (!parent || excluded(parent) || !visible(parent) || parent.closest('script,style,noscript,svg,button,[role="button"]')) continue;
       const block=parent.closest('section,article');
-      if (block && companyHeading(block) && !knownDescription(block)) continue;
+      if (block && companyHeading(block) && !inDescription(block)) continue;
       parts.push(node.textContent || '');
     }
     return norm(parts.join(' '));
