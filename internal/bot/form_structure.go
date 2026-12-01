@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"net/url"
 	"sort"
 	"strings"
@@ -125,6 +126,23 @@ func (b *Bot) recoverFormStructure(ctx context.Context, page *rod.Page, known []
 	}
 	request := recovery.Request{Scope: recovery.Scope{Stage: recovery.Form, Platform: platform, Origin: parsed.Scheme + "://" + parsed.Host, UserID: b.cfg.UserID, RunID: b.cfg.AutomationRunID}, Failure: recovery.Failure{Code: recovery.Unrecognized}}
 	if _, err = a.Capture(ctx, request); err != nil {
+		var failure *recovery.Error
+		if errors.As(err, &failure) && recovery.ErrorCode(err) == recovery.BudgetExceeded {
+			var diagnostic struct {
+				Kind           string `json:"kind"`
+				Reason         string `json:"reason"`
+				ProjectedNodes int    `json:"projected_nodes"`
+				TraversalNodes int    `json:"traversal_nodes"`
+				TraversalDepth int    `json:"traversal_depth"`
+				Bytes          int    `json:"bytes"`
+			}
+			if json.Unmarshal(failure.Diagnostic, &diagnostic) == nil && diagnostic.Kind == "form_capture_bound" {
+				b.log.Warn().Str("bound", diagnostic.Reason).Int("projected_nodes", diagnostic.ProjectedNodes).Int("traversal_nodes", diagnostic.TraversalNodes).Int("traversal_depth", diagnostic.TraversalDepth).Int("bytes", diagnostic.Bytes).Msg("form: owned capture exceeded semantic bound")
+				if directory := saveAdaptiveDiagnostic(page, platform+"-form-bound"); directory != "" {
+					b.log.Info().Str("path", directory).Msg("form: private capture-bound diagnostic saved")
+				}
+			}
+		}
 		if len(known) == 0 && recovery.ErrorCode(err) == recovery.InvalidScope {
 			return known, nil
 		}

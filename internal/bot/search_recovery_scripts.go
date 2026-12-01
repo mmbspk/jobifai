@@ -72,7 +72,9 @@ const jsSearchRecoveryHelpers = `
    const keys=new Set([...current.searchParams.keys(),...next.searchParams.keys()]);
    for(const key of keys){if(!ignored.has(key)&&JSON.stringify(current.searchParams.getAll(key).sort())!==JSON.stringify(next.searchParams.getAll(key).sort()))return null;}
    const forward=['start','page','pageNumber'].some(key=>{const old=Number(current.searchParams.get(key)||(key==='start'?'0':'1')),value=Number(next.searchParams.get(key));return next.searchParams.has(key)&&Number.isInteger(value)&&value>old;});
-   return {forward};
+   const pageKeys=['page','pageNumber'].filter(key=>next.searchParams.has(key));
+   const adjacent=pageKeys.length>0&&pageKeys.every(key=>Number(next.searchParams.get(key))===Number(current.searchParams.get(key)||'1')+1);
+   return {forward,adjacent,numbered:pageKeys.length>0};
   }catch{return null;}
  };
  const descriptor=(el,index,refs,platform,documentRoot)=>{
@@ -81,7 +83,7 @@ const jsSearchRecoveryHelpers = `
   const disabled=!!el.disabled||el.getAttribute('aria-disabled')==='true';
   const name=norm(el.getAttribute('aria-label')||el.textContent);
   let canNext=['BUTTON','A'].includes(el.tagName)&&nextName(name)&&!/(apply|submit|login|log in|sign in|save|follow|connect|message|upload)/i.test(name);
-  if(el.tagName==='A'){const destination=searchDestination(el.getAttribute('href')||'',platform);canNext=!!destination&&(canNext||destination.forward)&&!/(apply|submit|login|sign in|save|follow|connect|message|upload)/i.test(name);}
+  if(el.tagName==='A'){const destination=searchDestination(el.getAttribute('href')||'',platform);canNext=!!destination&&(platform==='seek'?(destination.adjacent||canNext&&!destination.numbered):canNext||destination.forward)&&!/(apply|submit|login|sign in|save|follow|connect|message|upload)/i.test(name);}
   if(el.closest('article,[role="article"],[data-job-id],[componentkey^="job-card-component-ref-"]'))canNext=false;
   const style=getComputedStyle(el),scroller=document.scrollingElement;
   const documentScroll=el===documentRoot&&!!scroller&&scroller.scrollHeight>innerHeight+8&&!/(hidden|clip)/.test(getComputedStyle(scroller).overflowY)&&!/(hidden|clip)/.test(getComputedStyle(document.body).overflowY);
@@ -164,13 +166,30 @@ const jsSearchRecoveryHelpers = `
    }
   };
   for(const root of selected)visit(root,0);
+  // Numbered page links and Next may point to the same destination. Prefer
+  // the explicit Next witness, but retain every source for freshness checks.
+  if(platform==='seek'){
+   const named=controls.filter(el=>nextName(el.getAttribute('aria-label')||el.textContent));
+   if(named.length&&named.every(el=>!el.disabled&&el.getAttribute('aria-disabled')!=='true')){
+    const destinations=named.map(el=>el.tagName==='A'?new URL(el.getAttribute('href'),location.href).href:'');
+    const compatible=controls.every(el=>named.includes(el)||el.tagName==='A'&&destinations[0]&&new URL(el.getAttribute('href'),location.href).href===destinations[0]);
+    if(compatible&&(named.length===1||destinations[0]&&destinations.every(value=>value===destinations[0])))controls.splice(0,controls.length,named[0]);
+   }
+  }
+  // An exact native total matching the complete current inventory is an end
+  // witness even when SEEK omits pagination for a single results page.
+  const counters=platform==='seek'?[...document.querySelectorAll('[data-automation="jobCounter"]')].filter(el=>visible(el)&&selected.some(root=>root===el||root.contains(el))):[];
+  const totals=counters.map(el=>norm(el.textContent).match(/^([0-9][0-9,]*)\s+jobs?$/i));
+  const countEnd=!loading&&!truncated&&!identityConflict&&ids.size>0&&!controls.some(el=>!el.disabled&&el.getAttribute('aria-disabled')!=='true')&&counters.length===1&&totals[0]&&Number(totals[0][1].replace(/,/g,''))===ids.size;
   const elements=[],rows=[];
   for(const root of selected){if(!elements.includes(root)){elements.push(root);rows.push({el:root,kind:'root'});}}
   for(const [id,record] of ids){if(elements.length>=300){truncated=true;break;}elements.push(record.el);rows.push({el:record.el,kind:'id',id,href:record.href});}
   for(const el of controls){elements.push(el);rows.push({el,kind:'control'});}
+  if(countEnd){elements.push(counters[0]);rows.push({el:counters[0],kind:'end'});sources.push(counters[0]);sourceKeys.push(['exact_total',norm(counters[0].textContent),ids.size]);}
   const refs=new Map(elements.map((el,index)=>[el,index]));
   const nodes=rows.map((row,index)=>{
    if(row.kind==='control')return descriptor(row.el,index,refs,platform,null);
+   if(row.kind==='end')return {...descriptor(row.el,index,refs,platform,null),end_results:true};
    let parent=parentOf(row.el);while(parent&&!refs.has(parent))parent=parentOf(parent);
    return {ref:'n'+index,parent_ref:parent?'n'+refs.get(parent):'',tag:row.el.tagName.toLowerCase(),role:row.el.getAttribute('role')||'',job_id:row.id||'',href:row.href||''};
   });

@@ -162,7 +162,7 @@ func (b *Bot) advanceSearchResults(ctx context.Context, page *rod.Page, req sear
 				if node.CanNext && !node.Disabled {
 					controls = append(controls, node)
 				}
-				if node.End && node.Disabled {
+				if node.End && (!node.CanNext || node.Disabled) {
 					ends = append(ends, node)
 				}
 			}
