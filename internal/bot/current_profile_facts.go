@@ -171,6 +171,9 @@ func scopedSponsorship(field SnapField, profile *domain.ResumeProfile, future bo
 
 func resolveProfileBindingForField(key string, profile *domain.ResumeProfile, field SnapField) (string, bool) {
 	key = normalizeProfileBindingKey(key)
+	if key == "application_defaults.notice_period" && noticePeriodQuestion(field) {
+		return noticePeriodValue(profile, field)
+	}
 	if key != "application_defaults.requires_sponsorship" && key != "application_defaults.future_requires_sponsorship" {
 		return resolveProfileBinding(key, profile)
 	}

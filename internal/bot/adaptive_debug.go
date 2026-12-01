@@ -15,6 +15,9 @@ func saveAdaptiveDiagnostic(page *rod.Page, platform string) string {
 	if root == "" || !filepath.IsAbs(root) || page == nil {
 		return ""
 	}
+	if err := os.MkdirAll(root, 0o700); err != nil {
+		return ""
+	}
 	dir, err := os.MkdirTemp(root, platform+"-")
 	if err != nil {
 		return ""
