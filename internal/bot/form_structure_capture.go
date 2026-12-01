@@ -15,42 +15,63 @@ const jsCaptureOwnedFormStructure = `(known)=>{` + jsLinkedInApplyContainerFn + 
  if(!scope)return JSON.stringify({epoch:'',nodes:[],scope_found:false});
  if([...scope.querySelectorAll('input')].some(el=>el.type==='password'||el.autocomplete==='one-time-code'||/\b(otp|one.?time|verification.?code|security.?code)\b/i.test([el.name,el.id,el.getAttribute('aria-label')].join(' '))))return JSON.stringify({epoch:'',nodes:[],scope_found:true,auth:true});
  const excluded=el=>el.matches('script,style,noscript,template,nav,[role=navigation],[role=banner]')||el.closest('[id*=captcha i],[class*=captcha i]');
- const nodes=[],elements=[],refs=new Map(),paths=new Map();let truncated=false;
- const walk=(el,path,parent)=>{
-  if(excluded(el)||refs.has(el))return;
-  if(elements.length>=240){truncated=true;return;}
-  const ref='n'+elements.length;elements.push(el);refs.set(el,ref);paths.set(el,path);
+ const nodes=[],elements=[],rawElements=[],rawSeen=new Set(),refs=new Map(),paths=new Map(),portalParents=new Map();let truncated=false,truncationReason='',captureDepth=0;
+ const bounded=reason=>{truncated=true;if(!truncationReason)truncationReason=reason;};
+ const walk=(el,path,parent,depth=0)=>{
+  if(excluded(el)||rawSeen.has(el))return;
+  // The projection remains capped at 240 semantic nodes / 60 KiB. A separate
+  // finite traversal bound lets decorative wrappers be inspected and omitted.
+  captureDepth=Math.max(captureDepth,depth);
+  if(rawElements.length>=10000||depth>256){bounded(depth>256?'traversal_depth':'traversal_nodes');return;}
+  rawSeen.add(el);rawElements.push(el);paths.set(el,path);
   // Editable rich text is one control, not a source of candidate-filled nodes.
   if(el.isContentEditable)return;
-  [...el.children].forEach((child,i)=>walk(child,path+'.'+i,ref));
-  if(el.shadowRoot)[...el.shadowRoot.children].forEach((child,i)=>walk(child,path+'.s'+i,ref));
-  if(el.tagName==='IFRAME'||el.tagName==='FRAME'){try{const body=el.contentDocument&&el.contentDocument.body;if(body)walk(body,path+'.f',ref);}catch(e){}}
+  [...el.children].forEach((child,i)=>walk(child,path+'.'+i,'',depth+1));
+  if(el.shadowRoot)[...el.shadowRoot.children].forEach((child,i)=>walk(child,path+'.s'+i,'',depth+1));
+  if(el.tagName==='IFRAME'||el.tagName==='FRAME'){try{const body=el.contentDocument&&el.contentDocument.body;if(body)walk(body,path+'.f','',depth+1);}catch(e){}}
  };
  walk(scope,'0','');
  const portals=[];
- const owners=elements.filter(el=>el.getAttribute('role')==='combobox'&&!el.parentElement?.closest('[role=combobox]'));
+ const owners=rawElements.filter(el=>el.getAttribute('role')==='combobox'&&!el.parentElement?.closest('[role=combobox]'));
  const controlledIDs=el=>[...(el.getAttribute('aria-controls')||'').split(/\s+/),...(el.getAttribute('aria-owns')||'').split(/\s+/)].filter(Boolean);
  for(const owner of owners){
   for(const id of [...new Set(controlledIDs(owner))]){
    const matches=allInDOM(owner.ownerDocument,'[id]').filter(el=>el.id===id);
-   if(matches.length!==1||refs.has(matches[0])||matches[0].getAttribute('role')!=='listbox'||owners.filter(el=>controlledIDs(el).includes(id)).length!==1)continue;
-   const root=matches[0];portals.push({owner,root,id});walk(root,paths.get(owner)+'.owned'+(portals.length-1),refs.get(owner));
+   if(matches.length!==1||rawSeen.has(matches[0])||matches[0].getAttribute('role')!=='listbox'||owners.filter(el=>controlledIDs(el).includes(id)).length!==1)continue;
+   const root=matches[0];portals.push({owner,root,id});portalParents.set(root,owner);walk(root,paths.get(owner)+'.owned'+(portals.length-1),'');
   }
  }
  const referencedIDs=el=>[...controlledIDs(el),...(el.getAttribute('aria-labelledby')||'').split(/\s+/),...(el.getAttribute('aria-describedby')||'').split(/\s+/)].filter(Boolean);
- for(const owner of [...elements]){
+ for(const owner of [...rawElements]){
   const ids=[...(owner.getAttribute('aria-labelledby')||'').split(/\s+/),...(owner.getAttribute('aria-describedby')||'').split(/\s+/)].filter(Boolean);
   for(const id of [...new Set(ids)]){
    const matches=allInDOM(owner.ownerDocument,'[id]').filter(el=>el.id===id);
-   if(matches.length!==1||refs.has(matches[0]))continue;
+   if(matches.length!==1||rawSeen.has(matches[0]))continue;
    const root=matches[0];if(root.matches('input,textarea,select,[contenteditable=true],[role=combobox],[role=radio],[role=checkbox]')||root.querySelector('input,textarea,select,[contenteditable=true],[role=combobox],[role=radio],[role=checkbox]'))continue;
-   portals.push({owner,root,id});walk(root,paths.get(owner)+'.referenced'+(portals.length-1),refs.get(owner));
+   portals.push({owner,root,id});portalParents.set(root,owner);walk(root,paths.get(owner)+'.referenced'+(portals.length-1),'');
   }
  }
- if(elements.some(el=>el.tagName==='INPUT'&&(el.type==='password'||el.autocomplete==='one-time-code')))return JSON.stringify({epoch:'',nodes:[],scope_found:true,auth:true});
- const values=elements.filter(el=>el.matches('input:not([type=radio]):not([type=checkbox]):not([type=file]),textarea,[contenteditable=true]')).map(el=>normalize(el.isContentEditable?el.textContent:el.value)).filter(Boolean);
- const clean=s=>{let out=normalize(s).replace(/[^<>"'\n\r]*?\.(pdf|docx?|rtf|txt)\b/gi,'[document]');for(const value of values)out=out.split(value).join('[value]');if(out.length>600){truncated=true;out=out.slice(0,600);}return out;};
- const staticText=el=>!el||el.isContentEditable||el.matches('input,textarea,select,[role=combobox],[role=textbox]')?'':clean([...el.childNodes].filter(n=>n.nodeType===3).map(n=>n.textContent).join(' '));
+ if(rawElements.some(el=>el.tagName==='INPUT'&&(el.type==='password'||el.autocomplete==='one-time-code')))return JSON.stringify({epoch:'',nodes:[],scope_found:true,auth:true});
+ const references=new Set(rawElements.flatMap(referencedIDs));
+ const semantic=el=>{
+  if(el===scope||portalParents.has(el)||references.has(el.id)||['aria-label','aria-labelledby','aria-describedby'].some(key=>normalize(el.getAttribute(key))))return true;
+  if(el.matches('input,textarea,select,option,button,a,fieldset,iframe,frame,[contenteditable]'))return true;
+  const role=el.getAttribute('role');if(role&&!['none','presentation','img'].includes(role))return true;
+  // Unreferenced display text inside an editable widget is its value, not a
+  // new question/control. Keep controls, roles and explicit relationships above
+  // while preventing a blank value echo from changing the coverage seal on fill.
+  const editor=el.closest('[role=combobox],[role=textbox]');
+  if(editor&&editor!==el&&!el.matches('label,legend'))return false;
+  if(el.matches('label,legend,p,h1,h2,h3,h4,h5,h6')&&normalize(el.textContent))return true;
+  // Labels and static leaf context carry meaning; empty DIV/SPAN wrappers and
+  // drawing nodes do not. Real controls inside them are still traversed above.
+  if(el.namespaceURI==='http://www.w3.org/2000/svg')return false;
+  return !!normalize([...el.childNodes].filter(n=>n.nodeType===3).map(n=>n.textContent).join(' '))||el.tagName==='LABEL'||el.tagName==='LEGEND';
+ };
+ for(const el of rawElements){if(!semantic(el))continue;if(elements.length>=240){bounded('semantic_nodes');break;}refs.set(el,'n'+elements.length);elements.push(el);}
+ const values=rawElements.filter(el=>el.matches('input:not([type=radio]):not([type=checkbox]):not([type=file]),textarea,[contenteditable=true]')).map(el=>normalize(el.isContentEditable?el.textContent:el.value)).filter(Boolean);
+ const clean=s=>{let out=normalize(s).replace(/[^<>"'\n\r]*?\.(pdf|docx?|rtf|txt)\b/gi,'[document]');for(const value of values)out=out.split(value).join('[value]');if(out.length>600){bounded('text');out=out.slice(0,600);}return out;};
+ const staticText=el=>!el||el.isContentEditable||el.matches('input,textarea,select,[role=combobox],[role=textbox]')?'':el.matches('button,a,label,legend,p,h1,h2,h3,h4,h5,h6')?text(el):clean([...el.childNodes].filter(n=>n.nodeType===3).map(n=>n.textContent).join(' '));
  const text=el=>{if(!el||el.isContentEditable||el.matches('input,textarea,select,[role=combobox],[role=textbox]'))return '';const clone=el.cloneNode(true);clone.querySelectorAll('input,textarea,select,[contenteditable],[role=combobox],[role=textbox],script,style').forEach(n=>n.remove());return clean(clone.textContent);};
  const byID=id=>{const found=allInDOM(scope.ownerDocument,'[id]').filter(el=>el.id===id);return found.length===1&&refs.has(found[0])?found[0]:null;};
  const relation=(el,attr)=>String(el.getAttribute(attr)||'').split(/\s+/).filter(Boolean).map(byID).filter(Boolean);
@@ -62,7 +83,7 @@ const jsCaptureOwnedFormStructure = `(known)=>{` + jsLinkedInApplyContainerFn + 
   return null;
  };
  const customAncestor=el=>{for(let p=el.parentElement;p&&p!==scope;p=p.parentElement)if(['textbox','combobox','radio','checkbox'].includes(p.getAttribute('role')))return p;return null;};
- const ownerGroup=el=>{for(let p=el.parentElement;p&&refs.has(p);p=p.parentElement){if(p.tagName==='FIELDSET'||['group','radiogroup'].includes(p.getAttribute('role')))return p;}return null;};
+ const ownerGroup=el=>{for(let p=el.parentElement;p;p=p.parentElement){if(refs.has(p)&&(p.tagName==='FIELDSET'||['group','radiogroup'].includes(p.getAttribute('role'))))return p;if(p===scope)break;}return null;};
  const groupLabel=el=>{if(!el)return null;const labelled=labelFor(el);if(labelled)return labelled;const captions=[...el.children].filter(n=>n.matches('legend,label,p,h1,h2,h3,h4,h5,h6')&&!n.querySelector('input,textarea,select,[contenteditable],[role=radio],[role=checkbox],[role=combobox]')&&text(n));return captions.length===1?captions[0]:null;};
  const knownControl=el=>{
   if(el.type==='file')return true;
@@ -88,6 +109,12 @@ const jsCaptureOwnedFormStructure = `(known)=>{` + jsLinkedInApplyContainerFn + 
   }
   return [];
  };
+ const projectedParent=el=>{
+  if(portalParents.has(el))return refs.get(portalParents.get(el))||'';
+  for(let p=el.parentElement||(el.getRootNode&&el.getRootNode().host);p;p=p.parentElement||(p.getRootNode&&p.getRootNode().host)){if(refs.has(p))return refs.get(p);if(p===scope)break;}
+  try{const frame=el.ownerDocument.defaultView.frameElement;if(frame&&refs.has(frame))return refs.get(frame);}catch(e){}
+  return '';
+ };
  const describe=el=>{
   const role=el.getAttribute('role')||'',tag=el.tagName.toLowerCase(),type=el.isContentEditable?'contenteditable':el.type||'';
   const options=roleOptions(el).filter(n=>!n.disabled&&n.getAttribute('aria-disabled')!=='true'&&!n.querySelector('input:disabled')),proxyInputs=[...el.querySelectorAll('input:not([type=hidden]),textarea')].filter(n=>refs.has(n));
@@ -102,15 +129,25 @@ const jsCaptureOwnedFormStructure = `(known)=>{` + jsLinkedInApplyContainerFn + 
   if(role==='listbox'&&elements.some(n=>n.getAttribute('role')==='combobox'&&[...relation(n,'aria-controls'),...relation(n,'aria-owns')].includes(el)))editable=false;
   const documentControl=type==='file'||!!proxy&&proxy.type==='file'||/^(resume-method|coverLetter-method|document-select-)/.test(el.name||'')||/^make this my default (resume|resum[ée]|résumé|cv)$/i.test(label)||el.id==='follow-company-checkbox'||/follow-company/.test(el.name||'');
   const help=relation(el,'aria-describedby');
-  return {ref:refs.get(el),path:paths.get(el),parent:refs.get(el.parentElement)||'',tag,role,type,text:staticText(el),label,group:groupCaption?text(groupCaption):'',help:help.map(text).join(' '),label_ref:ownLabel?refs.get(ownLabel):'',group_ref:groupCaption?refs.get(groupCaption):'',help_refs:help.map(n=>refs.get(n)),option_refs:undefined,options:options.map(n=>refs.get(n)),proxy:proxy?refs.get(proxy):'',editable,known:knownControl(el)||!!proxy&&knownControl(proxy)&&(known||[]).some(f=>f.id===proxy.id&&clean(f.question)===label)||options.length>0&&options.every(n=>knownControl(n)||[...n.querySelectorAll('input')].some(knownControl)),document:documentControl,required:el.required||el.getAttribute('aria-required')==='true'||!!proxy&&proxy.required,disabled:el.disabled||el.getAttribute('aria-disabled')==='true'||!!proxy&&proxy.disabled,read_only:el.readOnly||el.getAttribute('aria-readonly')==='true',visible:visible(el),max_chars:Number(el.getAttribute('maxlength')||proxy&&proxy.getAttribute('maxlength'))||0,min:el.getAttribute('min')||proxy&&proxy.getAttribute('min')||'',max:el.getAttribute('max')||proxy&&proxy.getAttribute('max')||'',step:el.getAttribute('step')||proxy&&proxy.getAttribute('step')||'',pattern:el.getAttribute('pattern')||proxy&&proxy.getAttribute('pattern')||'',attributes:Object.fromEntries(['inputmode','aria-multiselectable','aria-orientation'].filter(key=>({inputmode:/^(none|text|decimal|numeric|tel|search|email|url)$/, 'aria-multiselectable':/^(true|false)$/, 'aria-orientation':/^(horizontal|vertical)$/}[key]).test(el.getAttribute(key)||'')).map(key=>[key,el.getAttribute(key)]))};
+  const data={ref:refs.get(el),path:paths.get(el),parent:projectedParent(el),tag,role,type,text:staticText(el),label,group:groupCaption?text(groupCaption):'',help:help.map(text).join(' '),label_ref:ownLabel?refs.get(ownLabel):'',group_ref:groupCaption?refs.get(groupCaption):'',help_refs:help.map(n=>refs.get(n)),option_refs:undefined,options:options.map(n=>refs.get(n)),proxy:proxy?refs.get(proxy):'',editable,known:knownControl(el)||!!proxy&&knownControl(proxy)&&(known||[]).some(f=>f.id===proxy.id&&clean(f.question)===label)||options.length>0&&options.every(n=>knownControl(n)||[...n.querySelectorAll('input')].some(knownControl)),document:documentControl,required:el.required||el.getAttribute('aria-required')==='true'||!!proxy&&proxy.required,disabled:el.disabled||el.getAttribute('aria-disabled')==='true'||!!proxy&&proxy.disabled,read_only:el.readOnly||el.getAttribute('aria-readonly')==='true',visible:visible(el),max_chars:Number(el.getAttribute('maxlength')||proxy&&proxy.getAttribute('maxlength'))||0,min:el.getAttribute('min')||proxy&&proxy.getAttribute('min')||'',max:el.getAttribute('max')||proxy&&proxy.getAttribute('max')||'',step:el.getAttribute('step')||proxy&&proxy.getAttribute('step')||'',pattern:el.getAttribute('pattern')||proxy&&proxy.getAttribute('pattern')||'',attributes:Object.fromEntries(['inputmode','aria-multiselectable','aria-orientation'].filter(key=>({inputmode:/^(none|text|decimal|numeric|tel|search|email|url)$/, 'aria-multiselectable':/^(true|false)$/, 'aria-orientation':/^(horizontal|vertical)$/}[key]).test(el.getAttribute(key)||'')).map(key=>[key,el.getAttribute(key)]))};
+  return Object.fromEntries(Object.entries(data).filter(([key,value])=>value!==undefined&&value!==''&&value!==false&&value!==0&&(!Array.isArray(value)||value.length>0)&&(typeof value!=='object'||Array.isArray(value)||Object.keys(value).length>0)));
  };
  for(const el of elements)nodes.push(describe(el));
  const epoch=String(Date.now())+'-'+Math.random().toString(36).slice(2);
- const intact=()=>{const current=[],seen=new Set();const visit=el=>{if(excluded(el)||seen.has(el))return;seen.add(el);current.push(el);if(el.isContentEditable)return;[...el.children].forEach(visit);if(el.shadowRoot)[...el.shadowRoot.children].forEach(visit);if(el.tagName==='IFRAME'||el.tagName==='FRAME'){try{const body=el.contentDocument&&el.contentDocument.body;if(body)visit(body);}catch(e){}}};visit(scope);portals.forEach(p=>{if(p.root.isConnected)visit(p.root);});return current.length===elements.length&&current.every((el,i)=>el===elements[i]);};
+ const referenceBinding=el=>JSON.stringify(['id','name','for','role','aria-label','aria-controls','aria-owns','aria-labelledby','aria-describedby'].map(key=>el.getAttribute(key)||''));
+ const referenceBaseline=new Map(rawElements.filter(el=>semantic(el)).map(el=>[el,referenceBinding(el)]));
+ const intact=()=>{
+  const all=[],seen=new Set();let bounded=true;
+  const visit=(el,depth=0)=>{if(excluded(el)||seen.has(el))return;if(all.length>=10000||depth>256){bounded=false;return;}seen.add(el);all.push(el);if(el.isContentEditable)return;[...el.children].forEach(child=>visit(child,depth+1));if(el.shadowRoot)[...el.shadowRoot.children].forEach(child=>visit(child,depth+1));if(el.tagName==='IFRAME'||el.tagName==='FRAME'){try{const body=el.contentDocument&&el.contentDocument.body;if(body)visit(body,depth+1);}catch(e){}}};
+  visit(scope);portals.forEach(p=>{if(p.root.isConnected)visit(p.root);});
+  const currentReferences=new Set(all.flatMap(referencedIDs));
+  const current=all.filter(el=>semantic(el)||currentReferences.has(el.id));
+  return bounded&&current.length===elements.length&&current.every((el,i)=>el===elements[i]&&referenceBaseline.get(el)===referenceBinding(el));
+ };
  const owns=el=>{for(let n=el;n;){if(n===scope||scope.contains(n))return true;if(portals.some(p=>p.root.isConnected&&p.owner.isConnected&&(n===p.root||p.root.contains(n))&&referencedIDs(p.owner).includes(p.id)&&allInDOM(p.owner.ownerDocument,'[id]').filter(el=>el.id===p.id).length===1))return true;const root=n.getRootNode();if(root.host){n=root.host;continue;}try{const frame=n.ownerDocument&&n.ownerDocument.defaultView.frameElement;if(frame){n=frame;continue;}}catch(e){}return false;}return false;};
  const registry={epoch,scope,elements,refs,describe,options:roleOptions,visible,text,clean,intact,owns,baseline:nodes};
  Object.defineProperty(window,'__jobifaiFormRecovery',{value:registry,writable:true,configurable:true});
- const out={epoch,nodes,scope_found:true,truncated};if(JSON.stringify(out).length>60000)out.truncated=true;
+ const out={epoch,nodes,scope_found:true,truncated,capture_nodes:rawElements.length,capture_depth:captureDepth,truncation_reason:truncationReason};if(new TextEncoder().encode(JSON.stringify(out)).byteLength>60000){out.truncated=true;out.truncation_reason=out.truncation_reason||'bytes';}
  return JSON.stringify(out);
 }`
 

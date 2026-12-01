@@ -14,7 +14,8 @@ import (
 	"github.com/user/jobifai/internal/recovery"
 )
 
-func (b *Bot) readSearchBatch(ctx context.Context, page *rod.Page, req searchRecoveryRequest, fallbackLocation string) ([]linkedInJob, bool, error) {
+func (b *Bot) readSearchBatch(ctx context.Context, page *rod.Page, req searchRecoveryRequest, fallbackLocation string) (result []linkedInJob, empty bool, resultErr error) {
+	defer func() { b.saveSearchBoundaryFailure(ctx, page, req, resultErr) }()
 	if err := ctx.Err(); err != nil {
 		return nil, false, err
 	}
@@ -129,7 +130,8 @@ func validSearchJob(platform string, job linkedInJob) bool {
 	pathMatches := platform == "linkedin" && strings.HasPrefix(parsed.Path, "/jobs/view/") || platform == "seek" && strings.HasPrefix(parsed.Path, "/job/")
 	return pathMatches && len(match) == 2 && match[1] == job.ID && (platform != "linkedin" || !linkedInBadgeCompany(job.Company))
 }
-func (b *Bot) advanceSearchResults(ctx context.Context, page *rod.Page, req searchRecoveryRequest) (bool, bool, error) {
+func (b *Bot) advanceSearchResults(ctx context.Context, page *rod.Page, req searchRecoveryRequest) (advanced bool, end bool, resultErr error) {
+	defer func() { b.saveSearchBoundaryFailure(ctx, page, req, resultErr) }()
 	var err error
 	req, err = b.restoreLinkedInSearchCriteria(ctx, page, req)
 	if err != nil {
@@ -145,12 +147,7 @@ func (b *Bot) advanceSearchResults(ctx context.Context, page *rod.Page, req sear
 	// this bounded operation before reading a fresh owned navigation control.
 	for settle := 0; settle < 3; settle++ {
 		adapter := &searchRecoveryAdapter{bot: b, page: page, request: req, scope: scope}
-		var captured recovery.Snapshot
-		if req.Platform == "linkedin" {
-			captured, err = adapter.CaptureNativeNext(ctx, recovery.Request{Scope: scope})
-		} else {
-			captured, err = adapter.Capture(ctx, recovery.Request{Scope: scope})
-		}
+		captured, err := adapter.CaptureNativeNext(ctx, recovery.Request{Scope: scope})
 		if err != nil {
 			return false, false, err
 		}
@@ -158,14 +155,18 @@ func (b *Bot) advanceSearchResults(ctx context.Context, page *rod.Page, req sear
 		if err != nil {
 			return false, false, err
 		}
-		if req.Platform == "linkedin" && !data.Loading {
+		if !data.Loading {
 			var controls []searchRecoveryNode
+			var ends []searchRecoveryNode
 			for _, node := range data.Nodes {
-				if node.Tag == "button" && node.Attributes["aria-label"] == "View next page" && node.CanNext && !node.Disabled {
+				if node.CanNext && !node.Disabled {
 					controls = append(controls, node)
 				}
+				if node.End && node.Disabled {
+					ends = append(ends, node)
+				}
 			}
-			if len(controls) > 1 {
+			if len(controls) > 1 || len(controls) > 0 && len(ends) > 0 {
 				return false, false, recovery.Fail(recovery.InvalidPlan, nil)
 			}
 			if len(controls) == 1 {
@@ -196,6 +197,21 @@ func (b *Bot) advanceSearchResults(ctx context.Context, page *rod.Page, req sear
 				}
 				return true, false, nil
 			}
+			if len(ends) == 1 {
+				raw, _ := json.Marshal(searchRecoveryPlan{Mode: "end", EndRef: ends[0].Ref})
+				plan := recovery.Plan{SnapshotID: captured.ID, Data: raw}
+				if err := adapter.Validate(ctx, captured, plan); err != nil {
+					return false, false, err
+				}
+				evidence, err := adapter.Execute(ctx, captured, plan)
+				if err != nil {
+					return false, false, err
+				}
+				if err := adapter.Verify(ctx, captured, plan, evidence); err != nil {
+					return false, false, err
+				}
+				return false, true, nil
+			}
 		}
 		req.Model, req.Store = b.cfg.RecoveryModel, b.cfg.RecoveryStore
 		result, err := b.recoverSearch(ctx, page, req)
@@ -206,6 +222,11 @@ func (b *Bot) advanceSearchResults(ctx context.Context, page *rod.Page, req sear
 			return false, true, nil
 		}
 		if result.Advanced {
+			return true, false, nil
+		}
+		if result.Scrolled {
+			// The current collection is ready for another read, but no new page,
+			// listing IDs or search-end witness has been claimed.
 			return true, false, nil
 		}
 		if !result.NeedsRescan {

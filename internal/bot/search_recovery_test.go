@@ -461,12 +461,12 @@ func TestSearchRecovery_StaleSameShapeMethodInvalidatesAndRepairs(t *testing.T) 
 	require.Equal(t, repaired.MethodID, warm.MethodID)
 }
 
-func TestSearchRecovery_DepthTruncationIsExplicit(t *testing.T) {
+func TestSearchRecovery_SemanticDepthTruncationIsExplicit(t *testing.T) {
 	for _, depth := range []int{20, 40} {
 		t.Run(fmt.Sprint(depth), func(t *testing.T) {
 			req := searchFixtureRequest("linkedin")
 			html := searchFixtureHTML("linkedin", "111", "Engineer", "Employer", "article")
-			html = strings.Replace(html, `<section role="list"`, strings.Repeat("<div>", depth)+`<section role="list"`, 1)
+			html = strings.Replace(html, `<section role="list"`, strings.Repeat(`<div role="group">`, depth)+`<section role="list"`, 1)
 			html = strings.Replace(html, "</section>", "</section>"+strings.Repeat("</div>", depth), 1)
 			model := &searchFixtureModel{}
 			b := New(Config{UserID: "depth-search", RecoveryModel: model})

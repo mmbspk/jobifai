@@ -46,11 +46,14 @@ type formStructureNode struct {
 	Attributes map[string]string `json:"attributes,omitempty"`
 }
 type formStructureObservation struct {
-	Epoch      string              `json:"epoch"`
-	Nodes      []formStructureNode `json:"nodes"`
-	Truncated  bool                `json:"truncated,omitempty"`
-	Auth       bool                `json:"auth,omitempty"`
-	ScopeFound bool                `json:"scope_found"`
+	Epoch            string              `json:"epoch"`
+	Nodes            []formStructureNode `json:"nodes"`
+	Truncated        bool                `json:"truncated,omitempty"`
+	Auth             bool                `json:"auth,omitempty"`
+	ScopeFound       bool                `json:"scope_found"`
+	CaptureNodes     int                 `json:"capture_nodes,omitempty"`
+	CaptureDepth     int                 `json:"capture_depth,omitempty"`
+	TruncationReason string              `json:"truncation_reason,omitempty"`
 }
 
 // Plans select observed controls and closed kinds. Semantic text and constraints
@@ -167,7 +170,21 @@ func (a *formStructureAdapter) Capture(ctx context.Context, r recovery.Request) 
 		return recovery.Snapshot{}, recovery.Fail(recovery.InvalidScope, nil)
 	}
 	if o.Truncated {
-		return recovery.Snapshot{}, recovery.Fail(recovery.BudgetExceeded, nil)
+		reason := o.TruncationReason
+		switch reason {
+		case "semantic_nodes", "traversal_nodes", "traversal_depth", "text", "bytes":
+		default:
+			reason = "unknown_bound"
+		}
+		diagnostic, _ := json.Marshal(struct {
+			Kind           string `json:"kind"`
+			Reason         string `json:"reason"`
+			ProjectedNodes int    `json:"projected_nodes"`
+			TraversalNodes int    `json:"traversal_nodes"`
+			TraversalDepth int    `json:"traversal_depth"`
+			Bytes          int    `json:"bytes"`
+		}{"form_capture_bound", reason, len(o.Nodes), o.CaptureNodes, o.CaptureDepth, len(raw.Value.String())})
+		return recovery.Snapshot{}, recovery.FailWithDiagnostic(recovery.BudgetExceeded, diagnostic)
 	}
 	a.observation = o
 	data, err := json.Marshal(o)

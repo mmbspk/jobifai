@@ -82,14 +82,19 @@ const jsSearchRecoveryHelpers = `
   const name=norm(el.getAttribute('aria-label')||el.textContent);
   let canNext=['BUTTON','A'].includes(el.tagName)&&nextName(name)&&!/(apply|submit|login|log in|sign in|save|follow|connect|message|upload)/i.test(name);
   if(el.tagName==='A'){const destination=searchDestination(el.getAttribute('href')||'',platform);canNext=!!destination&&(canNext||destination.forward)&&!/(apply|submit|login|sign in|save|follow|connect|message|upload)/i.test(name);}
+  if(el.closest('article,[role="article"],[data-job-id],[componentkey^="job-card-component-ref-"]'))canNext=false;
   const style=getComputedStyle(el),scroller=document.scrollingElement;
   const documentScroll=el===documentRoot&&!!scroller&&scroller.scrollHeight>innerHeight+8&&!/(hidden|clip)/.test(getComputedStyle(scroller).overflowY)&&!/(hidden|clip)/.test(getComputedStyle(document.body).overflowY);
   const canScroll=documentScroll||el.scrollHeight>el.clientHeight+8&&el.clientHeight>0&&/(auto|scroll)/.test(style.overflowY);
+  const scrollTarget=documentScroll?scroller:el;
   const id=el.getAttribute('data-job-id')||((el.getAttribute('componentkey')||'').match(/^job-card-component-ref-(\d+)$/)||[])[1]||'';
   const zero=/^(?:no (?:matching )?(?:jobs|vacancies|results)(?: found| available)?(?: for .*)?|0 (?:jobs|results)(?: found)?|we (?:could not|couldn't|did not|didn't) find (?:any )?(?:matching )?(?:jobs|results)(?:.*)?)$/i.test(text);
-  const loading=el.getAttribute('aria-busy')==='true'||/^(?:loading|loading (?:jobs|results)|please wait)[.… ]*$/i.test(text);
+  const loadingName=/^(?:(?:loading|searching)(?:\s+(?:for\s+)?(?:(?:new|more|matching)\s+)?(?:jobs|results|listings))?|please wait)[.… ]*$/i;
+  const loadingStatus=['status','alert','progressbar'].includes(role)&&/^(?:loading|searching|fetching|retrieving|updating)\b/i.test(name);
+  const indeterminateProgress=role==='progressbar'&&!cardOwner(el)&&!name&&!el.hasAttribute('aria-valuenow');
+  const loading=el.getAttribute('aria-busy')==='true'||loadingName.test(text)||loadingName.test(norm(el.getAttribute('aria-label')))||loadingStatus||indeterminateProgress;
   const end=/^(?:no more (?:jobs|results)|you(?:'|’)ve reached the end(?: of (?:the )?results)?)[.! ]*$/i.test(text)||(canNext&&disabled);
-  return {ref:'n'+index,parent_ref:parent?'n'+refs.get(parent):'',tag,role,text:text.slice(0,180),attributes:safeAttributes(el),href:nativeHref(el,platform),job_id:/^\d+$/.test(id)?id:'',truncated:text.length>180,can_scroll:canScroll,document_scroll:documentScroll,can_next:canNext,disabled,zero_results:zero,loading,end_results:end};
+  return {ref:'n'+index,parent_ref:parent?'n'+refs.get(parent):'',tag,role,text:text.slice(0,180),attributes:safeAttributes(el),href:nativeHref(el,platform),job_id:/^\d+$/.test(id)?id:'',truncated:text.length>180,can_scroll:canScroll,document_scroll:documentScroll,can_next:canNext,disabled,zero_results:zero,loading,end_results:end,scroll_top:canScroll?scrollTarget.scrollTop:0,scroll_height:canScroll?scrollTarget.scrollHeight:0,client_height:canScroll?(documentScroll?innerHeight:scrollTarget.clientHeight):0};
  };
  const searchAuth=platform=>{
   // SEEK reuses sign-in-register for its authenticated avatar container.
@@ -103,50 +108,58 @@ const jsSearchRecoveryHelpers = `
  };
  const captureSearch=(epoch,platform)=>{
   const roots=[...document.querySelectorAll('main,[role="main"]')].filter(visible);
-  const selected=roots.length?roots:[document.body],elements=[],seen=new Set();let truncated=false;
+  const selected=roots.length?roots:[document.body],elements=[],seen=new Set();let truncated=false,visited=0,captureDepth=0,truncationReason='';
+  const bound=reason=>{truncated=true;if(!truncationReason)truncationReason=reason;};
   const walk=(el,depth)=>{
-   if(!el||seen.has(el)||!styledVisible(el)||blocked(el)||['INPUT','TEXTAREA','SELECT','OPTION','SCRIPT','STYLE','TEMPLATE','IMG','SVG','CANVAS','IFRAME'].includes(el.tagName))return;
-   if(depth>32||elements.length>=512){truncated=true;return;}
+   if(!el||seen.has(el)||!styledVisible(el)||blocked(el)||['INPUT','TEXTAREA','SELECT','OPTION','SCRIPT','STYLE','TEMPLATE','IMG','SVG','CANVAS','IFRAME'].includes(el.tagName.toUpperCase()))return;
+   if(++visited>20000){bound('traversal_nodes');return;}
    if(!physical(el)){
     let owned=false;if(nativeHref(el,platform)&&cardOwner(el)){for(let ancestor=parentOf(el);ancestor&&ancestor!==document.body&&!ancestor.matches('main,[role="main"]');ancestor=parentOf(ancestor)){if(physical(ancestor)){owned=true;break}}}
-    if(!owned){for(const child of [...el.children,...(el.shadowRoot?[...el.shadowRoot.children]:[])])walk(child,depth+1);return;}
+    if(!owned){for(const child of [...el.children,...(el.shadowRoot?[...el.shadowRoot.children]:[])])walk(child,depth);return;}
    }
    seen.add(el);
-   const neutral=el.tagName==='DIV'&&el.children.length===1&&!Object.keys(safeAttributes(el)).length&&!el.hasAttribute('data-job-id')&&!el.hasAttribute('componentkey')&&el!==selected[0]&&!(el.scrollHeight>el.clientHeight+8&&/(auto|scroll)/.test(getComputedStyle(el).overflowY));
-   if(!neutral)elements.push(el);
-   for(const child of [...el.children,...(el.shadowRoot?[...el.shadowRoot.children]:[])])walk(child,depth+1);
+   const decoration=child=>['IMG','SVG','CANVAS','SCRIPT','STYLE','TEMPLATE'].includes(child.tagName.toUpperCase())||child.tagName==='SPAN'&&!norm(child.textContent)&&!Object.keys(safeAttributes(child)).length&&!child.querySelector('a,button,input,textarea,select,[role]');
+   const neutral=el.tagName==='DIV'&&[...el.children].filter(child=>!decoration(child)).length===1&&!Object.keys(safeAttributes(el)).length&&!el.hasAttribute('data-job-id')&&!el.hasAttribute('componentkey')&&el!==selected[0]&&!(el.scrollHeight>el.clientHeight+8&&/(auto|scroll)/.test(getComputedStyle(el).overflowY));
+   const evidence=descriptor(el,0,new Map(),platform,selected[0]);
+   const ownsLinks=['DIV','SECTION'].includes(el.tagName)&&[...el.querySelectorAll('a[href]')].some(a=>nativeHref(a,platform)&&!blocked(a));
+   const structural=selected.includes(el)||['MAIN','ARTICLE','LI','UL','OL','NAV'].includes(el.tagName)||!!evidence.role||Object.keys(evidence.attributes).length>0||!!evidence.href||!!evidence.job_id||evidence.can_next||evidence.can_scroll||evidence.zero_results||evidence.end_results||evidence.loading||(cardOwner(el)&&!!evidence.text)||ownsLinks;
+   const retain=!neutral&&structural;
+   if(retain){captureDepth=Math.max(captureDepth,depth);if(depth>32||elements.length>=512){bound(depth>32?'semantic_depth':'semantic_nodes');return;}elements.push(el);}
+   for(const child of [...el.children,...(el.shadowRoot?[...el.shadowRoot.children]:[])])walk(child,depth+(retain?1:0));
   };
   for(const root of selected)walk(root,0);
   const refs=new Map(elements.map((el,index)=>[el,index])),nodes=elements.map((el,index)=>descriptor(el,index,refs,platform,selected[0]));
   const {authenticated,application}=searchAuth(platform);
   const url=new URL(location.href);for(const key of ['origin','refId','trackingId','ref','referrer','refresh'])url.searchParams.delete(key);url.hash='';
-  const data={url:url.href,nodes,loading:nodes.some(n=>n.loading),truncated};
-  return {epoch,platform,elements,data,authenticated,application};
+  const data={url:url.href,nodes,loading:nodes.some(n=>n.loading),truncated,capture_nodes:visited,capture_depth:captureDepth,truncation_reason:truncationReason};
+  const sourceKeys=elements.map((el,index)=>nodes[index].can_next?(el.getAttribute('href')||''):'');
+  return {epoch,platform,elements,data,authenticated,application,sourceKeys};
  };
  // Native pagination needs an execution-only observation, independent of
  // the model projection's wrapper/node caps. Inventory every owned native ID
  // and retain DOM witnesses; only known native forward controls get refs.
  const captureNativeSearch=(epoch,platform)=>{
   const roots=[...document.querySelectorAll('main,[role="main"]')].filter(visible),selected=roots.length?roots:[document.body];
-  const ids=new Map(),sources=[],sourceKeys=[],seen=new Set(),controls=[];let identityConflict=false,truncated=false,visited=0,loading=false;
+  const ids=new Map(),sources=[],sourceKeys=[],seen=new Set(),controls=[];let identityConflict=false,truncated=false,visited=0,loading=false,captureDepth=0;
   const owned=el=>{if(!styledVisible(el)||blocked(el))return false;if(physical(el))return true;if(!nativeHref(el,platform)||!cardOwner(el))return false;for(let node=parentOf(el);node&&node!==document.body&&!node.matches('main,[role="main"]');node=parentOf(node)){if(physical(node))return true;}return false;};
   const subjectFor=el=>el.getAttribute('data-job-id')||((el.getAttribute('componentkey')||'').match(/^job-card-component-ref-([0-9]+)$/)||[])[1]||'';
   const inspect=el=>{
    if(seen.has(el))return;seen.add(el);if(!owned(el))return;
    const subject=subjectFor(el),href=nativeHref(el,platform);
    if(subject&&/^[0-9]+$/.test(subject)&&!ids.has(subject))ids.set(subject,{el,href:''});
-   if(el.getAttribute('aria-busy')==='true')loading=true;
+   const state=descriptor(el,0,new Map(),platform,null),busy=state.loading;
+   if(busy)loading=true;
    if(href){const parts=new URL(href).pathname.split('/').filter(Boolean),id=parts[parts.length-1];if(!ids.has(id)||!ids.get(id).href)ids.set(id,{el,href});for(let node=el;node&&node!==document.body;node=parentOf(node)){const owner=subjectFor(node);if(owner&&/^[0-9]+$/.test(owner)&&owner!==id)identityConflict=true;}}
-   const control=platform==='linkedin'&&el.tagName==='BUTTON'&&el.getAttribute('aria-label')==='View next page'&&physical(el);
+   const control=physical(el)&&(platform==='linkedin'?el.tagName==='BUTTON'&&el.getAttribute('aria-label')==='View next page':['BUTTON','A'].includes(el.tagName)&&descriptor(el,0,new Map(),platform,null).can_next);
    if(control)controls.push(el);
-   if(subject||href||control||el.getAttribute('aria-busy')==='true'){sources.push(el);sourceKeys.push([subject,href,control,el.getAttribute('aria-busy')==='true']);}
+   if(subject||href||control||busy){sources.push(el);sourceKeys.push([subject,href,control,control?el.getAttribute('href')||'':'',busy]);}
    if(ids.size>256||sources.length>4096||controls.length>16)truncated=true;
   };
   const visit=(root,depth)=>{
-   if(depth>96){truncated=true;return;}if(root.matches)inspect(root);
+   captureDepth=Math.max(captureDepth,depth);if(depth>96){truncated=true;return;}if(root.matches)inspect(root);
    for(const el of root.querySelectorAll('*')){
     if(++visited>20000){truncated=true;return;}
-    if(el.matches('a[href],[data-job-id],[componentkey],[aria-busy="true"],button[aria-label="View next page"]'))inspect(el);
+    if(el.matches('a[href],[data-job-id],[componentkey],[aria-busy="true"],[aria-label],[role="status"],[role="progressbar"],span,p,button'))inspect(el);
     if(el.shadowRoot&&styledVisible(el)&&!blocked(el))visit(el.shadowRoot,depth+1);
    }
   };
@@ -163,7 +176,7 @@ const jsSearchRecoveryHelpers = `
   });
   const {authenticated,application}=searchAuth(platform);
   const url=new URL(location.href);for(const key of ['origin','refId','trackingId','ref','referrer','refresh'])url.searchParams.delete(key);url.hash='';
-  const data={url:url.href,nodes,loading,truncated,native_navigation:true};
+  const data={url:url.href,nodes,loading,truncated,native_navigation:true,capture_nodes:visited,capture_depth:captureDepth,truncation_reason:truncated?'native_inventory':''};
   return {epoch,platform,elements,data,authenticated,application,native:true,sources,sourceKeys,identityConflict};
  };
  const currentSearch=epoch=>{
@@ -171,8 +184,12 @@ const jsSearchRecoveryHelpers = `
   if(!previous||previous.epoch!==epoch)return null;
   const current=previous.native?captureNativeSearch(epoch,previous.platform):captureSearch(epoch,previous.platform);
   if(current.application||current.identityConflict||!current.authenticated&&previous.authenticated)return null;
-  if(previous.native&&(current.sources.length!==previous.sources.length||current.sources.some((el,index)=>el!==previous.sources[index])||JSON.stringify(current.sourceKeys)!==JSON.stringify(previous.sourceKeys)))return null;
-  if(JSON.stringify(current.data)!==JSON.stringify(previous.data)||current.elements.some((el,index)=>el!==previous.elements[index]))return null;
+  if(JSON.stringify(current.sourceKeys)!==JSON.stringify(previous.sourceKeys))return null;
+  if(previous.native&&(current.sources.length!==previous.sources.length||current.sources.some((el,index)=>el!==previous.sources[index])))return null;
+  // Geometry is verified at a scroll boundary. Bringing a known Next control
+  // into view must not itself invalidate unchanged semantic ownership.
+  const semantic=({capture_nodes,capture_depth,truncation_reason,...data})=>({...data,nodes:data.nodes.map(({scroll_top,scroll_height,client_height,...node})=>node)});
+  if(JSON.stringify(semantic(current.data))!==JSON.stringify(semantic(previous.data))||current.elements.some((el,index)=>el!==previous.elements[index]))return null;
   return previous;
  };
 `
@@ -190,7 +207,21 @@ const jsSearchRecoveryElement = `(epoch,ref)=>{` + jsSearchRecoveryHelpers + `
 const jsScrollSearchRecovery = `(epoch,ref,amount)=>{` + jsSearchRecoveryHelpers + `
  const frame=currentSearch(epoch);if(!frame)return false;const match=String(ref).match(/^n(\d+)$/);if(!match||amount<1||amount>1000)return false;
  const index=Number(match[1]),node=frame.data.nodes[index],element=frame.elements[index];if(!node||!element||!node.can_scroll)return false;
+ const target=node.document_scroll?document.scrollingElement:element;if(Math.abs(target.scrollTop-node.scroll_top)>1)return false;
  if(node.document_scroll)window.scrollBy({top:amount,behavior:'instant'});else element.scrollBy({top:amount,behavior:'instant'});return true;
+}`
+
+const jsSearchRecoveryScrollElement = `(epoch,ref)=>{` + jsSearchRecoveryHelpers + `
+ const frame=currentSearch(epoch);if(!frame)return null;const match=String(ref).match(/^n(\d+)$/);if(!match)return null;
+ const index=Number(match[1]),node=frame.data.nodes[index],element=frame.elements[index];
+ return node&&element&&node.can_scroll?element:null;
+}`
+const jsVerifySearchRecoveryScroll = `(epoch,ref,before,amount)=>{` + jsSearchRecoveryHelpers + `
+ const frame=currentSearch(epoch);if(!frame)return false;const match=String(ref).match(/^n(\d+)$/);if(!match)return false;
+ const index=Number(match[1]),node=frame.data.nodes[index];
+ if(!node||!node.can_scroll||frame.elements[index]!==this||!visible(this))return false;
+ const target=node.document_scroll?document.scrollingElement:this,top=target.scrollTop;
+ return Math.abs(top-node.scroll_top)<1&&top>before&&top<=before+amount+1;
 }`
 
 const searchRecoveryProposalSchema = `The search plan data has mode ('results','empty','end','next','scroll','wait') and only these optional properties: templates, list_ref, card_ref, title_ref, company_ref, location_ref, link_ref, zero_ref, end_ref, control_ref (all observed node-ref strings), amount (integer). For results choose the actual results container, one representative card and that card's title, employer, native listing link and optional location. For mixed layouts instead supply templates: an array of up to eight objects containing card_ref,title_ref,company_ref,link_ref and optional location_ref, one representative per observed layout under list_ref. Do not mix templates with top-level card/title/company/link/location refs. Together those observed tag/role/attribute relationships must cover every captured native listing, never omit an incomplete or unfamiliar card. Optional control_ref denotes an observed next-page control, never Apply. For empty select zero_ref only when the visible current search explicitly reports no results; missing cards alone are not zero results. End needs an observed end_ref, never merely a missing button. Next/scroll are permitted only when request.context.action is advance; choose an observed navigation/scroll ref. Scroll/wait amount is bounded; wait is allowed only during observed loading or navigation_pending. Do not return selectors, code, literals for jobs, query changes, applicant values or credentials. All other unused properties must be omitted.`

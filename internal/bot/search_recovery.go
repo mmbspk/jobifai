@@ -42,6 +42,7 @@ type searchRecoveryResult struct {
 	End         bool                      `json:"end,omitempty"`
 	Loading     bool                      `json:"loading,omitempty"`
 	Advanced    bool                      `json:"advanced,omitempty"`
+	Scrolled    bool                      `json:"scroll_progress,omitempty"`
 	NeedsRescan bool                      `json:"needs_rescan,omitempty"`
 	Navigation  *searchRecoveryNavigation `json:"navigation,omitempty"`
 	Metrics     recovery.Metrics          `json:"-"`
@@ -65,6 +66,9 @@ type searchRecoveryNode struct {
 	Zero           bool              `json:"zero_results,omitempty"`
 	Loading        bool              `json:"loading,omitempty"`
 	End            bool              `json:"end_results,omitempty"`
+	ScrollTop      float64           `json:"scroll_top,omitempty"`
+	ScrollHeight   float64           `json:"scroll_height,omitempty"`
+	ClientHeight   float64           `json:"client_height,omitempty"`
 }
 
 type searchRecoveryData struct {
@@ -74,6 +78,9 @@ type searchRecoveryData struct {
 	Loading           bool                 `json:"loading"`
 	Truncated         bool                 `json:"truncated"`
 	NavigationPending bool                 `json:"navigation_pending,omitempty"`
+	CaptureNodes      int                  `json:"capture_nodes,omitempty"`
+	CaptureDepth      int                  `json:"capture_depth,omitempty"`
+	TruncationReason  string               `json:"truncation_reason,omitempty"`
 }
 
 type searchRecoveryTemplate struct {
@@ -122,6 +129,11 @@ type searchRecoveryAdapter struct {
 	pendingIDs           string
 	postActionSnapshotID string
 	nativeNavigation     bool
+	scrollControl        *rod.Element
+	scrollBefore         float64
+	scrollAmount         int
+	postScrollRef        string
+	lastCapture          searchRecoveryData
 }
 
 var searchListingID = regexp.MustCompile(`^/(?:jobs/view|job)/([0-9]+)(?:/|$)`)
@@ -308,6 +320,7 @@ func (b *Bot) recoverSearch(ctx context.Context, page *rod.Page, req searchRecov
 	out, err := engine.Recover(ctx, recovery.Request{Scope: scope, Failure: recovery.Failure{Code: recovery.Unrecognized}, Context: requestData}, adapter)
 	result.Metrics, result.MethodID = out.Metrics, out.MethodID
 	if err != nil {
+		b.logSearchRecoveryFailure(req, err, out.Metrics, adapter.lastCapture)
 		return result, err
 	}
 	if err = json.Unmarshal(out.Evidence.Output, &result); err != nil {
@@ -342,7 +355,7 @@ func (a *searchRecoveryAdapter) check(ctx context.Context) error {
 // CaptureNativeNext observes known native pagination for trusted execution only.
 // It never supplies a compact snapshot to a model or activates a recipe.
 func (a *searchRecoveryAdapter) CaptureNativeNext(ctx context.Context, request recovery.Request) (recovery.Snapshot, error) {
-	if a.request.Platform != "linkedin" || a.request.Action != "advance" {
+	if (a.request.Platform != "linkedin" && a.request.Platform != "seek") || a.request.Action != "advance" {
 		return recovery.Snapshot{}, recovery.Fail(recovery.InvalidScope, nil)
 	}
 	a.nativeNavigation = true
@@ -397,10 +410,16 @@ func (a *searchRecoveryAdapter) Capture(ctx context.Context, request recovery.Re
 		return out, recovery.Fail(recovery.IdentityConflict, nil)
 	}
 	data := captured.searchRecoveryData
+	a.lastCapture = data
 	data.URL = sanitizedSearchURL(info.URL)
 	data.NavigationPending = a.navigationPending
 	if data.Truncated {
-		return out, recovery.Fail(recovery.Unrecognized, nil)
+		metadata := searchRecoveryFailureMetadata(a.request, recovery.Fail(recovery.Unrecognized, nil), recovery.Metrics{}, data)
+		diagnostic, _ := json.Marshal(metadata)
+		if a.bot != nil {
+			a.bot.logSearchRecoveryFailure(a.request, recovery.Fail(recovery.Unrecognized, nil), recovery.Metrics{Captures: 1}, data)
+		}
+		return out, recovery.FailWithDiagnostic(recovery.Unrecognized, diagnostic)
 	}
 	raw, _ := json.Marshal(data)
 	var shapes []any
@@ -420,10 +439,11 @@ func (a *searchRecoveryAdapter) Capture(ctx context.Context, request recovery.Re
 			Attributes                       []string
 		}{selector.Tag, selector.Role, selector.ParentTag, selector.ParentRole, keys})
 		evidence = append(evidence, struct {
-			Selector                     searchRecoverySelector
-			Text, Href, JobID            string
-			Disabled, Loading, Zero, End bool
-		}{selector, node.Text, node.Href, node.JobID, node.Disabled, node.Loading, node.Zero, node.End})
+			Selector                              searchRecoverySelector
+			Text, Href, JobID                     string
+			Disabled, Loading, Zero, End          bool
+			ScrollTop, ScrollHeight, ClientHeight float64
+		}{selector, node.Text, node.Href, node.JobID, node.Disabled, node.Loading, node.Zero, node.End, node.ScrollTop, node.ScrollHeight, node.ClientHeight})
 	}
 	// A set makes repeated rows and different current job counts compatible.
 	shapeSet := map[string]bool{}
@@ -481,6 +501,14 @@ func searchWithin(data searchRecoveryData, ref, ancestor string) bool {
 			return false
 		}
 		ref = node.ParentRef
+	}
+	return false
+}
+func searchScrollOwnsListings(data searchRecoveryData, scroll searchRecoveryNode) bool {
+	for _, node := range data.Nodes {
+		if (node.JobID != "" || node.Href != "") && searchWithin(data, node.Ref, scroll.Ref) {
+			return true
+		}
 	}
 	return false
 }
@@ -701,12 +729,14 @@ func (a *searchRecoveryAdapter) Validate(ctx context.Context, snapshot recovery.
 		return err
 	}
 	if data.NativeNavigation {
-		if !a.nativeNavigation || p.Mode != "next" {
+		if !a.nativeNavigation || (p.Mode != "next" && p.Mode != "end") {
 			return recovery.Fail(recovery.InvalidPlan, nil)
 		}
-		control, ok := searchNode(data, p.ControlRef)
-		if !ok || control.Tag != "button" || control.Attributes["aria-label"] != "View next page" {
-			return recovery.Fail(recovery.InvalidPlan, nil)
+		if p.Mode == "next" {
+			control, ok := searchNode(data, p.ControlRef)
+			if !ok || !control.CanNext || (control.Tag != "button" && control.Tag != "a") || (a.request.Platform == "linkedin" && (control.Tag != "button" || control.Attributes["aria-label"] != "View next page")) {
+				return recovery.Fail(recovery.InvalidPlan, nil)
+			}
 		}
 	}
 	for _, ref := range searchPlanRefs(p) {
@@ -789,7 +819,7 @@ func (a *searchRecoveryAdapter) Validate(ctx context.Context, snapshot recovery.
 		}
 	case "scroll":
 		node, ok := searchNode(data, p.ControlRef)
-		if !ok || !node.CanScroll || data.NavigationPending || p.Amount < 1 || p.Amount > 1000 || searchJobIDs(data) == "" {
+		if !ok || !node.CanScroll || data.Loading || data.NavigationPending || p.Amount < 1 || p.Amount > 1000 || node.ScrollTop+node.ClientHeight >= node.ScrollHeight-1 || !searchScrollOwnsListings(data, node) {
 			return recovery.Fail(recovery.InvalidPlan, nil)
 		}
 	case "wait":
@@ -1023,6 +1053,12 @@ func (a *searchRecoveryAdapter) Execute(ctx context.Context, snapshot recovery.S
 			if err = a.check(ctx); err != nil {
 				return recovery.Evidence{}, err
 			}
+			node, _ := searchNode(data, p.ControlRef)
+			a.scrollControl, err = a.page.Context(ctx).ElementByJS(rod.Eval(jsSearchRecoveryScrollElement, snapshot.ID, p.ControlRef))
+			if err != nil {
+				return recovery.Evidence{}, recovery.Fail(recovery.Stale, err)
+			}
+			a.scrollBefore, a.scrollAmount, a.postScrollRef = node.ScrollTop, p.Amount, ""
 			a.navigationPending, a.pendingIDs = true, before
 			value, e := a.page.Context(ctx).Eval(jsScrollSearchRecovery, snapshot.ID, p.ControlRef, p.Amount)
 			if e != nil || value == nil || !value.Value.Bool() {
@@ -1069,6 +1105,7 @@ func (a *searchRecoveryAdapter) Execute(ctx context.Context, snapshot recovery.S
 		}
 		var fresh recovery.Snapshot
 		var after searchRecoveryData
+		scrolled := false
 		for attempt := 0; attempt < 12; attempt++ {
 			if err = a.check(ctx); err != nil {
 				return recovery.Evidence{}, err
@@ -1086,18 +1123,26 @@ func (a *searchRecoveryAdapter) Execute(ctx context.Context, snapshot recovery.S
 			if err != nil {
 				return recovery.Evidence{}, err
 			}
-			if !after.Loading && (searchJobIDs(after) != before && searchJobIDs(after) != "" || p.Mode == "wait" && data.Loading && !a.navigationPending) {
+			if p.Mode == "scroll" {
+				original, _ := searchNode(data, p.ControlRef)
+				matches := searchMatches(after, searchSelector(data, original), "")
+				if len(matches) == 1 && matches[0].ScrollTop > a.scrollBefore && matches[0].ScrollTop <= a.scrollBefore+float64(p.Amount)+1 && searchScrollOwnsListings(after, matches[0]) {
+					scrolled, a.postScrollRef = true, matches[0].Ref
+				}
+			}
+			if scrolled || !after.Loading && (searchJobIDs(after) != before && searchJobIDs(after) != "" || p.Mode == "wait" && data.Loading && !a.navigationPending) {
 				break
 			}
 		}
 		advanced := searchJobIDs(after) != before && searchJobIDs(after) != "" && !after.Loading
 		settled := p.Mode == "wait" && data.Loading && !a.navigationPending && !after.Loading
-		if !advanced && !settled {
+		if !advanced && !settled && !scrolled {
 			return recovery.Evidence{}, recovery.Fail(recovery.NoProgress, nil)
 		}
 		a.navigationPending, a.pendingIDs = false, ""
 		a.postActionSnapshotID = fresh.ID
 		result.Advanced, result.NeedsRescan = advanced, true
+		result.Scrolled, result.Loading = scrolled && !advanced, after.Loading
 	}
 	if p.Mode == "results" && p.ControlRef != "" {
 		result.Navigation = &searchRecoveryNavigation{Kind: "next", Ref: p.ControlRef, SnapshotID: snapshot.ID}
@@ -1128,7 +1173,15 @@ func (a *searchRecoveryAdapter) Verify(ctx context.Context, snapshot recovery.Sn
 		return err
 	}
 	if p.Mode == "next" || p.Mode == "scroll" || p.Mode == "wait" {
-		if !result.Advanced && (p.Mode != "wait" || !result.NeedsRescan) {
+		if result.Scrolled {
+			if p.Mode != "scroll" || result.Advanced || !result.NeedsRescan || result.End || result.Empty || len(result.Jobs) != 0 || a.scrollControl == nil || a.postScrollRef == "" {
+				return recovery.Fail(recovery.NoProgress, nil)
+			}
+			valid, e := a.scrollControl.Context(ctx).Eval(jsVerifySearchRecoveryScroll, a.postActionSnapshotID, a.postScrollRef, a.scrollBefore, a.scrollAmount)
+			if e != nil || valid == nil || !valid.Value.Bool() {
+				return recovery.Fail(recovery.Stale, e)
+			}
+		} else if !result.Advanced && (p.Mode != "wait" || !result.NeedsRescan) {
 			return recovery.Fail(recovery.NoProgress, nil)
 		}
 		probe, e := a.page.Context(ctx).Eval(jsCheckSearchRecovery, a.postActionSnapshotID)
