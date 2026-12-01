@@ -339,6 +339,7 @@ func runSeek(ctx context.Context, b *Bot) {
 		return
 	}
 	defer func() { _ = br.Close() }()
+	defer b.installRunBrowser(&br, &page)()
 	defer func() {
 		if b.cfg.BrowserMeter != nil {
 			b.cfg.BrowserMeter.Stop()
@@ -446,22 +447,6 @@ func runSeek(ctx context.Context, b *Bot) {
 				return
 			}
 
-			// Detect a dropped CDP connection (e.g. VPN reset) and reconnect.
-			if n == 0 && isCDPDead(page) {
-				b.log.Warn().Msg("seek: browser connection lost, attempting reconnect")
-				_ = br.Close()
-				newBr, newPage, rerr := b.launchBrowser(ctx)
-				if rerr != nil {
-					b.log.Error().Err(rerr).Msg("seek: reconnect failed, stopping")
-					return
-				}
-				br, page = newBr, newPage
-				b.log.Info().Msg("seek: browser reconnected, retrying keyword")
-				appliedToday += b.processSeekKeyword(ctx, br, page, keyword, limit-appliedToday, resolvedLocation, target)
-				if b.State() == domain.BotStateError {
-					return
-				}
-			}
 		}
 	}
 	b.SetKeyword("")
@@ -472,7 +457,20 @@ func runSeek(ctx context.Context, b *Bot) {
 // ── Keyword loop ──────────────────────────────────────────────────────────
 
 func (b *Bot) processSeekKeyword(ctx context.Context, br *rod.Browser, page *rod.Page, keyword string, remaining int, resolvedLocation string, target domain.SearchTarget) int {
+	br, page = b.currentRunBrowser(br, page)
 	jobs, err := b.scrapeSeekJobs(ctx, page, keyword, resolvedLocation, target)
+	if err != nil && browserTransportLost(err) {
+		if recovered, recoveredPage, recoveryErr := b.recoverRunBrowser(ctx); recoveryErr == nil {
+			br, page = recovered, recoveredPage
+			jobs, err = b.scrapeSeekJobs(ctx, page, keyword, resolvedLocation, target)
+			if browserTransportLost(err) {
+				b.stopRunBrowserRecovery(err)
+			}
+		} else {
+			err = recoveryErr
+			b.stopRunBrowserRecovery(recoveryErr)
+		}
+	}
 	if err != nil {
 		b.log.Error().Err(err).Str("keyword", keyword).Msg("seek: scrape jobs failed")
 		if searchGlobalHold(err) {
@@ -841,6 +839,7 @@ func (b *Bot) processSeekJob(ctx context.Context, br *rod.Browser, job seekJob) 
 }
 
 func (b *Bot) processSeekJobEvaluation(ctx context.Context, br *rod.Browser, job seekJob, reevaluate bool) bool {
+	br, _ = b.currentRunBrowser(br, nil)
 	b.log.Info().Str("job_id", job.ID).Str("url", redactURL(job.URL)).Str("role", job.Title).Str("company", job.Company).Msgf("seek: processing, %q @ %s", job.Title, job.Company)
 
 	if reason := b.alreadyAppliedReason(job.ID); reason != "" && (!reevaluate || (reason != "in approved queue" && reason != "in Top Matches")) {
@@ -861,6 +860,7 @@ func (b *Bot) processSeekJobEvaluation(ctx context.Context, br *rod.Browser, job
 
 	var listingReadErr error
 	details := b.fetchSeekJobDetails(ctx, br, &job, &listingReadErr)
+	br, _ = b.currentRunBrowser(br, nil)
 	if b.isSeekSessionExpired() {
 		b.log.Error().Str("job_id", job.ID).Str("url", redactURL(job.URL)).Msgf("seek: aborting %q @ %s — session expired", job.Title, job.Company)
 		return false
@@ -1001,7 +1001,7 @@ func (b *Bot) fetchSeekJobDetails(ctx context.Context, br *rod.Browser, job *see
 		b.recordListingFailure(ctx, domain.PlatformSeek, linkedInJob{ID: job.ID, URL: job.URL, Title: job.Title, Company: job.Company, Location: job.Location}, 0, "", nil, err)
 		return scraper.JobDetails{PostedDate: job.PostedDate}
 	}
-	page, err := br.Page(proto.TargetCreateTarget{URL: job.URL})
+	page, err := b.openRunJobPage(ctx, br, job.URL)
 	if err != nil {
 		if b.cfg.JobPageReader != nil {
 			return failure(&jobpage.ReadError{Code: jobpage.FailureBrowser, Cause: err})

@@ -251,6 +251,7 @@ type SubmitRequest struct {
 
 // Bot runs the Easy Apply automation loop for a single platform session.
 type Bot struct {
+	runBrowser     *runBrowserOwner
 	cfg            Config
 	log            zerolog.Logger // run-scoped; carries user_id, automation_run_id, log_id hook
 	mu             sync.Mutex
@@ -734,6 +735,7 @@ func runLinkedIn(ctx context.Context, b *Bot) {
 		return
 	}
 	defer func() { _ = br.Close() }()
+	defer b.installRunBrowser(&br, &page)()
 	defer func() {
 		if b.cfg.BrowserMeter != nil {
 			b.cfg.BrowserMeter.Stop()
@@ -815,33 +817,10 @@ func runLinkedIn(ctx context.Context, b *Bot) {
 			appliedToday += n
 			b.searchKeywordPause()
 
-			// If no jobs were found, check whether the browser connection was lost
-			// (e.g. VPN reset) and attempt a reconnect before continuing.
-			if n == 0 && isCDPDead(page) {
-				b.log.Warn().Msg("linkedin: browser connection lost, attempting reconnect")
-				_ = br.Close()
-				newBr, newPage, err := b.launchBrowser(ctx)
-				if err != nil {
-					b.log.Error().Err(err).Msg("linkedin: reconnect failed, stopping")
-					return
-				}
-				br, page = newBr, newPage
-				b.log.Info().Msg("linkedin: browser reconnected, retrying keyword")
-				appliedToday += b.processKeyword(ctx, br, page, keyword, limit-appliedToday, target)
-			}
 		}
 	}
 	b.SetKeyword("")
 	b.log.Info().Int("applied_today", appliedToday).Msg("linkedin: stopped, all location targets and keywords processed")
-}
-
-// isCDPDead returns true when the browser's CDP connection is no longer usable
-// (e.g. after a VPN reset drops the underlying TCP connection).
-// String match is intentional: rod does not expose a typed sentinel for CDP
-// disconnection. Validated against go-rod v0.116+ — update this comment if the message changes.
-func isCDPDead(page *rod.Page) bool {
-	_, err := page.Eval(`() => true`)
-	return err != nil && strings.Contains(err.Error(), "closed network connection")
 }
 
 // isCDPFatal reports whether err indicates the Chrome WebSocket / underlying
@@ -1024,7 +1003,20 @@ func (b *Bot) filterLinkedInJobs(jobs []linkedInJob) []linkedInJob {
 }
 
 func (b *Bot) processKeyword(ctx context.Context, br *rod.Browser, page *rod.Page, keyword string, remaining int, target domain.SearchTarget) int {
+	br, page = b.currentRunBrowser(br, page)
 	jobs, err := b.scrapeLinkedInJobs(ctx, page, keyword, target)
+	if err != nil && browserTransportLost(err) {
+		if recovered, recoveredPage, recoveryErr := b.recoverRunBrowser(ctx); recoveryErr == nil {
+			br, page = recovered, recoveredPage
+			jobs, err = b.scrapeLinkedInJobs(ctx, page, keyword, target)
+			if browserTransportLost(err) {
+				b.stopRunBrowserRecovery(err)
+			}
+		} else {
+			err = recoveryErr
+			b.stopRunBrowserRecovery(recoveryErr)
+		}
+	}
 	if err != nil {
 		if searchGlobalHold(err) {
 			b.stopForRecovery(err)
@@ -1240,6 +1232,7 @@ func (b *Bot) processJob(ctx context.Context, br *rod.Browser, job linkedInJob) 
 }
 
 func (b *Bot) processLinkedInJob(ctx context.Context, br *rod.Browser, job linkedInJob, reevaluate bool) bool {
+	br, _ = b.currentRunBrowser(br, nil)
 	b.log.Info().Str("job_id", job.ID).Str("url", redactURL(job.URL)).Str("role", job.Title).Str("company", job.Company).Msgf("linkedin: processing, %q @ %s", job.Title, job.Company)
 
 	if reason := b.alreadyAppliedReason(job.ID); reason != "" && (!reevaluate || (reason != "in approved queue" && reason != "in Top Matches")) {
@@ -1274,7 +1267,8 @@ func (b *Bot) processLinkedInJob(ctx context.Context, br *rod.Browser, job linke
 	// follow redirects without identity checks and could return a collections page description,
 	// corrupting scores or causing wrong-job apply attempts.
 	var details scraper.JobDetails
-	jobPage, pageErr := br.Page(proto.TargetCreateTarget{URL: job.URL})
+	jobPage, pageErr := b.openRunJobPage(ctx, br, job.URL)
+	br, _ = b.currentRunBrowser(br, nil)
 	if pageErr != nil {
 		b.log.Info().Str("error", sanitizeErr(pageErr)).
 			Str("job_id", job.ID).Str("url", redactURL(job.URL)).
