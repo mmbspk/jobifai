@@ -1244,6 +1244,9 @@ func (b *Bot) processTopMatchesQuickApply(ctx context.Context, br *rod.Browser, 
 			result, readErr := b.readJobPage(ctx, page, domain.PlatformSeek, linkedInJob{ID: p.jobID, URL: p.link, Title: p.role, Company: p.company})
 			if readErr != nil {
 				_ = page.Close()
+				if b.holdBeforeApplication(ctx, nil, readErr) {
+					return applied
+				}
 				b.recordListingFailure(ctx, domain.PlatformSeek, linkedInJob{ID: p.jobID, URL: p.link, Title: p.role, Company: p.company}, 0, "", nil, readErr)
 				continue
 			}
@@ -1259,6 +1262,8 @@ func (b *Bot) processTopMatchesQuickApply(ctx context.Context, br *rod.Browser, 
 
 		outcome := b.submitSeekApplication(ctx, br, job, lazy, p.score, "", p.halalVerdict, b.llmSnapshot())
 		switch outcome {
+		case seekSubmitHeld:
+			return applied
 		case seekSubmitApplied, seekSubmitCannotApply:
 			// Applied → jobs_applied. Failed Quick Apply → Cannot Apply. Remove from Top Matches.
 			_, _ = appdb.ExecContextWithRetry(ctx, b.cfg.DB,
@@ -1291,6 +1296,7 @@ const (
 	seekSubmitApplied seekSubmitOutcome = iota
 	seekSubmitCannotApply
 	seekSubmitTopMatches
+	seekSubmitHeld
 )
 
 func (b *Bot) routeSeekToTopMatches(ctx context.Context, job seekJob, score int, reasoning string, halalVerdict []byte) {
@@ -1316,6 +1322,9 @@ func (b *Bot) submitSeekApplication(ctx context.Context, br *rod.Browser, job se
 	release, err := b.beginDocumentWork(ctx)
 	if err != nil {
 		b.log.Warn().Err(err).Str("attempt_id", ac.AttemptID).Str("job_id", job.ID).Str("url", redactURL(job.URL)).Str("role", job.Title).Msg("seek: document work guard")
+		if b.holdBeforeApplication(ctx, ac, err) {
+			return seekSubmitHeld
+		}
 		finishAttempt(b.cfg.DB, ac, OutcomeFailed, "document_work_guard", "begin_work_failed", err.Error())
 		return seekSubmitCannotApply
 	}
@@ -1335,6 +1344,9 @@ func (b *Bot) submitSeekApplication(ctx context.Context, br *rod.Browser, job se
 	jobPage, err := br.Page(proto.TargetCreateTarget{URL: job.URL})
 	if err != nil {
 		b.log.Error().Str("error", sanitizeErr(err)).Str("attempt_id", ac.AttemptID).Str("job_id", job.ID).Str("url", redactURL(job.URL)).Str("role", job.Title).Msg("seek: open job page")
+		if b.holdBeforeApplication(ctx, ac, err) {
+			return seekSubmitHeld
+		}
 		b.recordSeekSkipped(job, "seek apply: open job page: "+err.Error(), score, reasoning, halalVerdict)
 		finishAttempt(b.cfg.DB, ac, classifyApplyOutcome(err), "open_page", "browser_error", err.Error())
 		return seekSubmitCannotApply
@@ -1346,23 +1358,21 @@ func (b *Bot) submitSeekApplication(ctx context.Context, br *rod.Browser, job se
 			b.log.Warn().Str("diagnostic_directory", dir).Str("job_id", job.ID).Msg("seek: private application diagnostic saved")
 		}
 		b.log.Error().Str("error", sanitizeErr(err)).Str("attempt_id", ac.AttemptID).Str("job_id", job.ID).Str("url", redactURL(job.URL)).Str("role", job.Title).Msg("seek: apply failed")
-		if isSeekSubmitUnconfirmedError(err) {
-			b.preserveUnknownSubmissionDocuments(ctx, domain.PlatformSeek, lazy.job, lazy, score, reasoning, halalVerdict)
-			b.log.Warn().Str("attempt_id", ac.AttemptID).Str("job_id", job.ID).Str("url", redactURL(job.URL)).Msg("seek: submit clicked but outcome unconfirmed — recording submission_unknown")
-			b.recordSeekSkipped(job, "seek apply: "+err.Error(), score, reasoning, halalVerdict)
-			finishAttempt(b.cfg.DB, ac, OutcomeSubmissionUnknown, "confirmation", "seek_submit_unconfirmed", err.Error())
-			return seekSubmitCannotApply
+		if isSeekSessionExpiredError(err) {
+			b.markSeekSessionExpired()
+		}
+		if b.holdApplication(ctx, ac, err, func() {
+			b.preserveUnknownSubmissionDocuments(ctx, domain.PlatformSeek, linkedInJob{ID: job.ID, URL: job.URL, Title: job.Title, Company: job.Company, Location: job.Location}, lazy, score, reasoning, halalVerdict)
+			reason := "seek apply: submission outcome could not be verified; reconcile before retrying"
+			b.recordSeekSkipped(job, reason, score, reasoning, halalVerdict)
+		}) {
+			return seekSubmitHeld
 		}
 		if isSeekApplyBlockedError(err) {
 			b.log.Warn().Err(err).Str("attempt_id", ac.AttemptID).Str("job_id", job.ID).Str("url", redactURL(job.URL)).Str("role", job.Title).Msg("seek: not automatable — routing to Top Matches")
 			b.routeSeekToTopMatches(ctx, job, score, reasoning, halalVerdict)
 			finishAttempt(b.cfg.DB, ac, OutcomeBlocked, "apply", "ats_blocked", err.Error())
 			return seekSubmitTopMatches
-		}
-		if isSeekSessionExpiredError(err) {
-			b.markSeekSessionExpired()
-			seekDumpUploadDebug(jobPage, "stepup_auth")
-			b.log.Error().Str("attempt_id", ac.AttemptID).Str("job_id", job.ID).Str("url", redactURL(job.URL)).Msg("seek: Quick Apply requires step-up authentication — please re-login interactively via Settings → Secrets, not just cookie paste")
 		}
 		b.recordSeekSkipped(job, "seek apply: "+err.Error(), score, reasoning, halalVerdict)
 		finishAttempt(b.cfg.DB, ac, classifyApplyOutcome(err), "apply", "apply_error", err.Error())

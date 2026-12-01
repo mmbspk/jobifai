@@ -1693,6 +1693,9 @@ func (b *Bot) submitEasyApplyOnPage(ctx context.Context, br *rod.Browser, jobPag
 	release, err := b.beginDocumentWork(ctx)
 	if err != nil {
 		b.log.Warn().Err(err).Str("attempt_id", ac.AttemptID).Str("job_id", job.ID).Str("url", redactURL(job.URL)).Msg("linkedin: document work guard")
+		if b.holdBeforeApplication(ctx, ac, err) {
+			return false
+		}
 		finishAttempt(b.cfg.DB, ac, OutcomeFailed, "document_work_guard", "begin_work_failed", err.Error())
 		return false
 	}
@@ -1704,6 +1707,9 @@ func (b *Bot) submitEasyApplyOnPage(ctx context.Context, br *rod.Browser, jobPag
 		jobPage, err = br.Context(ctx).Page(proto.TargetCreateTarget{URL: job.URL})
 		if err != nil {
 			b.log.Error().Str("error", sanitizeErr(err)).Str("attempt_id", ac.AttemptID).Str("job_id", job.ID).Str("url", redactURL(job.URL)).Str("role", job.Title).Msg("linkedin: open job page")
+			if b.holdBeforeApplication(ctx, ac, err) {
+				return false
+			}
 			finishAttempt(b.cfg.DB, ac, classifyApplyOutcome(err), "open_page", "browser_error", err.Error())
 			return false
 		}
@@ -1722,10 +1728,13 @@ func (b *Bot) submitEasyApplyOnPage(ctx context.Context, br *rod.Browser, jobPag
 			finishAttempt(b.cfg.DB, ac, OutcomeAlreadyApplied, "already_applied", "already_applied", "")
 			return true
 		}
+		if b.holdApplication(ctx, ac, err, func() {
+			b.preserveUnknownSubmissionDocuments(ctx, domain.PlatformLinkedIn, job, lazy, score, reasoning, halalVerdict)
+			b.preserveLinkedInReview(context.WithoutCancel(ctx), job, score, reasoning, fmt.Errorf("%w: %v", errLinkedInSubmissionUnknown, err))
+		}) {
+			return false
+		}
 		if linkedInNeedsReview(err) {
-			if errors.Is(err, errLinkedInSubmissionUnknown) {
-				b.preserveUnknownSubmissionDocuments(ctx, domain.PlatformLinkedIn, job, lazy, score, reasoning, halalVerdict)
-			}
 			_, _, reviewCode := linkedInReviewOutcome(err)
 			b.log.Info().
 				Str("event", "user_action_required").
@@ -1776,6 +1785,7 @@ func (b *Bot) submitEasyApplyOnPage(ctx context.Context, br *rod.Browser, jobPag
 			Msg("linkedin: post-apply identity check failed — submission needs reconciliation")
 		b.recordListingFailure(ctx, domain.PlatformLinkedIn, job, score, reasoning, halalVerdict, fmt.Errorf("%w: %v", errLinkedInSubmissionUnknown, err))
 		finishAttempt(b.cfg.DB, ac, OutcomeSubmissionUnknown, "submitted", "job_identity_drift", err.Error())
+		b.stopForRecovery(recovery.Fail(recovery.SubmissionUnknown, err))
 		return false
 	}
 	resume, cover := lazy.get()
@@ -2581,6 +2591,9 @@ func (b *Bot) processApprovedQueue(ctx context.Context, br *rod.Browser, remaini
 		jobPage, err := br.Page(proto.TargetCreateTarget{URL: j.Link})
 		if err != nil {
 			b.log.Error().Str("error", sanitizeErr(err)).Str("url", redactURL(j.Link)).Str("attempt_id", ac.AttemptID).Str("job_id", j.JobID).Str("role", j.Role).Msg("approved queue: open job page")
+			if b.holdBeforeApplication(ctx, ac, err) {
+				return applied
+			}
 			finishAttempt(b.cfg.DB, ac, classifyApplyOutcome(err), "open_page", "browser_error", err.Error())
 			continue
 		}
@@ -2590,6 +2603,9 @@ func (b *Bot) processApprovedQueue(ctx context.Context, br *rod.Browser, remaini
 			result, readErr := b.readJobPage(ctx, jobPage, domain.Platform(jobPlatform), linkedInJob{ID: j.JobID, URL: j.Link, Company: j.Company, Title: j.Role})
 			if readErr != nil {
 				_ = jobPage.Close()
+				if b.holdBeforeApplication(ctx, ac, readErr) {
+					return applied
+				}
 				finishAttempt(b.cfg.DB, ac, OutcomeBlocked, "extraction", "listing_unverified", readErr.Error())
 				b.recordListingFailure(ctx, domain.Platform(jobPlatform), linkedInJob{ID: j.JobID, URL: j.Link, Company: j.Company, Title: j.Role}, 0, "", nil, readErr)
 				continue
@@ -2622,6 +2638,17 @@ func (b *Bot) processApprovedQueue(ctx context.Context, br *rod.Browser, remaini
 				`SELECT COALESCE(suitability_score,0) FROM jobs_pending_review WHERE job_id = ? AND user_id = ?`,
 				j.JobID, b.cfg.UserID,
 			).Scan(&score)
+			if b.holdApplication(ctx, ac, err, func() {
+				b.preserveUnknownSubmissionDocuments(ctx, domain.Platform(jobPlatform), queueLazy.job, queueLazy, score, "", nil)
+				unknownErr := err
+				if jobPlatform == string(domain.PlatformLinkedIn) {
+					unknownErr = fmt.Errorf("%w: %v", errLinkedInSubmissionUnknown, err)
+				}
+				b.recordApplyFailure(j, score, unknownErr)
+				_, _ = appdb.ExecWithRetry(b.cfg.DB, "DELETE FROM jobs_approved_queue WHERE job_id=? AND user_id=?", j.JobID, b.cfg.UserID)
+			}) {
+				return applied
+			}
 			b.recordApplyFailure(j, score, err)
 			_, _ = appdb.ExecWithRetry(b.cfg.DB,
 				`DELETE FROM jobs_approved_queue WHERE job_id = ? AND user_id = ?`, j.JobID, b.cfg.UserID)
@@ -2637,8 +2664,10 @@ func (b *Bot) processApprovedQueue(ctx context.Context, br *rod.Browser, remaini
 					Str("company", j.Company).Str("role", j.Role).Msg("approved queue: post-apply identity check failed")
 				_, _ = appdb.ExecWithRetry(b.cfg.DB, `DELETE FROM jobs_approved_queue WHERE job_id = ? AND user_id = ?`, j.JobID, b.cfg.UserID)
 				b.recordApplyFailure(j, 0, fmt.Errorf("%w: %v", errLinkedInSubmissionUnknown, err))
+				b.preserveUnknownSubmissionDocuments(ctx, domain.PlatformLinkedIn, queueLazy.job, queueLazy, 0, "", nil)
 				finishAttempt(b.cfg.DB, ac, OutcomeSubmissionUnknown, "submitted", "job_identity_drift", err.Error())
-				continue
+				b.stopForRecovery(recovery.Fail(recovery.SubmissionUnknown, err))
+				return applied
 			}
 		}
 		_ = jobPage.Close()
