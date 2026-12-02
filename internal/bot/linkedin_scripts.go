@@ -269,6 +269,8 @@ const jsLinkedInResolve = `(expectedID, click = false, expandDescription = false
  out.pane_diagnostics={candidate_roots:roots.length,verified_roots:verified.length,scoped_panes:scopes.length,matching_descriptions:descriptions.length,semantic_descriptions:semanticDescriptions.size};
  if(!scope) {
    const conflict=roots.some(root=>!excluded(root)&&visible(root)&&(foreignHeadingJob(root)||(ownID(root)&&ownID(root)!==expectedID)));
+   const companies=all(document,'[aria-label^="Company,"]').filter(el=>!excluded(el));
+   Object.assign(out.pane_diagnostics,{matching_banners:all(document,'[id^="JobDetails_ManageJobBanner_"]').filter(el=>el.id==='JobDetails_ManageJobBanner_'+expectedID&&!excluded(el)).length,displayed_companies:companies.filter(displayed).length,visible_companies:companies.filter(visible).length});
    out.reason=scopes.length===0&&!conflict?'job_pane_structure_missing':'job_pane_not_unique';
    return finish();
  }

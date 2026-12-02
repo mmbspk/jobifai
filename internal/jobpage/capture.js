@@ -61,7 +61,7 @@
   const excluded = memoize(el => {
     if(!el) return false;
     if(el.closest(excludedSelector) || foreign(el)) return true;
-    for(let n=el;n && n!==document.body;n=n.parentElement) if(companyHeading(n) && !inDescription(n)) return true;
+    for(let n=el;n && n!==document.body;n=n.parentElement) if(companyHeading(n) && !knownDescription(n)) return true;
     return false;
   });
   const rectFor = memoize(el => {
@@ -91,7 +91,7 @@
       const parent=node.parentElement;
       if (!parent || excluded(parent) || !visible(parent) || parent.closest('script,style,noscript,svg,button,[role="button"]')) continue;
       const block=parent.closest('section,article');
-      if (block && companyHeading(block) && !inDescription(block)) continue;
+      if (block && companyHeading(block) && !knownDescription(block)) continue;
       parts.push(node.textContent || '');
     }
     return norm(parts.join(' '));
@@ -99,7 +99,16 @@
   const companyHeading = memoize(el => {
     const first=Array.from(el.children).find(n=>norm(n.textContent));
     const heading=el.matches('h1,h2,h3,h4,[role="heading"]') ? el : (first && first.matches('h1,h2,h3,h4,[role="heading"]') ? first : (first && first.matches('header') ? first.querySelector('h1,h2,h3,h4,[role="heading"]') : null));
-    return !!heading && /^(about (?:the )?company|company (?:profile|overview|information)|about us|similar jobs|related jobs|featured jobs|more jobs|recommended|jobs you might|you may also|people also)/i.test(norm(heading.textContent));
+    if(!heading || !/^(about (?:the )?company|company (?:profile|overview|information)|about us|similar jobs|related jobs|featured jobs|more jobs|recommended|jobs you might|you may also|people also)/i.test(norm(heading.textContent))) return false;
+    if(inDescription(el)){
+      // A native job ad may start with employer context and wrap all role
+      // sections together. Preserve its heading and complete wrapper, while
+      // a standalone company-only section remains excluded.
+      if(el.matches('h1,h2,h3,h4,[role=heading]') || norm(el.textContent)===norm(heading.textContent)) return false;
+      const roleHeading=/^(about (?:the )?role|(?:the )?opportunity|role overview|key (?:responsibilities|requirements)|responsibilities|duties|requirements|qualifications|what (?:you|we)|your (?:role|responsibilities|skills))(?:\b|$)/i;
+      if(Array.from(el.querySelectorAll('h1,h2,h3,h4,[role=heading]')).some(h=>roleHeading.test(norm(h.textContent)))) return false;
+    }
+    return true;
   });
   const knownDescription = memoize(el => el.matches(descriptionSelector));
   const inDescription = memoize(el => !!el.closest(descriptionSelector));
