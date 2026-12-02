@@ -1,6 +1,7 @@
 package browser
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/url"
@@ -8,6 +9,7 @@ import (
 	"time"
 
 	"github.com/go-rod/rod"
+	"github.com/go-rod/rod/lib/proto"
 )
 
 // ErrSeekBrowserUnsupported must not be treated as a successful empty search
@@ -70,29 +72,153 @@ func RecoverSeekBrowserUpgrade(page *rod.Page, intendedURL string) error {
 			return fmt.Errorf("%w: compatibility notice points to another listing", ErrSeekBrowserUnsupported)
 		}
 	}
-	page = page.Timeout(12 * time.Second)
-	button, err := page.ElementByJS(rod.Eval(`() => {
-		const visible = el => { const r = el.getBoundingClientRect(), s = getComputedStyle(el); return r.width > 0 && r.height > 0 && s.display !== 'none' && s.visibility !== 'hidden'; };
-		const buttons = Array.from(document.querySelectorAll('button,[role="button"]')).filter(el =>
-			visible(el) && !el.disabled && el.getAttribute('aria-disabled') !== 'true' &&
-			/^Continue and remind me later$/i.test((el.textContent || '').replace(/\s+/g, ' ').trim()));
-		return buttons.length === 1 ? buttons[0] : null;
-	}`))
+	ctx, cancel := context.WithTimeout(page.GetContext(), 12*time.Second)
+	defer cancel()
+	page = page.Context(ctx)
+	epoch := fmt.Sprintf("seek-compatibility-%d", time.Now().UnixNano())
+	button, err := page.ElementByJS(rod.Eval(`(epoch) => {`+seekCompatibilityControls+`
+		const buttons = continueControls();
+		if (buttons.length !== 1) return null;
+		globalThis.__jobifaiSeekCompatibility = {epoch, element: buttons[0], url: location.href, acknowledgement: acknowledgementCookie()};
+		return buttons[0];
+	}`, epoch))
 	if err != nil {
 		return fmt.Errorf("%w: SEEK's continue option is unavailable", ErrSeekBrowserUnsupported)
 	}
-	if err := button.Click("left", 1); err != nil {
+	if err := validateSeekContinueLink(button, notice, target); err != nil {
+		return err
+	}
+	if err := button.ScrollIntoView(); err != nil {
+		return fmt.Errorf("%w: SEEK's continue option could not be brought into view", ErrSeekBrowserUnsupported)
+	}
+	point, err := button.Interactable()
+	if err != nil {
+		return fmt.Errorf("%w: SEEK's continue option is not interactable", ErrSeekBrowserUnsupported)
+	}
+	if err := page.Mouse.MoveTo(*point); err != nil {
+		return err
+	}
+	current, err := page.Eval(`(epoch,x,y) => {`+seekCompatibilityControls+`
+		const frame = globalThis.__jobifaiSeekCompatibility, buttons = continueControls();
+		if (!frame || frame.epoch !== epoch || frame.url !== location.href || buttons.length !== 1 || buttons[0] !== frame.element) return false;
+		const hit = document.elementFromPoint(x,y);
+		return !!hit && (hit === frame.element || frame.element.contains(hit));
+	}`, epoch, point.X, point.Y)
+	if err != nil || current == nil || !current.Value.Bool() {
+		return fmt.Errorf("%w: SEEK's continue option changed before acknowledgement", ErrSeekBrowserUnsupported)
+	}
+	if err := validateSeekContinueLink(button, notice, target); err != nil {
+		return err
+	}
+	if err := page.Mouse.Click(proto.InputMouseButtonLeft, 1); err != nil {
 		return fmt.Errorf("%w: could not acknowledge SEEK's compatibility notice", ErrSeekBrowserUnsupported)
 	}
-	_ = page.WaitLoad()
+	// A load wait can return immediately for the already-loaded notice. Observe
+	// the acknowledgement/departure first so a delayed native cookie write is
+	// not interrupted by restoring the declared destination.
+	if err := waitSeekCompatibilityAcknowledgement(page, epoch, target); err != nil {
+		return err
+	}
 	// The notice may send users to the home page if its continue query is absent.
 	// Always restore the declared destination, never scrape that fallback page.
-	if err := page.Navigate(intendedURL); err != nil {
+	afterAcknowledgement, err := page.Info()
+	if err != nil {
 		return err
+	}
+	if afterAcknowledgement.URL != intendedURL {
+		if err := page.Navigate(intendedURL); err != nil {
+			return err
+		}
 	}
 	_ = page.WaitLoad()
 	_ = page.WaitStable(500 * time.Millisecond)
-	return CheckSeekBrowser(page)
+	if err := CheckSeekBrowser(page); err != nil {
+		return err
+	}
+	currentInfo, err := page.Info()
+	if err != nil {
+		return err
+	}
+	currentURL, err := url.Parse(currentInfo.URL)
+	if err != nil || seekIssuer(currentURL) != seekIssuer(target) || seekListingConflict(target, currentURL) {
+		return fmt.Errorf("%w: restored page does not match the intended SEEK site", ErrSeekBrowserUnsupported)
+	}
+	return nil
+}
+
+const seekCompatibilityControls = `
+ const visible = el => {
+  if (!el || !el.isConnected) return false;
+  const rect = el.getBoundingClientRect();
+  if (rect.width <= 0 || rect.height <= 0) return false;
+  for (let node = el; node; node = node.parentElement || (node.getRootNode && node.getRootNode().host)) {
+   const style = getComputedStyle(node);
+   if (node.hidden || node.getAttribute('aria-hidden') === 'true' || style.display === 'none' || style.visibility === 'hidden' || style.visibility === 'collapse' || Number(style.opacity) === 0) return false;
+  }
+  return true;
+ };
+ const continueControls = () => [...document.querySelectorAll('button,[role="button"],a[href]')].filter(el =>
+  visible(el) && !el.disabled && el.getAttribute('aria-disabled') !== 'true' &&
+  /^Continue and remind me later$/i.test((el.getAttribute('aria-label') || el.innerText || el.textContent || '').replace(/\s+/g,' ').trim()));
+ const acknowledgementCookie = () => (document.cookie.split(';').map(value => value.trim()).find(value => value.startsWith('UpdateBrowserMessage=')) || '');
+`
+
+func validateSeekContinueLink(button *rod.Element, notice, target *url.URL) error {
+	tag, err := button.Property("tagName")
+	if err != nil {
+		return err
+	}
+	if !strings.EqualFold(tag.String(), "a") {
+		return nil
+	}
+	href, err := button.Attribute("href")
+	if err != nil || href == nil {
+		return fmt.Errorf("%w: SEEK's continue link is unavailable", ErrSeekBrowserUnsupported)
+	}
+	next, err := url.Parse(*href)
+	if err != nil {
+		return ErrSeekBrowserUnsupported
+	}
+	next = notice.ResolveReference(next)
+	if seekIssuer(next) != seekIssuer(target) || seekListingConflict(target, next) {
+		return fmt.Errorf("%w: SEEK's continue link points outside the intended page", ErrSeekBrowserUnsupported)
+	}
+	return nil
+}
+
+func seekListingConflict(target, current *url.URL) bool {
+	return strings.HasPrefix(target.Path, "/job/") && strings.HasPrefix(current.Path, "/job/") && strings.TrimRight(target.Path, "/") != strings.TrimRight(current.Path, "/")
+}
+
+func waitSeekCompatibilityAcknowledgement(page *rod.Page, epoch string, target *url.URL) error {
+	ticker := time.NewTicker(100 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		if err := page.GetContext().Err(); err != nil {
+			return fmt.Errorf("%w: acknowledgement was not confirmed: %w", ErrSeekBrowserUnsupported, err)
+		}
+		info, err := page.Info()
+		if err == nil {
+			current, parseErr := url.Parse(info.URL)
+			if parseErr != nil || seekIssuer(current) != seekIssuer(target) || seekListingConflict(target, current) {
+				return fmt.Errorf("%w: acknowledgement left the intended SEEK site", ErrSeekBrowserUnsupported)
+			}
+			state, stateErr := page.Eval(`(epoch) => {`+seekCompatibilityControls+`
+			 const frame = globalThis.__jobifaiSeekCompatibility;
+			 const changed = !!frame && frame.epoch === epoch && acknowledgementCookie() !== '' && acknowledgementCookie() !== frame.acknowledgement;
+			 return {changed, visible: continueControls().length > 0};
+			}`, epoch)
+			if stateErr == nil && state != nil && (state.Value.Get("changed").Bool() || !isSeekBrowserUpgrade(info.URL) && !state.Value.Get("visible").Bool()) {
+				_ = page.WaitLoad()
+				_ = page.WaitStable(200 * time.Millisecond)
+				return nil
+			}
+		}
+		select {
+		case <-page.GetContext().Done():
+		case <-ticker.C:
+		}
+	}
 }
 
 func seekHost(host string) bool {
@@ -108,7 +234,7 @@ func seekIssuer(u *url.URL) string {
 	}
 	host := strings.ToLower(u.Hostname())
 	switch host {
-	case "au.seek.com", "seek.com.au", "www.seek.com.au":
+	case "seek.com", "www.seek.com", "au.seek.com", "seek.com.au", "www.seek.com.au":
 		return "seek-au"
 	case "nz.seek.com", "seek.co.nz", "www.seek.co.nz":
 		return "seek-nz"

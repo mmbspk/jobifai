@@ -53,16 +53,16 @@ func (s *ModelSession) Propose(ctx context.Context, snap Snapshot) (Plan, error)
 		return Plan{}, err
 	}
 	if err := ValidatePlan(snap, plan, s.limits); err != nil {
-		return Plan{}, err
+		return plan, err
 	}
 	for _, ref := range append(append([]string{}, plan.DescriptionRefs...), plan.TitleRef, plan.CompanyRef) {
 		if ref != "" && !sent[ref] {
-			return Plan{}, &ReadError{Code: FailurePlan}
+			return plan, &ReadError{Code: FailurePlan}
 		}
 	}
 	for _, a := range plan.Actions {
 		if a.Ref != "" && !sent[a.Ref] {
-			return Plan{}, &ReadError{Code: FailurePlan}
+			return plan, &ReadError{Code: FailurePlan}
 		}
 	}
 	return plan, nil
@@ -96,7 +96,7 @@ func (s *ModelSession) Verify(ctx context.Context, snap Snapshot, plan Plan) (Ve
 		return Verification{}, &ReadError{Code: FailureVerification, Cause: err}
 	}
 	if err := ValidateVerification(snap, plan, v); err != nil {
-		return Verification{}, err
+		return v, err
 	}
 	return v, nil
 }
@@ -131,7 +131,7 @@ func (s *ModelSession) ask(ctx context.Context, snap Snapshot, client *llm.Clien
 		call.JobID = snap.Target.JobID
 	}
 	ctx = llm.WithCallContext(ctx, call)
-	ctx = llm.WithRequestBudget(ctx, &stageBudget{session: s, stage: stage})
+	ctx = llm.WithAdditionalRequestBudget(ctx, &stageBudget{session: s, stage: stage})
 	client = client.WithOutputLimit(1536)
 	if len(snap.Screenshot) > 0 {
 		// Owned screenshots are optional. Never silently change routing when
@@ -205,7 +205,7 @@ func projectModelSnapshot(snap Snapshot, limits Limits) (string, map[string]bool
 		// completeness from a preview hiding its tail.
 		nodes = append(nodes, map[string]any{"ref": n.Ref, "parent_ref": n.ParentRef, "tag": n.Tag, "role": n.Role, "text": text, "context": n.Context, "text_length": n.TextLength, "dom_truncated": n.Truncated, "visible": n.Visible, "collapsed": n.Collapsed})
 	}
-	data, err := json.Marshal(map[string]any{"version": snap.Version, "snapshot_id": snap.ID, "platform": t.Platform, "title": snap.Identity.Title, "company": snap.Identity.Company, "nodes": nodes, "description_candidates": snap.Candidates, "allowed_actions": snap.AllowedActions})
+	data, err := json.Marshal(map[string]any{"version": snap.Version, "snapshot_id": snap.ID, "platform": t.Platform, "title": snap.Identity.Title, "company": snap.Identity.Company, "nodes": nodes, "description_candidates": snap.Candidates, "allowed_actions": snap.AllowedActions, "previous_failure": snap.Feedback})
 	if err != nil {
 		return "", nil, &ReadError{Code: FailurePlan}
 	}

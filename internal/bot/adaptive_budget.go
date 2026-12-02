@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/user/jobifai/internal/domain"
+	"github.com/user/jobifai/internal/recovery"
 )
 
 type adaptiveBudgetKey struct{}
@@ -28,7 +29,10 @@ type boundedFormLLM struct{ delegate StepInterpreterLLM }
 
 func (b *Bot) checkAdaptiveSideEffect() error {
 	if b.cfg.BrowserMeter != nil && !DestructiveActionAllowed(b.cfg.BrowserMeter) {
-		return b.cfg.BrowserMeter.Err()
+		if err := b.cfg.BrowserMeter.Err(); err != nil {
+			return err
+		}
+		return recovery.Fail(recovery.BudgetExceeded, nil)
 	}
 	return nil
 }

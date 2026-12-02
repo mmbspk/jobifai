@@ -13,6 +13,7 @@ import (
 
 	"github.com/rs/zerolog/log"
 	"github.com/user/jobifai/internal/domain"
+	"github.com/user/jobifai/internal/recovery"
 )
 
 // Persist intent before dispatch: losing the browser response must never turn
@@ -197,7 +198,7 @@ func beginAttempt(db *sql.DB, ac *AttemptContext) {
 // for context.DeadlineExceeded, and failed for everything else.
 func classifyApplyOutcome(err error) AttemptOutcome {
 	switch {
-	case errors.Is(err, errLinkedInSubmissionUnknown), errors.Is(err, errSeekSubmitUnconfirmed), errors.Is(err, errATSAmbiguous):
+	case errors.Is(err, errLinkedInSubmissionUnknown), errors.Is(err, errSeekSubmitUnconfirmed), errors.Is(err, errATSAmbiguous), recovery.ErrorCode(err) == recovery.SubmissionUnknown:
 		return OutcomeSubmissionUnknown
 	case errors.Is(err, context.Canceled):
 		return OutcomeCancelled

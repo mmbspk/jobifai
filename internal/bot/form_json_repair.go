@@ -8,6 +8,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/user/jobifai/internal/domain"
 	"github.com/user/jobifai/internal/llm"
+	"github.com/user/jobifai/internal/recovery"
 )
 
 type formJSONPhase int
@@ -35,6 +36,10 @@ func chatFormJSON(ctx context.Context, client formJSONClient, prompt string, pha
 		return "", cause
 	}
 	ctx = llm.WithTask(ctx, domain.TaskFormAnswer)
+	if err := recovery.ReserveRequest(ctx); err != nil {
+		return "", err
+	}
+	ctx = llm.WithAdditionalRequestBudget(ctx, recoveryRetryBudget{})
 	var validationFailure error
 	response, err := client.ChatValidated(ctx, []llm.Message{{Role: "user", Content: prompt}}, func(raw string) (string, error) {
 		canonical, validationErr := validate(raw)
@@ -64,6 +69,9 @@ func chatFormJSON(ctx context.Context, client formJSONClient, prompt string, pha
 	call := llm.CallContextFrom(ctx)
 	call.OperationID, call.Attempt = uuid.NewString(), 0
 	repairCtx := llm.WithCallContext(ctx, call)
+	if err := recovery.ReserveRequest(repairCtx); err != nil {
+		return "", err
+	}
 	return client.ChatValidated(repairCtx, []llm.Message{{Role: "user", Content: formJSONRepairPrompt(prompt, phase)}}, validate)
 }
 

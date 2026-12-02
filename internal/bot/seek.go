@@ -23,8 +23,6 @@ import (
 	"github.com/user/jobifai/internal/scraper"
 )
 
-var errSeekSearchUnrecognized = errors.New("seek: search page has neither job cards nor a confirmed zero-results indicator")
-
 func init() {
 	registerRunner(domain.PlatformSeek, platformRunnerFunc(runSeek))
 }
@@ -341,6 +339,7 @@ func runSeek(ctx context.Context, b *Bot) {
 		return
 	}
 	defer func() { _ = br.Close() }()
+	defer b.installRunBrowser(&br, &page)()
 	defer func() {
 		if b.cfg.BrowserMeter != nil {
 			b.cfg.BrowserMeter.Stop()
@@ -448,22 +447,6 @@ func runSeek(ctx context.Context, b *Bot) {
 				return
 			}
 
-			// Detect a dropped CDP connection (e.g. VPN reset) and reconnect.
-			if n == 0 && isCDPDead(page) {
-				b.log.Warn().Msg("seek: browser connection lost, attempting reconnect")
-				_ = br.Close()
-				newBr, newPage, rerr := b.launchBrowser(ctx)
-				if rerr != nil {
-					b.log.Error().Err(rerr).Msg("seek: reconnect failed, stopping")
-					return
-				}
-				br, page = newBr, newPage
-				b.log.Info().Msg("seek: browser reconnected, retrying keyword")
-				appliedToday += b.processSeekKeyword(ctx, br, page, keyword, limit-appliedToday, resolvedLocation, target)
-				if b.State() == domain.BotStateError {
-					return
-				}
-			}
 		}
 	}
 	b.SetKeyword("")
@@ -474,10 +457,26 @@ func runSeek(ctx context.Context, b *Bot) {
 // ── Keyword loop ──────────────────────────────────────────────────────────
 
 func (b *Bot) processSeekKeyword(ctx context.Context, br *rod.Browser, page *rod.Page, keyword string, remaining int, resolvedLocation string, target domain.SearchTarget) int {
+	br, page = b.currentRunBrowser(br, page)
 	jobs, err := b.scrapeSeekJobs(ctx, page, keyword, resolvedLocation, target)
+	if err != nil && browserTransportLost(err) {
+		if recovered, recoveredPage, recoveryErr := b.recoverRunBrowser(ctx); recoveryErr == nil {
+			br, page = recovered, recoveredPage
+			jobs, err = b.scrapeSeekJobs(ctx, page, keyword, resolvedLocation, target)
+			if browserTransportLost(err) {
+				b.stopRunBrowserRecovery(err)
+			}
+		} else {
+			err = recoveryErr
+			b.stopRunBrowserRecovery(recoveryErr)
+		}
+	}
 	if err != nil {
 		b.log.Error().Err(err).Str("keyword", keyword).Msg("seek: scrape jobs failed")
-		if errors.Is(err, browser.ErrSeekBrowserUnsupported) || errors.Is(err, errSeekSearchUnrecognized) {
+		if searchGlobalHold(err) {
+			b.stopForRecovery(err)
+		}
+		if errors.Is(err, browser.ErrSeekBrowserUnsupported) {
 			b.mu.Lock()
 			b.state = domain.BotStateError
 			b.mu.Unlock()
@@ -537,6 +536,7 @@ func (b *Bot) filterSeekJobs(jobs []seekJob) []seekJob {
 // ── Job scraping ──────────────────────────────────────────────────────────
 
 func (b *Bot) scrapeSeekJobs(ctx context.Context, page *rod.Page, keyword, resolvedLocation string, target domain.SearchTarget) ([]seekJob, error) {
+	page = page.Context(ctx)
 	searchURL := buildSeekSearchURL(keyword, b.cfg.Preferences, target, resolvedLocation)
 	b.log.Info().Str("keyword", keyword).Msg("seek: searching")
 	b.log.Debug().Str("url", redactURL(searchURL)).Msg("seek: navigating to search URL")
@@ -558,77 +558,16 @@ func (b *Bot) scrapeSeekJobs(ctx context.Context, page *rod.Page, keyword, resol
 		cap = 25
 	}
 
-	seen := map[string]bool{}
-	var jobs []seekJob
-
-	for attempt := 0; len(jobs) < cap; attempt++ {
-		// Hard timeouts on every CDP call. We've seen Seek's page hang
-		// indefinitely on Elements()/WaitStable() when the CDP socket is
-		// half-dead — the bot freezes at 0% CPU until the user kills it.
-		// Bound each call so a stuck socket surfaces as an error instead.
-		cards, err := page.Timeout(8 * time.Second).Elements("article[data-job-id]")
-		if err != nil || len(cards) == 0 {
-			cards, _ = page.Timeout(8 * time.Second).Elements("[data-testid='job-card']")
-		}
-		if len(cards) == 0 && attempt == 0 {
-			// Check if Seek is showing a genuine zero-results page.
-			if _, zrErr := page.Timeout(3 * time.Second).Element("[data-automation='search-zero-results']"); zrErr == nil {
-				b.log.Info().Str("keyword", keyword).Msg("seek: search returned no results for keyword")
-				return nil, nil
-			}
-			// Unexpected: page loaded but no cards and no zero-results indicator — selector may need updating.
-			b.log.Warn().Str("keyword", keyword).Msg("seek: no job cards found, selectors may need updating")
-			if dir := saveAdaptiveDiagnostic(page, "seek"); dir != "" {
-				b.log.Warn().Str("diagnostic_dir", dir).Msg("seek: private application diagnostic saved")
-			}
-			return nil, errSeekSearchUnrecognized
-		}
-
-		prevCount := len(jobs)
-		for _, card := range cards {
-			job := extractSeekJob(card)
-			if job.ID == "" || seen[job.ID] {
-				continue
-			}
-			if !b.cfg.Preferences.ExperienceLevel.MatchesExperienceTitle(job.Title) {
-				continue
-			}
-			seen[job.ID] = true
-			jobs = append(jobs, job)
-		}
-		b.log.Info().Msgf("seek: scroll %d, found %d cards (%d new)", attempt+1, len(cards), len(jobs)-prevCount)
-
-		// Stop if we hit the cap or no new cards appeared after scrolling.
-		if len(jobs) >= cap || (attempt > 0 && len(jobs) == prevCount) {
-			break
-		}
-
-		// Scroll to the last card to trigger Seek's infinite scroll observer.
-		// Each scroll call is bounded — we've seen ScrollIntoView and the
-		// follow-up WaitStable hang on a half-dead CDP socket too.
-		if len(cards) > 0 {
-			done := make(chan struct{}, 1)
-			go func() {
-				_ = cards[len(cards)-1].ScrollIntoView()
-				done <- struct{}{}
-			}()
-			select {
-			case <-done:
-			case <-time.After(5 * time.Second):
-				b.log.Warn().Msg("seek: scrollIntoView timed out, breaking scrape loop")
-				return jobs, nil
-			}
-		} else {
-			_, _ = page.Timeout(3 * time.Second).Eval(`() => window.scrollTo(0, document.body.scrollHeight)`)
-		}
-		_ = page.Timeout(3 * time.Second).WaitStable(1500 * time.Millisecond)
+	req := searchRecoveryRequest{Platform: "seek", ExpectedURL: searchURL, Keyword: keyword, Location: domain.FormatSearchLocation(target.Location, domain.PlatformSeek)}
+	current, err := b.collectSearchResults(ctx, page, req, cap, target.Location)
+	if err = b.logSearchBoundary("seek", len(current), err); err != nil {
+		return nil, err
 	}
-
-	if len(jobs) > cap {
-		jobs = jobs[:cap]
+	jobs := make([]seekJob, 0, len(current))
+	for _, job := range current {
+		jobs = append(jobs, seekJob(job))
 	}
-
-	b.log.Info().Msgf("seek: search returned %d jobs for %q", len(jobs), keyword)
+	b.log.Info().Int("jobs", len(jobs)).Str("keyword", keyword).Msg("seek: search returned verified jobs")
 	return jobs, nil
 }
 
@@ -682,20 +621,16 @@ func extractSeekJob(el *rod.Element) seekJob {
 		job.EasyApply = true
 	}
 
-	// URL, prefer canonical job URL built from ID; also try extracting from link href.
-	if job.ID != "" {
-		job.URL = "https://au.seek.com/job/" + job.ID
-	} else if a, err := el.Element("a[href*='/job/']"); err == nil {
-		if href, e := a.Attribute("href"); e == nil && href != nil {
-			job.URL = strings.SplitN(resolveSeekHref(*href), "?", 2)[0]
-			// Attempt to extract ID from URL path /job/XXXXXX
-			parts := strings.Split(job.URL, "/")
-			if len(parts) > 0 && job.ID == "" {
-				job.ID = parts[len(parts)-1]
+	// Keep the current verified listing link; account sessions can depend on
+	// the SEEK origin. Card ID alone cannot invent a navigation destination.
+	if link, err := el.Element("a[href*='/job/']"); err == nil {
+		if href, e := link.Attribute("href"); e == nil && href != nil {
+			job.URL = strings.SplitN(resolveSeekHrefOnPage(*href, el.Page()), "?", 2)[0]
+			if job.ID == "" {
+				job.ID = seekJobIDFromURL(job.URL)
 			}
 		}
 	}
-
 	return job
 }
 
@@ -904,6 +839,7 @@ func (b *Bot) processSeekJob(ctx context.Context, br *rod.Browser, job seekJob) 
 }
 
 func (b *Bot) processSeekJobEvaluation(ctx context.Context, br *rod.Browser, job seekJob, reevaluate bool) bool {
+	br, _ = b.currentRunBrowser(br, nil)
 	b.log.Info().Str("job_id", job.ID).Str("url", redactURL(job.URL)).Str("role", job.Title).Str("company", job.Company).Msgf("seek: processing, %q @ %s", job.Title, job.Company)
 
 	if reason := b.alreadyAppliedReason(job.ID); reason != "" && (!reevaluate || (reason != "in approved queue" && reason != "in Top Matches")) {
@@ -924,6 +860,7 @@ func (b *Bot) processSeekJobEvaluation(ctx context.Context, br *rod.Browser, job
 
 	var listingReadErr error
 	details := b.fetchSeekJobDetails(ctx, br, &job, &listingReadErr)
+	br, _ = b.currentRunBrowser(br, nil)
 	if b.isSeekSessionExpired() {
 		b.log.Error().Str("job_id", job.ID).Str("url", redactURL(job.URL)).Msgf("seek: aborting %q @ %s — session expired", job.Title, job.Company)
 		return false
@@ -1064,7 +1001,7 @@ func (b *Bot) fetchSeekJobDetails(ctx context.Context, br *rod.Browser, job *see
 		b.recordListingFailure(ctx, domain.PlatformSeek, linkedInJob{ID: job.ID, URL: job.URL, Title: job.Title, Company: job.Company, Location: job.Location}, 0, "", nil, err)
 		return scraper.JobDetails{PostedDate: job.PostedDate}
 	}
-	page, err := br.Page(proto.TargetCreateTarget{URL: job.URL})
+	page, err := b.openRunJobPage(ctx, br, job.URL)
 	if err != nil {
 		if b.cfg.JobPageReader != nil {
 			return failure(&jobpage.ReadError{Code: jobpage.FailureBrowser, Cause: err})
@@ -1307,6 +1244,9 @@ func (b *Bot) processTopMatchesQuickApply(ctx context.Context, br *rod.Browser, 
 			result, readErr := b.readJobPage(ctx, page, domain.PlatformSeek, linkedInJob{ID: p.jobID, URL: p.link, Title: p.role, Company: p.company})
 			if readErr != nil {
 				_ = page.Close()
+				if b.holdBeforeApplication(ctx, nil, readErr) {
+					return applied
+				}
 				b.recordListingFailure(ctx, domain.PlatformSeek, linkedInJob{ID: p.jobID, URL: p.link, Title: p.role, Company: p.company}, 0, "", nil, readErr)
 				continue
 			}
@@ -1322,6 +1262,8 @@ func (b *Bot) processTopMatchesQuickApply(ctx context.Context, br *rod.Browser, 
 
 		outcome := b.submitSeekApplication(ctx, br, job, lazy, p.score, "", p.halalVerdict, b.llmSnapshot())
 		switch outcome {
+		case seekSubmitHeld:
+			return applied
 		case seekSubmitApplied, seekSubmitCannotApply:
 			// Applied → jobs_applied. Failed Quick Apply → Cannot Apply. Remove from Top Matches.
 			_, _ = appdb.ExecContextWithRetry(ctx, b.cfg.DB,
@@ -1354,6 +1296,7 @@ const (
 	seekSubmitApplied seekSubmitOutcome = iota
 	seekSubmitCannotApply
 	seekSubmitTopMatches
+	seekSubmitHeld
 )
 
 func (b *Bot) routeSeekToTopMatches(ctx context.Context, job seekJob, score int, reasoning string, halalVerdict []byte) {
@@ -1379,6 +1322,9 @@ func (b *Bot) submitSeekApplication(ctx context.Context, br *rod.Browser, job se
 	release, err := b.beginDocumentWork(ctx)
 	if err != nil {
 		b.log.Warn().Err(err).Str("attempt_id", ac.AttemptID).Str("job_id", job.ID).Str("url", redactURL(job.URL)).Str("role", job.Title).Msg("seek: document work guard")
+		if b.holdBeforeApplication(ctx, ac, err) {
+			return seekSubmitHeld
+		}
 		finishAttempt(b.cfg.DB, ac, OutcomeFailed, "document_work_guard", "begin_work_failed", err.Error())
 		return seekSubmitCannotApply
 	}
@@ -1398,6 +1344,9 @@ func (b *Bot) submitSeekApplication(ctx context.Context, br *rod.Browser, job se
 	jobPage, err := br.Page(proto.TargetCreateTarget{URL: job.URL})
 	if err != nil {
 		b.log.Error().Str("error", sanitizeErr(err)).Str("attempt_id", ac.AttemptID).Str("job_id", job.ID).Str("url", redactURL(job.URL)).Str("role", job.Title).Msg("seek: open job page")
+		if b.holdBeforeApplication(ctx, ac, err) {
+			return seekSubmitHeld
+		}
 		b.recordSeekSkipped(job, "seek apply: open job page: "+err.Error(), score, reasoning, halalVerdict)
 		finishAttempt(b.cfg.DB, ac, classifyApplyOutcome(err), "open_page", "browser_error", err.Error())
 		return seekSubmitCannotApply
@@ -1409,23 +1358,21 @@ func (b *Bot) submitSeekApplication(ctx context.Context, br *rod.Browser, job se
 			b.log.Warn().Str("diagnostic_directory", dir).Str("job_id", job.ID).Msg("seek: private application diagnostic saved")
 		}
 		b.log.Error().Str("error", sanitizeErr(err)).Str("attempt_id", ac.AttemptID).Str("job_id", job.ID).Str("url", redactURL(job.URL)).Str("role", job.Title).Msg("seek: apply failed")
-		if isSeekSubmitUnconfirmedError(err) {
-			b.preserveUnknownSubmissionDocuments(ctx, domain.PlatformSeek, lazy.job, lazy, score, reasoning, halalVerdict)
-			b.log.Warn().Str("attempt_id", ac.AttemptID).Str("job_id", job.ID).Str("url", redactURL(job.URL)).Msg("seek: submit clicked but outcome unconfirmed — recording submission_unknown")
-			b.recordSeekSkipped(job, "seek apply: "+err.Error(), score, reasoning, halalVerdict)
-			finishAttempt(b.cfg.DB, ac, OutcomeSubmissionUnknown, "confirmation", "seek_submit_unconfirmed", err.Error())
-			return seekSubmitCannotApply
+		if isSeekSessionExpiredError(err) {
+			b.markSeekSessionExpired()
+		}
+		if b.holdApplication(ctx, ac, err, func() {
+			b.preserveUnknownSubmissionDocuments(ctx, domain.PlatformSeek, linkedInJob{ID: job.ID, URL: job.URL, Title: job.Title, Company: job.Company, Location: job.Location}, lazy, score, reasoning, halalVerdict)
+			reason := "seek apply: submission outcome could not be verified; reconcile before retrying"
+			b.recordSeekSkipped(job, reason, score, reasoning, halalVerdict)
+		}) {
+			return seekSubmitHeld
 		}
 		if isSeekApplyBlockedError(err) {
 			b.log.Warn().Err(err).Str("attempt_id", ac.AttemptID).Str("job_id", job.ID).Str("url", redactURL(job.URL)).Str("role", job.Title).Msg("seek: not automatable — routing to Top Matches")
 			b.routeSeekToTopMatches(ctx, job, score, reasoning, halalVerdict)
 			finishAttempt(b.cfg.DB, ac, OutcomeBlocked, "apply", "ats_blocked", err.Error())
 			return seekSubmitTopMatches
-		}
-		if isSeekSessionExpiredError(err) {
-			b.markSeekSessionExpired()
-			seekDumpUploadDebug(jobPage, "stepup_auth")
-			b.log.Error().Str("attempt_id", ac.AttemptID).Str("job_id", job.ID).Str("url", redactURL(job.URL)).Msg("seek: Quick Apply requires step-up authentication — please re-login interactively via Settings → Secrets, not just cookie paste")
 		}
 		b.recordSeekSkipped(job, "seek apply: "+err.Error(), score, reasoning, halalVerdict)
 		finishAttempt(b.cfg.DB, ac, classifyApplyOutcome(err), "apply", "apply_error", err.Error())
@@ -1447,6 +1394,12 @@ func (b *Bot) submitSeekApplication(ctx context.Context, br *rod.Browser, job se
 //  4. Click Continue through any additional steps (screening questions etc.)
 //  5. On the review page click Submit and verify the confirmation
 func (b *Bot) seekApply(ctx context.Context, page *rod.Page, lazy *lazyDocGen) (retErr error) {
+	if lazy == nil || b.cfg.DB == nil || lazy.attemptID == "" {
+		return ErrNoActiveAttempt
+	}
+	if err := unresolvedSubmission(b.cfg.DB, b.cfg.UserID, lazy.job.ID, lazy.job.URL, lazy.attemptID); err != nil {
+		return fmt.Errorf("%w: %w", errSeekSubmitUnconfirmed, err)
+	}
 	// After a successful apply, persist the post-PKCE auth0 session so that on
 	// server restart the saved cookies include the freshest possible tokens.
 	defer func() {
@@ -1641,8 +1594,39 @@ func (b *Bot) seekApply(ctx context.Context, page *rod.Page, lazy *lazyDocGen) (
 		if err := b.ensureAnswerFactsCurrent(lazy); err != nil {
 			return err
 		}
-		if err := actionBtn.Click(proto.InputMouseButtonLeft, 1); err != nil {
-			return fmt.Errorf("click %q step %d: %w", btnText, step+1, err)
+		if isSubmit {
+			intentPersisted := false
+			guard := SubmitGuard{DB: b.cfg.DB, AttemptID: lazy.attemptID, UserID: b.cfg.UserID}
+			filler := seekRodFiller{page: page, bot: b, lazy: lazy, beforeClick: b.formRecoveryGuard(page, lazy, nil)}
+			clickErr := filler.ClickSubmitWithIntent(ctx, func() error {
+				if cause := context.Cause(ctx); cause != nil {
+					return cause
+				}
+				if intentPersisted {
+					return ErrNoActiveAttempt
+				}
+				if err := guard.PersistIntent(); err != nil {
+					return err
+				}
+				intentPersisted = true
+				return nil
+			})
+			if clickErr != nil {
+				if intentPersisted {
+					return fmt.Errorf("%w: %w", errSeekSubmitUnconfirmed, clickErr)
+				}
+				return clickErr
+			}
+			if !intentPersisted {
+				return ErrNoActiveAttempt
+			}
+		} else {
+			if err := checkRecoveryBrowserGuard(ctx); err != nil {
+				return err
+			}
+			if err := actionBtn.Click(proto.InputMouseButtonLeft, 1); err != nil {
+				return fmt.Errorf("click %q step %d: %w", btnText, step+1, err)
+			}
 		}
 
 		if isSubmit {
@@ -2600,7 +2584,8 @@ func seekHandleResumeLimitDialog(page *rod.Page) error {
 	return nil
 }
 
-// seekUploadCoverLetter activates the "Upload a cover letter" radio and sets the cover letter file.
+// seekUploadCoverLetter activates the cover upload control, delivers the prepared
+// document, and verifies that the form selected it.
 func (b *Bot) seekUploadCoverLetter(page *rod.Page, filePath string) error {
 	if ok, _ := page.Eval(jsFillRadio, "coverLetter-method", "upload"); ok == nil || !ok.Value.Bool() {
 		if ok, _ := page.Eval(jsClickUploadByText, `^upload( a| an| new)? cover`); ok != nil && ok.Value.Bool() {
@@ -2610,6 +2595,14 @@ func (b *Bot) seekUploadCoverLetter(page *rod.Page, filePath string) error {
 		}
 	}
 	time.Sleep(600 * time.Millisecond)
+	if _, err := seekDocumentInput(page, "cover_letter"); err != nil {
+		return err
+	}
+	if _, err := b.seekActivateCoverUpload(page); err != nil {
+		return fmt.Errorf("%w: cover letter upload activation: %w", errAdaptiveDocumentReview, err)
+	}
+	// The Upload action may rerender the document slot. Deliver only to the
+	// current cover input after its chooser has been verified.
 	input, err := seekDocumentInput(page, "cover_letter")
 	if err != nil {
 		return err

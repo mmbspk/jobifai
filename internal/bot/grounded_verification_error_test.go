@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/user/jobifai/internal/llm"
 	"github.com/user/jobifai/internal/quota"
+	"github.com/user/jobifai/internal/recovery"
 )
 
 func TestGroundedVerification_MalformedResponseKeepsCauseWithoutApproval(t *testing.T) {
@@ -64,4 +65,26 @@ func TestGroundedVerification_OperationalCausesRemainTypedAndPrivate(t *testing.
 	err := &groundedVerificationError{cause: errors.New("private-provider-detail")}
 	require.ErrorIs(t, err, ErrLLMUnavailable)
 	require.NotContains(t, err.Error(), "private-provider-detail")
+}
+
+type exhaustedBudgetFormClient struct{ requests int }
+
+func (c *exhaustedBudgetFormClient) ChatValidated(context.Context, []llm.Message, func(string) (string, error)) (string, error) {
+	c.requests++
+	return "", errors.New("unexpected fixture provider request")
+}
+
+func TestGroundedVerification_SharedRunBudgetExhaustionIsLimitExceeded(t *testing.T) {
+	client := &exhaustedBudgetFormClient{}
+	interpreter := &LLMFormInterpreter{client: client}
+	snap := makeSnap(SnapField{Ref: "f0", Label: "Describe your relevant experience for this role", Type: SnapTypeTextarea, Required: true})
+	ctx := recovery.WithBudget(context.Background(), 0, 0)
+	proposals, err := interpreter.InterpretFields(ctx, groundedFixtureProfile(), snap, []string{"f0"})
+	require.Empty(t, proposals)
+	require.Zero(t, client.requests)
+	require.Equal(t, recovery.BudgetExceeded, recovery.ErrorCode(err))
+	require.ErrorIs(t, err, ErrLLMLimitExceeded)
+	require.NotErrorIs(t, err, ErrLLMUnavailable)
+	require.Equal(t, PendingLimitExceeded, pendingReasonFromErr(err))
+	require.Equal(t, ErrLLMLimitExceeded.Error(), err.Error())
 }

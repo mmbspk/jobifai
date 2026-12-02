@@ -412,6 +412,14 @@ func deterministicResolve(f SnapField, profile *domain.ResumeProfile) (FieldReso
 	if resolved, ok := resolveEducationField(f, profile); ok {
 		return resolved, true
 	}
+	if noticePeriodQuestion(f) && strings.HasPrefix(label, "how much notice ") {
+		if value, ok := noticePeriodValue(profile, f); ok {
+			res := makeText(f.Ref, value)
+			res.IntentType, res.BindingKey = FieldIntentProfile, "application_defaults.notice_period"
+			return res, true
+		}
+		return FieldResolution{Ref: f.Ref, Source: SourceReview, Action: ActionSkip, Pending: f.Required, Reason: PendingMissingProfile}, true
+	}
 	if isPhoneCallingCodeField(f) && !personalBindingContextIsQualified(contextText) && !isJobDependentQuestion(contextText) {
 		return resolvePhoneCallingCode(f, profile), true
 	}

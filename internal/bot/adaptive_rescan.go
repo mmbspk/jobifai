@@ -2,8 +2,10 @@ package bot
 
 import (
 	"context"
+	"errors"
 
 	"github.com/go-rod/rod"
+	"github.com/user/jobifai/internal/recovery"
 )
 
 func interpretationUploads(interp StepInterpretation) bool {
@@ -13,6 +15,13 @@ func interpretationUploads(interp StepInterpretation) bool {
 		}
 	}
 	return false
+}
+
+func adaptiveRecoveryCanRescan(err error, result StepExecResult) bool {
+	if result.Outcome == StepOutcomeSubmitted {
+		return false
+	}
+	return errors.Is(err, errAdaptiveStepUnchanged) || len(result.FieldsFailed) > 0 && recovery.ErrorCode(err) == recovery.Stale
 }
 
 // Semantic proof plus a verified current fill can be learned even when a later

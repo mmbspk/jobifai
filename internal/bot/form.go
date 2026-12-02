@@ -22,6 +22,7 @@ import (
 	"github.com/rs/zerolog/log"
 	"github.com/user/jobifai/internal/documents"
 	"github.com/user/jobifai/internal/domain"
+	"github.com/user/jobifai/internal/recovery"
 )
 
 // ── Data types ────────────────────────────────────────────────────────────────
@@ -66,29 +67,30 @@ type formFieldOption struct {
 }
 
 type formField struct {
-	Type              string            `json:"type"`     // file | radio | select | text
-	Index             int               `json:"index"`    // ordinal among same type
-	Name              string            `json:"name"`     // radio group name
-	ID                string            `json:"id"`       // select / text element id
-	Question          string            `json:"question"` // visible label text
-	Group             string            `json:"group"`    // section heading (fieldset legend, h2/h3)
-	ProfileRecordPath string            `json:"profileRecordPath,omitempty"`
-	HelpText          string            `json:"helpText"`        // hint / description text visible below label
-	Options           []formFieldOption `json:"options"`         // radio / select choices
-	HasFile           bool              `json:"hasFile"`         // file already attached
-	DocumentKind      string            `json:"documentKind"`    // resume | cover_letter | unknown
-	Required          bool              `json:"required"`        // file field marked required on form
-	InputType         string            `json:"inputType"`       // text | number | textarea
-	Typeahead         bool              `json:"isTypeahead"`     // combobox requiring dropdown selection
-	UploadViaButton   bool              `json:"uploadViaButton"` // slot has no visible input; upload via button click + HandleFileDialog
-	ResumeGroupName   string            `json:"resumeGroupName"` // radio group name inside the same section (empty if ambiguous or absent)
-	MaxChars          int               `json:"maxChars"`        // LinkedIn SDUI character cap (maxlength or "N of M characters")
-	MinValue          string            `json:"minValue,omitempty"`
-	MaxValue          string            `json:"maxValue,omitempty"`
-	StepValue         string            `json:"stepValue,omitempty"`
-	Pattern           string            `json:"pattern,omitempty"`
-	Locale            string            `json:"locale,omitempty"`
-	NativeType        string            `json:"nativeType,omitempty"`
+	Recovered         *recoveredFormBinding `json:"-"`
+	Type              string                `json:"type"`     // file | radio | select | text
+	Index             int                   `json:"index"`    // ordinal among same type
+	Name              string                `json:"name"`     // radio group name
+	ID                string                `json:"id"`       // select / text element id
+	Question          string                `json:"question"` // visible label text
+	Group             string                `json:"group"`    // section heading (fieldset legend, h2/h3)
+	ProfileRecordPath string                `json:"profileRecordPath,omitempty"`
+	HelpText          string                `json:"helpText"`        // hint / description text visible below label
+	Options           []formFieldOption     `json:"options"`         // radio / select choices
+	HasFile           bool                  `json:"hasFile"`         // file already attached
+	DocumentKind      string                `json:"documentKind"`    // resume | cover_letter | unknown
+	Required          bool                  `json:"required"`        // file field marked required on form
+	InputType         string                `json:"inputType"`       // text | number | textarea
+	Typeahead         bool                  `json:"isTypeahead"`     // combobox requiring dropdown selection
+	UploadViaButton   bool                  `json:"uploadViaButton"` // slot has no visible input; upload via button click + HandleFileDialog
+	ResumeGroupName   string                `json:"resumeGroupName"` // radio group name inside the same section (empty if ambiguous or absent)
+	MaxChars          int                   `json:"maxChars"`        // LinkedIn SDUI character cap (maxlength or "N of M characters")
+	MinValue          string                `json:"minValue,omitempty"`
+	MaxValue          string                `json:"maxValue,omitempty"`
+	StepValue         string                `json:"stepValue,omitempty"`
+	Pattern           string                `json:"pattern,omitempty"`
+	Locale            string                `json:"locale,omitempty"`
+	NativeType        string                `json:"nativeType,omitempty"`
 }
 
 func (f formField) optionLabels() []string {
@@ -721,7 +723,7 @@ var jsFindCheckedRadioLabel string
 //
 // Embedded before jsScanFieldsInner, jsLinkedInAtFinalReviewFunction, and jsClickApplyNavigation
 // so resolveApplyContainer() is in scope wherever those functions run.
-const jsLinkedInApplyContainerFn = jsGreenhouseFormScopeFn + jsDocumentUploadInputsFn + `
+const jsLinkedInApplyContainerFn = jsGreenhouseFormScopeFn + jsDocumentUploadInputsFn + jsLinkedInApplyScopeGetter + `
 function isNativeSeekApplyPage() {
  return location.protocol==='https:' && /(^|\.)seek\.(com|com\.au|co\.nz)$/.test(location.hostname)
    && /^\/job\/\d{6,}\/apply(?:\/|$)/.test(location.pathname);
@@ -749,13 +751,10 @@ function resolveApplyContainer() {
 		const el = document.querySelector(sel);
 		if (el && rectVisible(el)) return el;
 	}
-	// LinkedIn role="dialog" fallback: covers older A/B modal variants where the apply
-	// container has role="dialog" but not the SDUI-era class names. Only unambiguous
-	// when exactly one such element is visible (multiple visible dialogs = skip).
-	{
-		const roleDialogs = [...document.querySelectorAll('[role="dialog"]')].filter(rectVisible);
-		if (roleDialogs.length === 1) return roleDialogs[0];
-	}
+	// An unfamiliar LinkedIn dialog needs the observed verified native launch.
+	// A unique unrelated dialog cannot grant application ownership.
+	const launched = registeredLinkedInApplyScope();
+	if (launched) return launched;
 	// Seek form selectors.
 	for (const sel of [
 		"[data-testid='quick-apply-form']",
@@ -1878,6 +1877,42 @@ const jsFillByQuestionAnswer = `(questionNeedle, answer, fieldType, sectionHint,
 }`
 
 func (b *Bot) fillFormStep(ctx context.Context, page *rod.Page, lazy *lazyDocGen, opts ...FillFormStepOpts) (filled bool, hasFields bool, err error) {
+	documents := &legacyStepDocuments{accepted: map[string]legacyDocumentWitness{}}
+	ctx = context.WithValue(ctx, legacyStepDocumentKey{}, documents)
+	defer documents.release(ctx)
+	for attempt := 0; attempt < 3; attempt++ {
+		changed, present, fillErr := b.fillFormStepOnce(ctx, page, lazy, opts...)
+		filled, hasFields = filled || changed, hasFields || present
+		if fillErr == nil {
+			return filled, hasFields, nil
+		}
+		err = fillErr
+		if recovery.ErrorCode(fillErr) != recovery.Stale || attempt == 2 {
+			return filled, hasFields, fillErr
+		}
+		// A conditional render can replace a verified non-document control during
+		// its fill. Rebind and reinterpret this same step; no submission is involved.
+		fresh, active, scanErr := b.scanAdaptiveStep(ctx, page)
+		if scanErr != nil {
+			return filled, hasFields, scanErr
+		}
+		for _, field := range fresh {
+			if field.Type == "file" || field.DocumentKind != "" && field.DocumentKind != "unknown" {
+				accepted, witnessErr := legacyStepDocumentStillAccepted(ctx, active, lazy, field)
+				if witnessErr != nil {
+					return filled, hasFields, witnessErr
+				}
+				if !accepted {
+					return filled, hasFields, fillErr
+				}
+			}
+		}
+		documents.retry = true
+	}
+	return filled, hasFields, err
+}
+
+func (b *Bot) fillFormStepOnce(ctx context.Context, page *rod.Page, lazy *lazyDocGen, opts ...FillFormStepOpts) (filled bool, hasFields bool, err error) {
 	fillOpts := mergeFillFormStepOpts(opts)
 	// Prefer the document (top page or iframe) that hosts the apply form.
 	// LinkedIn SDUI often mounts Easy Apply in a CDP frame opaque to top-page JS.
@@ -1891,6 +1926,7 @@ func (b *Bot) fillFormStep(ctx context.Context, page *rod.Page, lazy *lazyDocGen
 	}
 
 	var fields []formField
+	var recoveryErr error
 	for _, p := range pages {
 		_, _ = p.Eval(`() => {
 			window.scrollTo(0, 0);
@@ -1900,6 +1936,10 @@ func (b *Bot) fillFormStep(ctx context.Context, page *rod.Page, lazy *lazyDocGen
 		time.Sleep(80 * time.Millisecond)
 
 		scanArgs := map[string]interface{}{}
+		if b.cfg.ApplicationAnswers != nil {
+			scanArgs["includeAnsweredRadios"] = true
+			scanArgs["includeAnsweredFields"] = true
+		}
 		if fillOpts.IncludeAnsweredRadios {
 			scanArgs["includeAnsweredRadios"] = true
 		}
@@ -1911,6 +1951,14 @@ func (b *Bot) fillFormStep(ctx context.Context, page *rod.Page, lazy *lazyDocGen
 		if err := json.Unmarshal([]byte(res.Value.String()), &scanned); err != nil {
 			continue
 		}
+		scanned, err = b.recoverCurrentForm(ctx, p, scanned)
+		if err != nil {
+			if recovery.ErrorCode(err) == recovery.InvalidScope && len(scanned) == 0 {
+				recoveryErr = err
+				continue
+			}
+			return false, true, err
+		}
 		if len(scanned) > 0 {
 			fields = scanned
 			page = p
@@ -1918,6 +1966,9 @@ func (b *Bot) fillFormStep(ctx context.Context, page *rod.Page, lazy *lazyDocGen
 		}
 	}
 	if len(fields) == 0 {
+		if recoveryErr != nil {
+			return false, true, recoveryErr
+		}
 		log.Debug().Msg("form: scan found no fields")
 		// Probe for visible inputs to distinguish "genuinely empty step" from "selector break".
 		hasVisibleButUnscanned := false
@@ -1966,6 +2017,11 @@ func (b *Bot) fillFormStep(ctx context.Context, page *rod.Page, lazy *lazyDocGen
 	}
 
 	lazy.applyCaps(capsFromFormFields(fields))
+	if b.cfg.ApplicationAnswers != nil {
+		if err := b.prepareLinkedInScannedFields(ctx, page, fields); err != nil {
+			return filled, true, err
+		}
+	}
 	if err := b.prepareLegacyAnswers(ctx, lazy, fields); err != nil {
 		return filled, true, err
 	}
@@ -1998,9 +2054,32 @@ func (b *Bot) fillFormStep(ctx context.Context, page *rod.Page, lazy *lazyDocGen
 		}
 		usedAnswer := ""
 		lazy.answerActiveKey = legacyFieldKey(f)
+		_, hasAnswerPlan := lazy.answerPlan[legacyFieldKey(f)]
+		if f.Recovered != nil || hasAnswerPlan {
+			if err := checkRecoveryBrowserGuard(ctx); err != nil {
+				return filled, true, err
+			}
+			didFill, fillErr := b.fillRecoveredLegacyField(ctx, page, lazy, f)
+			filled = filled || didFill
+			if fillErr != nil {
+				return filled, true, fillErr
+			}
+			continue
+		}
 		switch f.Type {
 
 		case "file":
+			if state := legacyStepDocumentsFrom(ctx); state != nil && state.retry {
+				accepted, witnessErr := legacyStepDocumentStillAccepted(ctx, page, lazy, f)
+				if witnessErr != nil {
+					return filled, true, witnessErr
+				}
+				if !accepted {
+					return filled, true, recovery.Fail(recovery.Stale, errUploadIdentityUnverifiable)
+				}
+				filled = true
+				continue
+			}
 			resumePath, coverPath := lazy.get()
 			if lazy.policyBlocked() {
 				return filled, true, fmt.Errorf("documents: %s", lazy.holdReason)
@@ -2100,6 +2179,9 @@ func (b *Bot) fillFormStep(ctx context.Context, page *rod.Page, lazy *lazyDocGen
 			}
 			log.Info().Str("path", path).Str("kind", kindLabel).Str("filename", filepath.Base(path)).Msg("form: file uploaded")
 			filled = true
+			if err := rememberLegacyStepDocument(ctx, page, f, path); err != nil {
+				return filled, true, err
+			}
 			if f.UploadViaButton {
 				want := strings.ToLower(filepath.Base(path))
 				group := f.ResumeGroupName
@@ -2445,6 +2527,9 @@ func (b *Bot) fillFormStep(ctx context.Context, page *rod.Page, lazy *lazyDocGen
 		}
 	}
 
+	if err := promoteRecoveredFormFields(ctx, page, fields); err != nil {
+		return filled, true, err
+	}
 	if refilled, rErr := b.refillLinkedInOverLimitFields(ctx, page, lazy); rErr != nil {
 		return filled, true, rErr
 	} else if refilled {

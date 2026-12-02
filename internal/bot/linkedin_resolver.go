@@ -43,6 +43,10 @@ type linkedInResolution struct {
 	Action                string         `json:"action"`
 }
 
+func linkedInStructureMissing(r linkedInResolution) bool {
+	return !r.IdentityVerified && r.Reason == "job_pane_structure_missing" && r.ExpectedID != "" && r.ObservedID == r.ExpectedID
+}
+
 func linkedInExpectedID(raw string) string {
 	return strings.TrimPrefix(linkedInJobPath(raw), "/jobs/view/")
 }
@@ -204,10 +208,21 @@ func resolveLinkedInJob(page *rod.Page, expectedID string, click bool, jobs ...l
 		if fresh == nil || !fresh.Value.Bool() {
 			continue
 		}
+		witness, witnessErr := beginLinkedInApplyLaunch(ctx, page, button, job)
+		if witnessErr != nil {
+			return result, witnessErr
+		}
 		if err = clickBoundedMouse(ctx, page, *point); err != nil {
+			_ = clearLinkedInApplyScope(context.WithoutCancel(ctx), page)
 			return result, err
 		}
 		result.Action = "clicked"
+		if witness != nil {
+			if _, err := finishLinkedInApplyLaunch(ctx, page, witness); err != nil {
+				_ = clearLinkedInApplyScope(context.WithoutCancel(ctx), page)
+				return result, err
+			}
+		}
 		return result, nil
 	}
 	return result, fmt.Errorf("%w: native control kept rerendering before click", errLinkedInIdentity)

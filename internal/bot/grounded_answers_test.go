@@ -100,7 +100,7 @@ func TestGroundedAnswers_ProfileChoiceConversionCannotBypassNegativeVerification
 	results := validateLLMProposals(proposals, []string{"f0"}, snap, profile)
 	require.Len(t, results, 1)
 	require.True(t, results[0].Pending)
-	require.Equal(t, int32(2), server.requests.Load())
+	require.Equal(t, int32(3), server.requests.Load(), "one new proposal cannot cause repeated verification of the same claim")
 }
 
 func groundedFixtureSnapshot() StepSnapshot {
@@ -234,7 +234,7 @@ func TestGroundedAnswers_RejectUnsupportedEvidenceBeforeVerification(t *testing.
 			require.NoError(t, err)
 			assert.True(t, result.Paused)
 			assert.Empty(t, result.Fields[0].Value)
-			assert.LessOrEqual(t, server.requests.Load(), int32(1), "invalid evidence must never reach semantic verification")
+			assert.LessOrEqual(t, server.requests.Load(), int32(2), "one new proposal is allowed; unchanged invalid evidence must never reach semantic verification")
 		})
 	}
 }
@@ -251,7 +251,7 @@ func TestGroundedAnswers_IndependentVerifierRejectsInventedOrUnrelatedClaims(t *
 	require.NoError(t, err)
 	assert.True(t, result.Paused)
 	assert.Empty(t, result.Fields[0].Value)
-	assert.Equal(t, int32(2), server.requests.Load())
+	assert.Equal(t, int32(3), server.requests.Load(), "the identical correction cannot be resubmitted to a verifier")
 }
 
 func TestGroundedAnswers_MissingDuplicateOrNegativeVerdictCannotApprove(t *testing.T) {
@@ -370,7 +370,7 @@ func TestGroundedAnswers_DeclaredOptionsAndBoundsRemainLocal(t *testing.T) {
 		field SnapField
 		calls int32
 	}{
-		{SnapField{Ref: "f0", Label: "Which city are you based in?", Type: SnapTypeRadio, Required: true, Options: []string{"Sydney", "Melbourne"}}, 1},
+		{SnapField{Ref: "f0", Label: "Which city are you based in?", Type: SnapTypeRadio, Required: true, Options: []string{"Sydney", "Melbourne"}}, 2},
 		{SnapField{Ref: "f0", Label: "City", Type: SnapTypeTextarea, Required: true, MaxChars: 3}, 0},
 	} {
 		server := newGroundedCountingServer(t, func([]byte) string {

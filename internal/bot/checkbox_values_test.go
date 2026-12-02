@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -98,8 +99,10 @@ func TestCheckboxValues_GroundedAllChoicesLearnOnlyAfterVerifiedFill(t *testing.
 			}
 			proposal, err := json.Marshal([]LLMFieldProposal{{Ref: "f0", Action: "fill", IntentType: FieldIntentLLM, Value: value, Evidence: []ProfileEvidence{{Path: "/summary", Quote: profile.Summary}}}})
 			require.NoError(t, err)
+			var verificationRequests atomic.Int32
 			server := newCountingServer(t, func(body []byte) string {
 				if strings.Contains(string(body), "VERIFY_GROUNDED_FORM_ANSWERS_V1") {
+					verificationRequests.Add(1)
 					missing := !approved
 					verdict, marshalErr := json.Marshal([]groundedVerificationVerdict{{Ref: "f0", Supported: approved, AnswersQuestion: true, MissingFact: &missing}})
 					require.NoError(t, marshalErr)
@@ -112,12 +115,22 @@ func TestCheckboxValues_GroundedAllChoicesLearnOnlyAfterVerifiedFill(t *testing.
 			interpreter := &StepInterpreter{LLM: NewLLMFormInterpreter(server.newClient(t)), Mapping: store}
 			result, err := interpreter.InterpretStep(t.Context(), snap, profile)
 			require.NoError(t, err)
-			require.Equal(t, int32(2), server.requests.Load(), "every selection still needs the independent verifier")
+			expectedRequests := int32(2)
+			if !approved {
+				expectedRequests++ // one new proposal, with no repeated verdict for unchanged selections
+			}
+			require.Equal(t, expectedRequests, server.requests.Load(), "every accepted selection still needs the independent verifier")
+			require.Equal(t, int32(1), verificationRequests.Load(), "unchanged rejected selections cannot receive another verdict")
 			require.Equal(t, !approved, result.Paused)
 			require.Empty(t, writeVerifiedFilledStep(t.Context(), store, snap, result, StepExecResult{}))
 			_, present := store.LookupField(field.FieldSignature(snap.Platform), snap.EmployerKey)
 			require.False(t, present, "proposal approval alone cannot publish a learned answer")
 			if !approved {
+				require.Nil(t, result.Fields[0].grounded)
+				require.Empty(t, result.Fields[0].Value)
+				require.Empty(t, writeVerifiedFilledStep(t.Context(), store, snap, result, StepExecResult{FilledRefs: []string{"f0"}}), "a reported fill cannot publish rejected selections")
+				_, present = store.LookupField(field.FieldSignature(snap.Platform), snap.EmployerKey)
+				require.False(t, present)
 				return
 			}
 			require.Len(t, result.Fields, 1)

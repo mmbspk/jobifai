@@ -10,6 +10,7 @@ import (
 	"github.com/go-rod/rod"
 	"github.com/go-rod/rod/lib/proto"
 	"github.com/user/jobifai/internal/domain"
+	"github.com/user/jobifai/internal/recovery"
 	"golang.org/x/text/language"
 	"golang.org/x/text/language/display"
 )
@@ -20,6 +21,9 @@ func fillAdaptiveControl(ctx context.Context, page *rod.Page, field SnapField, v
 	var profile *domain.ResumeProfile
 	if len(profiles) > 0 {
 		profile = profiles[0]
+	}
+	if field.BrowserField != nil && field.BrowserField.Recovered != nil {
+		return fillRecoveredFormControl(ctx, page, field, value, profile)
 	}
 	if err := verifyEducationBinding(ctx, page, field, profile); err != nil {
 		return FieldFillResult{Err: err}
@@ -49,7 +53,7 @@ func fillAdaptiveControl(ctx context.Context, page *rod.Page, field SnapField, v
 		matches = append(matches, current[i])
 	}
 	if len(matches) != 1 {
-		return FieldFillResult{Err: fmt.Errorf("adaptive: stale or ambiguous current control for %s", field.Ref)}
+		return FieldFillResult{Err: recovery.Fail(recovery.Stale, fmt.Errorf("current control for %s is absent or ambiguous", field.Ref))}
 	}
 	currentField := matches[0]
 	if currentField.Typeahead {

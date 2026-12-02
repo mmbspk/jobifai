@@ -71,7 +71,7 @@ func TestJobPageDocumentTitleCannotInventParagraphHeader(t *testing.T) {
 	}
 }
 
-func TestJobPageTitleHintPreservesDeclaredCallerFallback(t *testing.T) {
+func TestJobPageTitleHintDoesNotBorrowUnobservedDeclaredTitle(t *testing.T) {
 	br := workerFixtureBrowser(t, func(string) string {
 		return strings.Replace(productionParagraphHeaderFixture("Senior Backend Engineer | Midnite | LinkedIn"), "<p>Senior Backend Engineer</p>", "<a href='/jobs/view/4491867472'><p>Senior Backend Engineer</p></a>", 1)
 	})
@@ -80,8 +80,10 @@ func TestJobPageTitleHintPreservesDeclaredCallerFallback(t *testing.T) {
 	r, err := evalLinkedInJob(page, "4491867472", false, false, job)
 	require.NoError(t, err)
 	require.True(t, r.IdentityVerified)
-	require.Empty(t, r.Title, "URL-only metadata recovery must preserve existing declared-title behavior")
-	require.Equal(t, job.Title, pageIdentity(r, jobpage.Target{Title: job.Title}).Title)
+	require.Empty(t, r.Title, "native identity alone does not establish the missing title marker")
+	target := jobpage.Target{JobID: "4491867472", Title: job.Title}
+	require.Empty(t, pageIdentity(r, target).Title, "caller metadata cannot supply an unobserved title as native reading evidence")
+	require.True(t, missingNativeReadingMarkers(r, target), "a separate current capture must verify the declared title")
 }
 
 func TestJobPageSEEKCanaryRecoversCompatibilityAcrossCanonicalAlias(t *testing.T) {

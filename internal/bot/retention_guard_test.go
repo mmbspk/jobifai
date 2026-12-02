@@ -28,7 +28,9 @@ func TestManager_PrepareAndApplyAcquireRetentionGuardBeforeWork(t *testing.T) {
 func TestAutomaticApply_AcquiresGuardBeforeOpeningPlatform(t *testing.T) {
 	b := &Bot{cfg: Config{UserID: "u", Documents: &documents.Service{WorkGuard: refusingWorkGuard{context.Canceled}}}}
 	require.False(t, b.submitEasyApply(context.Background(), nil, linkedInJob{}, nil, 0, "", nil, llm.UsageSnapshot{}))
-	require.Equal(t, seekSubmitCannotApply, b.submitSeekApplication(context.Background(), nil, seekJob{}, nil, 0, "", nil, llm.UsageSnapshot{}))
+	// A cancelled work guard retains the job for retry; it does not blacklist
+	// the listing as unable to accept an automated application.
+	require.Equal(t, seekSubmitHeld, b.submitSeekApplication(context.Background(), nil, seekJob{}, nil, 0, "", nil, llm.UsageSnapshot{}))
 }
 
 func TestAutomaticApply_PublishesReferencesBeforeRetention(t *testing.T) {

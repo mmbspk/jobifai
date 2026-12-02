@@ -61,7 +61,9 @@ func RecoverLocal(ctx context.Context, page Page, target Target, initial Snapsho
 				key := fmt.Sprintf("%s/%s/%s/%d", n.Context, n.Tag, n.Role, i)
 				// Bring a thin/empty/lazy section into view once. Full
 				// unfamiliar content goes straight to semantic verification.
-				if scrolled[key] || (n.Visible && n.TextLength >= 100) {
+				// An already visible busy section needs hydration time, not
+				// a redundant scroll that consumes one of its bounded waits.
+				if scrolled[key] || (n.Visible && (n.TextLength >= 100 || snapshot.ActiveLoading)) {
 					continue
 				}
 				scrolled[key] = true
@@ -80,9 +82,9 @@ func RecoverLocal(ctx context.Context, page Page, target Target, initial Snapsho
 				return
 			}
 			waits++
-			amount := 500 * waits
-			if amount > 1500 {
-				amount = 1500
+			amount := 1000 * waits
+			if amount > 2000 {
+				amount = 2000
 			}
 			action = Action{Kind: ActionWait, Amount: amount}
 		}

@@ -3,6 +3,7 @@ package bot
 import (
 	"encoding/json"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -45,11 +46,23 @@ func TestSeekWorkRights_LegacyPRGroupedChoiceNeedsIndependentVerification(t *tes
 			proposal := LLMFieldProposal{Ref: "f0", Action: "fill", IntentType: FieldIntentLLM, Value: seekPermanentResidentChoice, Evidence: seekLegacyPREvidence()}
 			raw, err := json.Marshal([]LLMFieldProposal{proposal})
 			require.NoError(t, err)
+			var proposalRequests, corrections, verifierRequests, approvals atomic.Int32
 			server := newCountingServer(t, func(body []byte) string {
-				if strings.Contains(string(body), "VERIFY_GROUNDED_FORM_ANSWERS_V1") {
+				prompt := string(body)
+				if strings.Contains(prompt, "VERIFY_GROUNDED_FORM_ANSWERS_V1") {
+					verifierRequests.Add(1)
+					if approved {
+						approvals.Add(1)
+					}
 					require.Contains(t, string(body), "/application_defaults/work_rights/1/visa_type")
 					return fixtureGroundedVerdicts(body, approved)
 				}
+				proposalRequests.Add(1)
+				if strings.Contains(prompt, "FORM_SEMANTIC_ANSWER_CORRECTION_V1") {
+					corrections.Add(1)
+				}
+				// A rejected grouped choice is repeated by this fixture. The new
+				// proposal request must not reopen that independent rejection.
 				return string(raw)
 			})
 			proposals, err := NewLLMFormInterpreter(server.newClient(t)).InterpretFields(t.Context(), profile, snap, []string{"f0"})
@@ -60,8 +73,20 @@ func TestSeekWorkRights_LegacyPRGroupedChoiceNeedsIndependentVerification(t *tes
 			if approved {
 				require.Equal(t, seekPermanentResidentChoice, results[0].Value)
 				require.Equal(t, ProvenanceVerifiedByModel, results[0].Provenance)
+				require.Equal(t, int32(1), proposalRequests.Load())
+				require.Zero(t, corrections.Load())
+				require.Equal(t, int32(1), approvals.Load())
+				require.Equal(t, int32(2), server.requests.Load())
+			} else {
+				require.Empty(t, results[0].Value)
+				require.Nil(t, proposals[0].grounded)
+				require.NotEqual(t, ProvenanceVerifiedByModel, results[0].Provenance)
+				require.Equal(t, int32(2), proposalRequests.Load())
+				require.Equal(t, int32(1), corrections.Load())
+				require.Zero(t, approvals.Load())
+				require.Equal(t, int32(3), server.requests.Load())
 			}
-			require.Equal(t, int32(2), server.requests.Load(), "the alias never substitutes for independent meaning verification")
+			require.Equal(t, int32(1), verifierRequests.Load(), "an unchanged grouped choice cannot repeat its independent meaning verdict")
 		})
 	}
 }

@@ -9,6 +9,7 @@ import (
 
 	"github.com/user/jobifai/internal/llm"
 	"github.com/user/jobifai/internal/pricing"
+	"github.com/user/jobifai/internal/recovery"
 )
 
 type reservation struct{ tokens, cost int64 }
@@ -78,6 +79,11 @@ func reservationKey(operation string, attempt int) string {
 }
 
 func (b *stageBudget) BeforeRequest(ctx context.Context, o llm.RequestObservation) error {
+	if o.Attempt > 1 {
+		if err := recovery.ReserveRequest(ctx); err != nil {
+			return err
+		}
+	}
 	s := b.session
 	if err := ctx.Err(); err != nil {
 		return err

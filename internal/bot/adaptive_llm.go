@@ -4,8 +4,9 @@ package bot
 //
 // LLMFormInterpreter wraps a *llm.Client and implements StepInterpreterLLM.
 // A cold step batches unresolved fields in one proposal request and independently
-// verifies supported answers in a second batch. Verified warm mappings need no
-// provider requests.
+// verifies supported answers in a second batch. A semantic rejection permits
+// one corrected proposal batch with its own independent verification. Verified
+// warm mappings need no provider requests.
 //
 // Response format: JSON array, one object per field:
 //
@@ -30,13 +31,16 @@ import (
 
 // LLMFormInterpreter adapts *llm.Client to StepInterpreterLLM for the adaptive engine.
 type LLMFormInterpreter struct {
-	client   *llm.Client
+	client   formJSONClient
 	learning *FormLearningCoordinator
 	scope    string
 }
 
 // NewLLMFormInterpreter returns a LLMFormInterpreter that uses c for form-answer calls.
 func NewLLMFormInterpreter(c *llm.Client) *LLMFormInterpreter {
+	if c == nil {
+		return &LLMFormInterpreter{}
+	}
 	return &LLMFormInterpreter{client: c}
 }
 
@@ -112,6 +116,18 @@ func (a *LLMFormInterpreter) interpretFields(ctx context.Context, profile *domai
 	}
 
 	prompt := buildBatchFormPrompt(profileJSON, fieldsJSON)
+	proposals, err := a.proposeFormFields(ctx, prompt)
+	if err != nil {
+		return nil, err
+	}
+	verified, rejected, err := a.verifyGroundedProposalsWithDiagnostics(ctx, profile, snap, fieldRefs, proposals)
+	if err != nil {
+		return nil, err
+	}
+	return a.recoverGroundedProposals(ctx, profile, snap, verified, rejected)
+}
+
+func (a *LLMFormInterpreter) proposeFormFields(ctx context.Context, prompt string) ([]LLMFieldProposal, error) {
 	raw, callErr := chatFormJSON(ctx, a.client, prompt, formJSONProposal, func(raw string) (string, error) {
 		jsonText := extractJSONArray(raw)
 		var proposals []LLMFieldProposal
@@ -123,6 +139,9 @@ func (a *LLMFormInterpreter) interpretFields(ctx context.Context, profile *domai
 	if callErr != nil {
 		return nil, &groundedVerificationError{cause: callErr, phase: formJSONProposal}
 	}
+	if cause := context.Cause(ctx); cause != nil {
+		return nil, &groundedVerificationError{cause: cause, phase: formJSONProposal}
+	}
 
 	// Extract JSON array from the response (may be wrapped in markdown code fences).
 	jsonText := extractJSONArray(raw)
@@ -130,7 +149,7 @@ func (a *LLMFormInterpreter) interpretFields(ctx context.Context, profile *domai
 	if err := json.Unmarshal([]byte(jsonText), &proposals); err != nil {
 		return nil, &groundedVerificationError{cause: err, phase: formJSONProposal}
 	}
-	return a.verifyGroundedProposals(ctx, profile, snap, fieldRefs, proposals)
+	return proposals, nil
 }
 
 // buildBatchFormPrompt constructs the single prompt for all unresolved fields.
