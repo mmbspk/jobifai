@@ -27,6 +27,31 @@ recommendations are excluded. Description extraction uses the matching About
 section. Reduced, tracking-free versions of both captures live in
 `internal/bot/testdata/linkedin/` and are exercised by DOM and browser tests.
 
+## December 2 semantic description regression
+
+The three reported listings (4495666388, 4496670665, 4485567174) retained their
+matching manage-banner marker and visible company/title/Apply header, but the
+About-the-job component no longer carried `JobDetails_AboutTheJob_<id>`.
+The old resolver therefore found zero verified panes; `job_pane_not_unique`
+also covers this case and does not by itself mean multiple panes.
+
+The fallback discovers a unique visible “About the job” heading and its local
+`expandable-text-box`, under a bounded owner shared with the matching native
+banner. That empty structural banner can have `display:none`, as in the live
+pages. The company/title header and description still need independent visible
+ownership, with no conflicting job evidence or competing header. Native
+input expands only the owned disclosure and reacquires the verified Apply
+control. Company information, recommendations, hidden descriptions and foreign
+job sections cannot supply the description. Existing explicitly tagged layouts
+retain precedence. This fixes the observed layout; other unknown variants still
+hold for investigation.
+
+Safe pane-count diagnostics now distinguish zero verified panes from multiple
+candidates in logs, and unsuccessful resolution no longer logs a success message.
+The shared reader repair also covers Jobfit and document preparation. Live
+verification reads descriptions without submitting applications; synthetic
+fixtures exercise native disclosure and Apply input.
+
 ## Existing Cannot Apply entries
 
 The fix does not automatically retry historical applications. Stop automation,
