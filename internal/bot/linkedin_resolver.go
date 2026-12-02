@@ -22,24 +22,25 @@ var errLinkedInUnknown = errors.New("LinkedIn application control could not be v
 var errJobDescriptionIncomplete = fmt.Errorf("%w: full rendered content not available", errJobDescriptionMissing)
 
 type linkedInResolution struct {
-	Title                 string `json:"title"`
-	Kind                  string `json:"kind"`
-	Reason                string `json:"reason"`
-	ExpectedID            string `json:"expected_id"`
-	ObservedID            string `json:"observed_id"`
-	IdentityVerified      bool   `json:"identity_verified"`
-	Label                 string `json:"label"`
-	Destination           string `json:"destination"`
-	URL                   string `json:"url"`
-	Description           string `json:"description"`
-	DescriptionSource     string `json:"description_source"`
-	DescriptionCandidates int    `json:"description_candidates"`
-	DescriptionExpanded   bool   `json:"description_expanded"`
-	DescriptionExpandable bool   `json:"description_expandable"`
-	DescriptionIncomplete bool   `json:"description_incomplete"`
-	HeaderText            string `json:"header_text"`
-	Company               string `json:"company"`
-	Action                string `json:"action"`
+	PaneDiagnostics       map[string]int `json:"pane_diagnostics"`
+	Title                 string         `json:"title"`
+	Kind                  string         `json:"kind"`
+	Reason                string         `json:"reason"`
+	ExpectedID            string         `json:"expected_id"`
+	ObservedID            string         `json:"observed_id"`
+	IdentityVerified      bool           `json:"identity_verified"`
+	Label                 string         `json:"label"`
+	Destination           string         `json:"destination"`
+	URL                   string         `json:"url"`
+	Description           string         `json:"description"`
+	DescriptionSource     string         `json:"description_source"`
+	DescriptionCandidates int            `json:"description_candidates"`
+	DescriptionExpanded   bool           `json:"description_expanded"`
+	DescriptionExpandable bool           `json:"description_expandable"`
+	DescriptionIncomplete bool           `json:"description_incomplete"`
+	HeaderText            string         `json:"header_text"`
+	Company               string         `json:"company"`
+	Action                string         `json:"action"`
 }
 
 func linkedInExpectedID(raw string) string {
@@ -556,12 +557,17 @@ func linkedInNeedsReview(err error) bool {
 }
 
 func logLinkedInResolution(r linkedInResolution, job linkedInJob, attemptID, stage string) {
+	message := "linkedin: resolved intended job application control"
+	if !r.IdentityVerified {
+		message = "linkedin: intended job application control could not be verified"
+	}
 	log.Info().Str("attempt_id", attemptID).Str("job_id", job.ID).Str("url", redactURL(job.URL)).
 		Str("observed_url", redactURL(r.URL)).
 		Str("stage", stage).Str("observed_job_id", r.ObservedID).
 		Str("classification", r.Kind).Str("reason_code", r.Reason).
+		Interface("pane_diagnostics", r.PaneDiagnostics).
 		Str("control_label", r.Label).Str("control_destination", r.Destination).
-		Msg("linkedin: resolved intended job application control")
+		Msg(message)
 }
 
 // Preserve an unresolved listing without incrementing attempts, erasing prepared

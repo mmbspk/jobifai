@@ -86,6 +86,39 @@ const jsLinkedInResolve = `(expectedID, click = false, expandDescription = false
  // A lazy section can have zero height until it is scrolled into view. Its
  // explicit ID and rendered ancestry establish candidacy; hidden sections do not.
  const descriptions=all(document,'[id^="JobDetails_AboutTheJob_"]').filter(el=>el.id==='JobDetails_AboutTheJob_'+expectedID && !excluded(el) && displayed(el));
+ // December SDUI retains the job banner but gives the About-the-job
+ // component an opaque key instead of a job-ID-tagged ID. Discover only its
+ // smallest semantic region; the existing header/banner ownership checks below
+ // still have to bind this region to the intended listing before any use.
+ const semanticDescriptions=new Set();
+ const semanticBanners=all(document,'[id^="JobDetails_ManageJobBanner_"]').filter(el=>el.id==='JobDetails_ManageJobBanner_'+expectedID&&!excluded(el));
+ if(descriptions.length===0&&semanticBanners.length===1) {
+   const semanticExcluded=el=>excluded(el)||nonReadingPanel(el)||!!el.closest('[id^="JobDetails_AboutTheCompany_"]');
+   const headings=all(document,'h2,[role="heading"]').filter(el=>!semanticExcluded(el)&&visible(el)&&/^about the job$/i.test((el.innerText||el.textContent||'').trim()));
+   for(const heading of (headings.length<=32?headings:[])) {
+     let depth=0;
+     for(let region=parent(heading);region&&depth++<24&&region!==document.body&&region!==document.documentElement&&!region.matches('main,[role="main"]');region=parent(region)) {
+       if(semanticExcluded(region)||foreignHeadingJob(region))break;
+       const localHeadings=all(region,'h2,[role="heading"]').filter(el=>!semanticExcluded(el)&&visible(el)&&/^about the job$/i.test((el.innerText||el.textContent||'').trim()));
+       if(localHeadings.length!==1)break;
+       const boxes=all(region,'[data-testid="expandable-text-box"]').filter(el=>!semanticExcluded(el)&&displayed(el));
+       if(!boxes.length)continue;
+       if(boxes.length!==1||boxes[0].contains(heading)||region.querySelector('form,input,textarea,select'))break;
+       const markers=[region,...all(region,'[id],[data-job-id],[data-job-detail-id],[data-entity-urn]')].filter(el=>!semanticExcluded(el));
+       const conflict=markers.some(el=>{
+         const marker=(el.id||'').match(/^JobDetails_[A-Za-z]+_(\d+)$/);
+         const id=el.getAttribute('data-job-id')||el.getAttribute('data-job-detail-id')||((el.getAttribute('data-entity-urn')||'').match(/^urn:li:(?:fsd_)?jobPosting:(\d+)$/)||[])[1]||(marker&&marker[1]);
+         return id&&id.replace(/^urn:li:(?:fsd_)?jobPosting:/,'')!==expectedID;
+       });
+       if(conflict)break;
+       let owner=region;
+       while(owner&&!owner.contains(semanticBanners[0]))owner=parent(owner);
+       if(owner&&owner!==document.body&&owner!==document.documentElement&&!semanticExcluded(owner))semanticDescriptions.add(region);
+       break;
+     }
+   }
+   descriptions.push(...semanticDescriptions);
+ }
  out.description_candidates=descriptions.length;
  const applyControl = el => /\beasy apply\b|\blinkedin apply\b|^apply\b/i.test(((el.getAttribute('aria-label')||'')+' '+(el.innerText||el.textContent||'')).trim());
  const submittedStatusCard=(owner,description)=>{
@@ -100,7 +133,7 @@ const jsLinkedInResolve = `(expectedID, click = false, expandDescription = false
    return cards.size===1?[...cards][0]:null;
  };
  const hasApplyControl=all(document,'button, a[href], [role="button"]').some(el=>!excluded(el) && visible(el) && applyControl(el));
- if(descriptions.length===1) for(const link of all(document,'a[href]')) {
+ if(descriptions.length===1&&!semanticDescriptions.has(descriptions[0])) for(const link of all(document,'a[href]')) {
    if(jobLinkID(link)!==expectedID || excluded(link) || !visible(link)) continue;
    for(let header=parent(link);header && header!==document.body && header!==document.documentElement;header=parent(header)) {
      if(excluded(header)) break;
@@ -233,6 +266,7 @@ const jsLinkedInResolve = `(expectedID, click = false, expandDescription = false
    });
    if(descPanes.length === 1) scope = descPanes[0];
  }
+ out.pane_diagnostics={candidate_roots:roots.length,verified_roots:verified.length,scoped_panes:scopes.length,matching_descriptions:descriptions.length,semantic_descriptions:semanticDescriptions.size};
  if(!scope) {out.reason='job_pane_not_unique'; return finish();}
  const root = scope;
  const ownedDescriptionForHeader=sduiPanes.get(root)?.description;
@@ -294,7 +328,7 @@ const jsLinkedInResolve = `(expectedID, click = false, expandDescription = false
  if(desc && belongs(desc)) {
    const readingOwned=el=>belongs(el) && !nonReadingPanel(el);
    const contentRendered=el=>displayed(el) && (visible(el) || getComputedStyle(el).display==='contents' || all(el,'*').some(child=>readingOwned(child)&&visible(child)));
-   out.description_source=sdui ? (sdui.source || 'sdui') : 'scoped_legacy';
+   out.description_source=semanticDescriptions.has(desc) ? 'sdui_semantic' : sdui ? (sdui.source || 'sdui') : 'scoped_legacy';
    if(expandDescription && readingOwned(desc) && displayed(desc)) {
      // Native SDUI descriptions can remain lazy placeholders until their
      // verified component enters the viewport. Scroll only this owned block;

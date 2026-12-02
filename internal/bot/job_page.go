@@ -214,6 +214,9 @@ func (b *Bot) readJobPage(ctx context.Context, page *rod.Page, platform domain.P
 	if platform == domain.PlatformLinkedIn {
 		baseline.Known = func(ctx context.Context, t jobpage.Target, l jobpage.Limits) (jobpage.Result, error) {
 			r, err := readLinkedInDescription(ctx, page, linkedInJob{ID: t.JobID, URL: t.URL, Title: t.Title, Company: t.Company})
+			if err != nil && !r.IdentityVerified {
+				logLinkedInResolution(r, linkedInJob{ID: t.JobID, URL: t.URL}, "", "reading")
+			}
 			result := jobpage.Result{Target: t, Identity: pageIdentity(r, t), Description: r.Description}
 			if err != nil {
 				if ctx.Err() != nil {
