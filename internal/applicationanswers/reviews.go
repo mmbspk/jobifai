@@ -32,6 +32,17 @@ func (s *Service) RecordEncounter(ctx context.Context, userID string, e domain.A
 	for i := range e.Evidence {
 		e.Evidence[i] = cleanText(e.Evidence[i], 2000)
 	}
+	schema := ""
+	if e.Field != nil {
+		if err := e.Field.Validate(); err != nil {
+			return "", err
+		}
+		raw, err := json.Marshal(e.Field)
+		if err != nil {
+			return "", err
+		}
+		schema = string(raw)
+	}
 	group := encounterGroup(e)
 	err := s.transaction(ctx, userID, func(tx *sql.Tx) error {
 		var owner string
@@ -45,7 +56,7 @@ func (s *Service) RecordEncounter(ctx context.Context, userID string, e domain.A
 				raw = []byte("[]")
 			}
 			var matches int
-			if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM application_answer_encounters e JOIN application_answer_reviews r ON r.id=e.review_id AND r.user_id=e.user_id WHERE e.id=? AND e.user_id=? AND r.group_key=? AND e.question=? AND e.proposed_answer=? AND e.profile_revision=? AND e.field_signature=? AND e.mapping_id=? AND e.attempt_id=? AND e.evidence_json=? AND e.source=? AND e.reason=? AND e.field_instance_key=? AND e.job_id=? AND e.job_title=?`, e.ID, userID, group, cleanText(e.Question, 2000), e.ProposedAnswer, e.ProfileRevision, e.FieldSignature, e.MappingID, e.AttemptID, string(raw), e.Source, cleanText(e.Reason, 1000), e.FieldInstanceKey, e.JobID, cleanText(e.JobTitle, 240)).Scan(&matches); err != nil {
+			if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM application_answer_encounters e JOIN application_answer_reviews r ON r.id=e.review_id AND r.user_id=e.user_id WHERE e.id=? AND e.user_id=? AND r.group_key=? AND e.question=? AND e.proposed_answer=? AND e.profile_revision=? AND e.field_signature=? AND e.mapping_id=? AND e.attempt_id=? AND e.evidence_json=? AND e.source=? AND e.reason=? AND e.field_instance_key=? AND e.job_id=? AND e.job_title=? AND e.field_schema_json=?`, e.ID, userID, group, cleanText(e.Question, 2000), e.ProposedAnswer, e.ProfileRevision, e.FieldSignature, e.MappingID, e.AttemptID, string(raw), e.Source, cleanText(e.Reason, 1000), e.FieldInstanceKey, e.JobID, cleanText(e.JobTitle, 240), schema).Scan(&matches); err != nil {
 				return err
 			}
 			if matches != 1 {
@@ -75,7 +86,7 @@ func (s *Service) RecordEncounter(ctx context.Context, userID string, e domain.A
 		if e.Evidence == nil {
 			raw = []byte("[]")
 		}
-		result, err := tx.ExecContext(ctx, `INSERT INTO application_answer_encounters(id,review_id,user_id,mapping_id,field_signature,field_instance_key,attempt_id,job_id,job_title,question,proposed_answer,evidence_json,reason,source,profile_revision) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO NOTHING`, e.ID, reviewID, userID, e.MappingID, e.FieldSignature, e.FieldInstanceKey, e.AttemptID, e.JobID, cleanText(e.JobTitle, 240), cleanText(e.Question, 2000), e.ProposedAnswer, string(raw), cleanText(e.Reason, 1000), e.Source, e.ProfileRevision)
+		result, err := tx.ExecContext(ctx, `INSERT INTO application_answer_encounters(id,review_id,user_id,mapping_id,field_signature,field_instance_key,attempt_id,job_id,job_title,question,proposed_answer,evidence_json,reason,source,profile_revision,field_schema_json) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO NOTHING`, e.ID, reviewID, userID, e.MappingID, e.FieldSignature, e.FieldInstanceKey, e.AttemptID, e.JobID, cleanText(e.JobTitle, 240), cleanText(e.Question, 2000), e.ProposedAnswer, string(raw), cleanText(e.Reason, 1000), e.Source, e.ProfileRevision, schema)
 		if err != nil {
 			return err
 		}
@@ -135,19 +146,24 @@ func (s *Service) MarkFilled(ctx context.Context, userID, encounterID, answer st
 const reviewSelect = `SELECT r.id,r.question,CASE WHEN e.use_status IN ('filled','replaced') THEN 'used' WHEN e.proposed_answer='' THEN 'required' ELSE 'suggested' END,r.revision,r.profile_revision,r.topic_id,r.country,r.employer,r.platform,r.lifecycle,r.created_at,r.updated_at,
  (SELECT COUNT(*) FROM application_answer_encounters WHERE review_id=r.id AND user_id=r.user_id),
  COALESCE(e.proposed_answer,''),COALESCE(e.answer_used,''),COALESCE(e.evidence_json,'[]'),COALESCE(e.reason,''),COALESCE(e.source,''),COALESCE(e.job_title,''),COALESCE(e.job_id,''),
- CASE WHEN e.use_status='filled' AND a.outcome='submitted_confirmed' THEN 'submitted' WHEN e.use_status='filled' AND a.outcome='submission_unknown' THEN 'submission_unknown' ELSE COALESCE(e.use_status,'not_used') END
+ CASE WHEN e.use_status='filled' AND a.outcome='submitted_confirmed' THEN 'submitted' WHEN e.use_status='filled' AND a.outcome='submission_unknown' THEN 'submission_unknown' ELSE COALESCE(e.use_status,'not_used') END,
+ COALESCE(NULLIF(e.field_schema_json,''),m.field_conditions_json,''),r.context_key
  FROM application_answer_reviews r
  LEFT JOIN application_answer_encounters e ON e.id=(SELECT id FROM application_answer_encounters WHERE review_id=r.id AND user_id=r.user_id ORDER BY seq DESC LIMIT 1)
- LEFT JOIN apply_attempts a ON a.id=e.attempt_id AND a.user_id=r.user_id `
+ LEFT JOIN apply_attempts a ON a.id=e.attempt_id AND a.user_id=r.user_id
+ LEFT JOIN form_field_mappings m ON m.id=e.mapping_id AND m.user_id=e.user_id AND m.schema_version=4 `
 
 type scanner interface{ Scan(...any) error }
 
 func scanReview(row scanner) (domain.ApplicationAnswerReview, error) {
 	var r domain.ApplicationAnswerReview
-	var evidence string
-	err := row.Scan(&r.ID, &r.Question, &r.Status, &r.Revision, &r.ProfileRevision, &r.TopicID, &r.Country, &r.Employer, &r.Platform, &r.Lifecycle, &r.CreatedAt, &r.UpdatedAt, &r.OccurrenceCount, &r.SuggestedAnswer, &r.AnswerUsed, &evidence, &r.Reason, &r.Source, &r.JobTitle, &r.JobID, &r.UseStatus)
+	var evidence, schema, originalContext string
+	err := row.Scan(&r.ID, &r.Question, &r.Status, &r.Revision, &r.ProfileRevision, &r.TopicID, &r.Country, &r.Employer, &r.Platform, &r.Lifecycle, &r.CreatedAt, &r.UpdatedAt, &r.OccurrenceCount, &r.SuggestedAnswer, &r.AnswerUsed, &evidence, &r.Reason, &r.Source, &r.JobTitle, &r.JobID, &r.UseStatus, &schema, &originalContext)
 	if err == nil {
 		err = json.Unmarshal([]byte(evidence), &r.Evidence)
+		if err == nil {
+			r.Field, err = decodeReviewField(schema, originalContext)
+		}
 	}
 	if errors.Is(err, sql.ErrNoRows) {
 		err = domain.ErrNotFound
@@ -232,19 +248,29 @@ func (s *Service) GetReview(ctx context.Context, userID, id string) (domain.Appl
 	if err != nil {
 		return r, err
 	}
-	rows, err := s.DB.QueryContext(ctx, `SELECT e.id,e.question,e.proposed_answer,e.answer_used,e.attempt_id,e.job_id,e.job_title,e.evidence_json,e.reason,e.source,e.profile_revision,e.created_at,CASE WHEN e.use_status='filled' AND a.outcome='submitted_confirmed' THEN 'submitted' WHEN e.use_status='filled' AND a.outcome='submission_unknown' THEN 'submission_unknown' ELSE e.use_status END FROM application_answer_encounters e LEFT JOIN apply_attempts a ON a.id=e.attempt_id AND a.user_id=e.user_id WHERE e.review_id=? AND e.user_id=? ORDER BY e.seq DESC LIMIT 50`, id, userID)
+	rows, err := s.DB.QueryContext(ctx, `SELECT e.id,e.question,e.proposed_answer,e.answer_used,e.attempt_id,e.job_id,e.job_title,e.evidence_json,e.reason,e.source,e.profile_revision,e.created_at,CASE WHEN e.use_status='filled' AND a.outcome='submitted_confirmed' THEN 'submitted' WHEN e.use_status='filled' AND a.outcome='submission_unknown' THEN 'submission_unknown' ELSE e.use_status END,
+ COALESCE(NULLIF(e.field_schema_json,''),m.field_conditions_json,''),r.context_key
+ FROM application_answer_encounters e
+ JOIN application_answer_reviews r ON r.id=e.review_id AND r.user_id=e.user_id
+ LEFT JOIN apply_attempts a ON a.id=e.attempt_id AND a.user_id=e.user_id
+ LEFT JOIN form_field_mappings m ON m.id=e.mapping_id AND m.user_id=e.user_id AND m.schema_version=4
+ WHERE e.review_id=? AND e.user_id=? ORDER BY e.seq DESC LIMIT 50`, id, userID)
 	if err != nil {
 		return r, err
 	}
 	defer func() { _ = rows.Close() }()
 	for rows.Next() {
 		var e domain.ApplicationAnswerEncounter
-		var raw string
-		err := rows.Scan(&e.ID, &e.Question, &e.ProposedAnswer, &e.AnswerUsed, &e.AttemptID, &e.JobID, &e.JobTitle, &raw, &e.Reason, &e.Source, &e.ProfileRevision, &e.CreatedAt, &e.UseStatus)
+		var raw, schema, originalContext string
+		err := rows.Scan(&e.ID, &e.Question, &e.ProposedAnswer, &e.AnswerUsed, &e.AttemptID, &e.JobID, &e.JobTitle, &raw, &e.Reason, &e.Source, &e.ProfileRevision, &e.CreatedAt, &e.UseStatus, &schema, &originalContext)
 		if err != nil {
 			return r, err
 		}
 		if err := json.Unmarshal([]byte(raw), &e.Evidence); err != nil {
+			return r, err
+		}
+		e.Field, err = decodeReviewField(schema, originalContext)
+		if err != nil {
 			return r, err
 		}
 		e.ReviewID = id
@@ -283,6 +309,14 @@ func (s *Service) Confirm(ctx context.Context, userID, id string, request domain
 		current := ProfileRevision(&p)
 		if observed != current || request.ProfileRevision != "" && request.ProfileRevision != current {
 			return ErrConflict
+		}
+		field, err := s.reviewFieldTx(ctx, tx, userID, id)
+		if err != nil {
+			return err
+		}
+		answer, err = field.Canonicalize(answer)
+		if err != nil {
+			return err
 		}
 		rebaseFrom := current
 		if len(request.Topics) > 0 {

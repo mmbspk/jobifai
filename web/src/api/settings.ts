@@ -48,6 +48,7 @@ export interface ApplicationAnswersResponse {
 }
 
 export interface ApplicationAnswerReview {
+  field?: ApplicationAnswerField
   id: string
   question: string
   status: 'used' | 'suggested' | 'required'
@@ -66,6 +67,23 @@ export interface ApplicationAnswerReview {
   evidence?: string[]
   occurrence_count?: number
   created_at?: string
+}
+
+export interface ApplicationAnswerField {
+  version: number
+  type: string
+  options?: string[]
+  option_values?: string[]
+  required?: boolean
+  truncated?: boolean
+  max_chars?: number
+  min_value?: string
+  max_value?: string
+  step_value?: string
+  pattern?: string
+  input_type?: string
+  group?: string
+  help_text?: string
 }
 
 export interface ApplicationAnswerReviewsResponse {

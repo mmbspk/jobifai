@@ -24,7 +24,7 @@ func answerError(w http.ResponseWriter, err error) {
 		writeJSON(w, http.StatusConflict, map[string]string{"message": err.Error()})
 	case errors.Is(err, domain.ErrNotFound):
 		notFound(w, "answer review not found")
-	case errors.Is(err, applicationanswers.ErrInvalidInput):
+	case errors.Is(err, applicationanswers.ErrInvalidInput), errors.Is(err, domain.ErrInvalidAnswerField):
 		writeJSON(w, http.StatusBadRequest, map[string]string{"message": err.Error()})
 	default:
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"message": "Could not complete the application answer request."})

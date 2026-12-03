@@ -1,5 +1,28 @@
 import { test, expect } from '@playwright/test'
 
+for (const kind of ['select', 'radio', 'checkbox'] as const) {
+  test('confirms original ' + kind + ' choices without reducing the editor to text', async ({ page }) => {
+    let confirmed = false
+    const options = ['Yes, I consent', 'No, I do not consent']
+    await page.route('**/api/settings/application-answers/reviews', route => route.fulfill({ json: { items: confirmed ? [] : [{ id: 'original', question: 'Mock employer: do you consent to identity verification?', status: 'required', revision: 1, field: { version: 1, type: kind, options, option_values: ['Y', 'N'], required: true } }], unresolved_count: confirmed ? 0 : 1, unread_count: 0 } }))
+    await page.route('**/api/settings/application-answers/reviews/original/confirm', async route => {
+      expect(route.request().postDataJSON()).toMatchObject({ answer: 'No, I do not consent', revision: 1 })
+      confirmed = true
+      await route.fulfill({ json: { value: {}, revision: 'saved' } })
+    })
+    await page.reload()
+    await page.getByRole('tab', { name: 'Application answers', exact: true }).click()
+    await page.getByRole('tab', { name: /Needs confirmation/ }).click()
+    await page.getByRole('button', { name: 'Add answer', exact: true }).click()
+    if (kind === 'select') await page.getByLabel('Answer for future use').selectOption('No, I do not consent')
+    else await page.getByRole(kind, { name: 'No, I do not consent', exact: true }).check()
+    await expect(page.getByRole('textbox', { name: 'Answer for future use' })).toHaveCount(0)
+    await page.getByRole('button', { name: 'Save and confirm for future use' }).click()
+    await expect(page.getByText('You’re all caught up')).toBeVisible()
+    expect(confirmed).toBe(true)
+  })
+}
+
 // These fixtures exercise UI state without model calls or application runs.
 test.beforeEach(async ({ page }) => {
   await page.addInitScript(() => { localStorage.setItem('access_token', 'fixture-token'); localStorage.setItem('theme', 'dark') })

@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 
 	"github.com/google/uuid"
@@ -151,14 +152,17 @@ type mappingQuery interface {
 
 func confirmFormMapping(ctx context.Context, db mappingQuery, userID, id, bindingKey string, profile *domain.ResumeProfile) error {
 	if !knownProfileBinding(bindingKey) {
-		return fmt.Errorf("unknown profile binding")
+		return fmt.Errorf("%w: unknown profile binding", domain.ErrInvalidAnswerField)
 	}
 	value, ok := resolveProfileBinding(bindingKey, profile)
 	if !ok {
-		return fmt.Errorf("profile answer is missing")
+		return fmt.Errorf("%w: profile answer is missing", domain.ErrInvalidAnswerField)
 	}
 	var shape string
 	if err := db.QueryRowContext(ctx, `SELECT field_conditions_json FROM form_field_mappings WHERE id=? AND user_id=? AND schema_version=4`, id, userID).Scan(&shape); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return fmt.Errorf("%w: the original form control is unavailable; refresh the application form", domain.ErrInvalidAnswerField)
+		}
 		return err
 	}
 	var field SnapField
@@ -166,7 +170,7 @@ func confirmFormMapping(ctx context.Context, db mappingQuery, userID, id, bindin
 		return err
 	}
 	if !bindingValueCompatible(field, bindingKey, value) {
-		return fmt.Errorf("profile answer does not match the current choices, type or limits")
+		return fmt.Errorf("%w: profile answer does not match the current choices, type or limits", domain.ErrInvalidAnswerField)
 	}
 	result, err := db.ExecContext(ctx, `UPDATE form_field_mappings SET intent_type='profile',binding_key=?,resolved_value='',
   provenance='confirmed_by_reviewer',verified_by=?,verified_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP

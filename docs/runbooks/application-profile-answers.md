@@ -1,5 +1,26 @@
 # Application answers in your profile
 
+## Original form controls in confirmation
+
+New encounters retain a bounded, immutable description of the original control:
+select/radio/checkbox choices and their values, text/number/date kind, required
+state, limits, group and help text. The confirmation editor uses that description.
+Checkbox groups retain the existing CSV-label answer format. An incompatible
+choice returns a useful validation error (400), without changing facts, mapping
+trust or past answers; infrastructure failures remain redacted (500).
+
+Migration 065 is additive. Older reviews recover owned version-4 mapping metadata
+and prefer original encounter qualifiers when available. Missing metadata has a
+labelled legacy text fallback; incomplete or unsupported controls require a fresh
+form scan. JavaScript-only validation patterns and private numeric step bases
+still require validation against the live form rather than invented constraints.
+
+This original-control repair is story #175 under epic #174. Reusable confirmed
+meaning and explicit scope (#176), semantic runtime interpretation/learning (#177),
+and complete end-to-end qualification (#178) are separate follow-up dependencies.
+
+## Common answers and profile facts
+
 Complete **Settings → Profile → Application answers** when creating or editing
 your profile. These facts help Jobifai answer recurring recruiter questions
 automatically. You can leave unknown information blank and add details later.
