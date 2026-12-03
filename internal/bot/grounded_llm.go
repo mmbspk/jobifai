@@ -50,7 +50,7 @@ func bindingEvidence(profile *domain.ResumeProfile, binding string) []ProfileEvi
 
 func prepareGroundedCandidate(profile *domain.ResumeProfile, snap StepSnapshot, proposal *LLMFieldProposal) (groundedVerificationCandidate, bool) {
 	field, exists := snap.FieldByRef(proposal.Ref)
-	if !exists || proposal.Action != string(ActionFill) || manualDeclaration(field) || field.Truncated || field.Disabled || field.Type == SnapTypeFile || field.Type == SnapTypeUnsupported {
+	if !exists || proposal.Action != string(ActionFill) || field.Truncated || field.Disabled || field.Type == SnapTypeFile || field.Type == SnapTypeUnsupported {
 		return groundedVerificationCandidate{}, false
 	}
 	value := strings.TrimSpace(proposal.Value)
@@ -69,8 +69,8 @@ func prepareGroundedCandidate(profile *domain.ResumeProfile, snap StepSnapshot, 
 	} else if proposal.IntentType != FieldIntentLLM || proposal.BindingKey != "" {
 		return groundedVerificationCandidate{}, false
 	}
-	if strings.TrimSpace(value) == "" || !supportedProfileEvidence(profile, proposal.Evidence) || !customAnswerScopeCompatible(profile, snap, field, proposal.Evidence) || !evidenceCountryCompatible(profile, field, proposal.Evidence) || !educationEvidenceCompatible(field, proposal.Evidence) || !phoneCallingCodeEvidenceCompatible(field, profile, value, proposal.Evidence) ||
-		!sensitiveEvidenceCompatible(field, value, proposal.Evidence) || !currentWorkRightsTimeValid(profile, field, value, proposal.Evidence, time.Now()) || !groundedResolutionCompatible(field, proposal.BindingKey, value) {
+	if strings.TrimSpace(value) == "" || !supportedProfileEvidence(profile, proposal.Evidence) || !confirmedScopeCompatible(profile, snap, field, proposal.Evidence) || !customAnswerScopeCompatible(profile, snap, field, proposal.Evidence) || !evidenceCountryCompatible(profile, field, proposal.Evidence) || !educationEvidenceCompatible(field, proposal.Evidence) || !phoneCallingCodeEvidenceCompatible(field, profile, value, proposal.Evidence) ||
+		!semanticSensitiveEvidenceCompatible(profile, snap, field, value, proposal.Evidence) || !currentWorkRightsTimeValid(profile, field, value, proposal.Evidence, time.Now()) || !groundedResolutionCompatible(field, proposal.BindingKey, value) {
 		return groundedVerificationCandidate{}, false
 	}
 	field.BrowserField, field.ControlID, field.OptionValues = nil, "", nil
@@ -140,7 +140,7 @@ func (a *LLMFormInterpreter) verifyGroundedProposals(ctx context.Context, profil
 	if err := reserveGroundedVerification(ctx); err != nil {
 		return nil, &groundedVerificationError{cause: err}
 	}
-	profileJSON, err := json.Marshal(profile)
+	profileJSON, err := marshalGroundedProfile(profile)
 	if err != nil {
 		return nil, ErrLLMUnavailable
 	}
@@ -218,7 +218,8 @@ For every proposed answer return exactly one object:
 
 supported=true only when EVERY factual claim in the answer follows from explicit CURRENT profile evidence. answers_question=true only when it answers this actual question, including whose information, employer/vacancy, location/jurisdiction, option meaning, negation, time period, currency and base-versus-total salary qualifiers. missing_fact=true when a required factual claim lacks evidence.
 Never invent salary, notice, willingness to relocate, citizenship, visas, visa expiry/restrictions, work rights, sponsorship, proficiency, qualifications or years of experience. Residence or sponsorship preferences are not work authorization. A permanent resident is not necessarily a citizen. A direct binding must have the correct meaning for this question; a coincidental matching value is insufficient.
-Natural first-person wording and selecting an exactly supported option are allowed. Narrative answers may summarize explicit responsibilities, projects, skills, summary and factual notes. Unknown optional details should be omitted; accept a concise explicit status answering the main question without adding unsupported visa details. Unknown required facts, legal consent/declarations and unrelated or repurposed question-specific answers must be rejected.
+Natural first-person wording and selecting an exactly supported option are allowed. Narrative answers may summarize explicit responsibilities, projects, skills, summary and factual notes. Unknown optional details should be omitted; accept a concise explicit status answering the main question without adding unsupported visa details. Unknown required facts, unconfirmed legal consent/declarations and unrelated or repurposed question-specific answers must be rejected.
+Server-loaded confirmed_answers contain the original question/control/answer and a separately user-confirmed meaning, scope and conditions. Interpret the CURRENT question from that confirmed meaning; never copy the original literal answer into a different choice. Every cited confirmation must include its meaning.statement. Enforce scope, jurisdiction, timing, units, purpose, recipient and all conditions. A verification_consent preference permits only its explicit methods and decision; new methods, changed terms or purposes need confirmation again. A declined combination does not imply a refusal of individual components. Verification permission cannot establish criminal history, citizenship, eligibility, qualifications or demographic facts. A fact record never authorizes a consent. Contradictory current confirmations or contradictions between statement, decision and methods must be rejected. The original answer is historical context; an explicit later correction of meaning can supersede it.
 Checkbox answers may contain multiple CSV option labels. Every selected option must be independently supported by the quoted current facts, and the entire selection must answer the actual question. A supported first option cannot approve additional unsupported selections.
 Calling-code choices may normalize the explicit phone number using its declared contact country for national numbers. An international number determines its own phone region; residence cannot override it. Preserve country distinctions for shared calling codes, such as the United States and Canada sharing +1.
 For fixed education-subject or skill categories, judge semantic category membership rather than identical wording. An available broader category that includes the explicitly declared subject is supported and does not claim every specialization named by that category. Accept synonymous qualification names and standard abbreviations; reject incompatible disciplines or additional qualifications. This category rule does not relax numeric bounds, salary ranges/units, legal eligibility, sponsorship or consent.

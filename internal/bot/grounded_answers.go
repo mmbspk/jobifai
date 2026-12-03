@@ -76,7 +76,7 @@ func profileScalar(profile *domain.ResumeProfile, pointer string) (string, bool)
 	if profile == nil || !strings.HasPrefix(pointer, "/") {
 		return "", false
 	}
-	raw, err := json.Marshal(profile)
+	raw, err := marshalGroundedProfile(profile)
 	if err != nil {
 		return "", false
 	}
@@ -115,7 +115,7 @@ func profileScalar(profile *domain.ResumeProfile, pointer string) (string, bool)
 }
 
 func profileEvidenceList(profile *domain.ResumeProfile) []ProfileEvidence {
-	raw, err := json.Marshal(profile)
+	raw, err := marshalGroundedProfile(profile)
 	if err != nil {
 		return nil
 	}
@@ -152,7 +152,21 @@ func profileEvidenceList(profile *domain.ResumeProfile) []ProfileEvidence {
 		}
 	}
 	visit(root, "")
-	return evidence
+	filtered := evidence[:0]
+	for _, e := range evidence {
+		if strings.HasPrefix(e.Path, "/confirmed_answers/") {
+			index, ok := confirmedEvidenceIndex(e.Path)
+			if !ok {
+				continue
+			}
+			prefix := fmt.Sprintf("/confirmed_answers/%d/", index)
+			if !strings.HasPrefix(e.Path, prefix+"meaning/") && e.Path != prefix+"original/question" && e.Path != prefix+"original/answer" {
+				continue
+			}
+		}
+		filtered = append(filtered, e)
+	}
+	return filtered
 }
 
 func supportedProfileEvidence(profile *domain.ResumeProfile, evidence []ProfileEvidence) bool {
@@ -161,6 +175,16 @@ func supportedProfileEvidence(profile *domain.ResumeProfile, evidence []ProfileE
 	}
 	seen := map[string]bool{}
 	for _, e := range evidence {
+		if strings.HasPrefix(e.Path, "/confirmed_answers/") {
+			index, ok := confirmedEvidenceIndex(e.Path)
+			if !ok || profile == nil || index >= len(profile.ConfirmedAnswers) || profile.ConfirmedAnswers[index].Status != "active" {
+				return false
+			}
+			prefix := fmt.Sprintf("/confirmed_answers/%d/", index)
+			if !strings.HasPrefix(e.Path, prefix+"meaning/") && e.Path != prefix+"original/question" && e.Path != prefix+"original/answer" {
+				return false
+			}
+		}
 		if strings.HasPrefix(e.Path, "/application_defaults/form_answers/mapping_") {
 			return false // exact-question reviewer authority cannot be repurposed
 		}
@@ -174,13 +198,16 @@ func supportedProfileEvidence(profile *domain.ResumeProfile, evidence []ProfileE
 }
 
 func manualDeclaration(field SnapField) bool {
-	contextText := strings.ToLower(field.Label + " " + field.Group + " " + field.HelpText)
-	return matchesAny(contextText, "terms and conditions", "terms of service", "privacy consent", "privacy policy", "i certify", "i agree", "agree to", "attest", "criminal", "disability", "veteran", "ethnicity", "consent", "declaration")
+	contextText := strings.ToLower(field.Label + " " + field.Group + " " + field.HelpText + " " + strings.Join(field.Options, " "))
+	return matchesAny(contextText, "terms and conditions", "terms of service", "privacy consent", "privacy policy", "i certify", "i agree", "agree to", "attest", "criminal", "disability", "veteran", "ethnicity", "consent", "declaration") || matchesAny(contextText, "verification", "identity check", "background check", "biometric", "government-issued", "government issued") && matchesAny(contextText, "willing", "refuse", "decline", "permit", "allow", "permission", "authorize", "authorise")
 }
 
 func hasSupplementalFactSource(field SnapField, profile *domain.ResumeProfile) bool {
 	if profile == nil {
 		return false
+	}
+	if len(profile.ConfirmedAnswers) > 0 {
+		return true
 	}
 	question := strings.ToLower(field.Label)
 	for _, evidence := range profileEvidenceList(profile) {
@@ -217,6 +244,9 @@ func hasSupplementalFactSource(field SnapField, profile *domain.ResumeProfile) b
 func hasConstraintAlternative(field SnapField, profile *domain.ResumeProfile) bool {
 	if profile == nil {
 		return false
+	}
+	if len(profile.ConfirmedAnswers) > 0 {
+		return true
 	}
 	text := strings.ToLower(field.Label + " " + field.Group + " " + field.HelpText)
 	defaults := profile.ApplicationDefaults
@@ -411,7 +441,7 @@ func sensitiveEvidenceCompatible(field SnapField, answer string, evidence []Prof
 
 func newGroundedProof(profile *domain.ResumeProfile, snap StepSnapshot, field SnapField, proposal LLMFieldProposal, value string) *groundedAnswerProof {
 	return &groundedAnswerProof{
-		profileDigest: profileDigest(profile), fieldSig: field.FieldSignature(snap.Platform),
+		profileDigest: answerEvidenceDigest(profile), fieldSig: field.FieldSignature(snap.Platform),
 		platform: snap.Platform, employer: snap.EmployerKey,
 		answerDigest: groundedAnswerDigest(proposal.IntentType, proposal.BindingKey, value),
 		evidence:     append([]ProfileEvidence(nil), proposal.Evidence...),
@@ -419,10 +449,10 @@ func newGroundedProof(profile *domain.ResumeProfile, snap StepSnapshot, field Sn
 }
 
 func validGroundedProof(proof *groundedAnswerProof, profile *domain.ResumeProfile, snap StepSnapshot, field SnapField, intent FieldIntentType, binding, value string) bool {
-	return proof != nil && proof.profileDigest != "" && proof.profileDigest == profileDigest(profile) &&
+	return proof != nil && proof.profileDigest != "" && proof.profileDigest == answerEvidenceDigest(profile) &&
 		proof.platform == snap.Platform && proof.employer == snap.EmployerKey && proof.fieldSig == field.FieldSignature(snap.Platform) &&
 		proof.answerDigest == groundedAnswerDigest(intent, binding, value) &&
-		supportedProfileEvidence(profile, proof.evidence) && customAnswerScopeCompatible(profile, snap, field, proof.evidence) && evidenceCountryCompatible(profile, field, proof.evidence) && educationEvidenceCompatible(field, proof.evidence) && phoneCallingCodeEvidenceCompatible(field, profile, value, proof.evidence) && sensitiveEvidenceCompatible(field, value, proof.evidence) && currentWorkRightsTimeValid(profile, field, value, proof.evidence, time.Now())
+		supportedProfileEvidence(profile, proof.evidence) && confirmedScopeCompatible(profile, snap, field, proof.evidence) && customAnswerScopeCompatible(profile, snap, field, proof.evidence) && evidenceCountryCompatible(profile, field, proof.evidence) && educationEvidenceCompatible(field, proof.evidence) && phoneCallingCodeEvidenceCompatible(field, profile, value, proof.evidence) && semanticSensitiveEvidenceCompatible(profile, snap, field, value, proof.evidence) && currentWorkRightsTimeValid(profile, field, value, proof.evidence, time.Now())
 }
 
 func groundedResolutionCompatible(field SnapField, binding, value string) bool {
@@ -447,13 +477,13 @@ func reusableGroundedCache(record *groundedCacheRecord, profile *domain.ResumePr
 
 func reusableGroundedCacheAt(record *groundedCacheRecord, profile *domain.ResumeProfile, snap StepSnapshot, field SnapField, r FieldResolution, now time.Time) bool {
 	if record == nil || record.Version != groundedAnswerVersion || record.FieldSig != field.FieldSignature(snap.Platform) ||
-		record.AnswerDigest != groundedAnswerDigest(r.IntentType, r.BindingKey, r.Value) || manualDeclaration(field) {
+		record.AnswerDigest != groundedAnswerDigest(r.IntentType, r.BindingKey, r.Value) {
 		return false
 	}
 	if record.ProfileDigest == "" {
 		return r.IntentType == FieldIntentProfile && directBindingIndependentOfValue(field, r.BindingKey)
 	}
-	return record.ProfileDigest == profileDigest(profile) && supportedProfileEvidence(profile, record.Evidence) && customAnswerScopeCompatible(profile, snap, field, record.Evidence) && evidenceCountryCompatible(profile, field, record.Evidence) && educationEvidenceCompatible(field, record.Evidence) && phoneCallingCodeEvidenceCompatible(field, profile, r.Value, record.Evidence) && sensitiveEvidenceCompatible(field, r.Value, record.Evidence) && currentWorkRightsTimeValid(profile, field, r.Value, record.Evidence, now)
+	return record.ProfileDigest == answerEvidenceDigest(profile) && supportedProfileEvidence(profile, record.Evidence) && confirmedScopeCompatible(profile, snap, field, record.Evidence) && customAnswerScopeCompatible(profile, snap, field, record.Evidence) && evidenceCountryCompatible(profile, field, record.Evidence) && educationEvidenceCompatible(field, record.Evidence) && phoneCallingCodeEvidenceCompatible(field, profile, r.Value, record.Evidence) && semanticSensitiveEvidenceCompatible(profile, snap, field, r.Value, record.Evidence) && currentWorkRightsTimeValid(profile, field, r.Value, record.Evidence, now)
 }
 
 func customAnswerScopeCompatible(profile *domain.ResumeProfile, snap StepSnapshot, field SnapField, evidence []ProfileEvidence) bool {

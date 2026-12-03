@@ -392,20 +392,21 @@ type ApplicationAnswer struct {
 }
 
 type ResumeProfile struct {
-	PersonalInformation PersonalInformation `json:"personal_information,omitempty" yaml:"personal_information,omitempty"`
-	EducationDetails    []EducationDetail   `json:"education_details,omitempty" yaml:"education_details,omitempty"`
-	ExperienceDetails   []ExperienceDetail  `json:"experience_details,omitempty" yaml:"experience_details,omitempty"`
-	Projects            []Project           `json:"projects,omitempty" yaml:"projects,omitempty"`
-	Certifications      []Certification     `json:"certifications,omitempty" yaml:"certifications,omitempty"`
-	Publications        []Publication       `json:"publications,omitempty" yaml:"publications,omitempty"`
-	Presentations       []Presentation      `json:"presentations,omitempty" yaml:"presentations,omitempty"`
-	Grants              []Grant             `json:"grants,omitempty" yaml:"grants,omitempty"`
-	Languages           []Language          `json:"languages,omitempty" yaml:"languages,omitempty"`
-	Skills              []string            `json:"skills,omitempty" yaml:"skills,omitempty"`
-	Interests           []string            `json:"interests,omitempty" yaml:"interests,omitempty"`
-	Summary             string              `json:"summary,omitempty" yaml:"summary,omitempty"`
-	ApplicationDefaults ApplicationDefaults `json:"application_defaults,omitempty" yaml:"application_defaults,omitempty"`
-	PromptInstructions  string              `json:"prompt_instructions,omitempty" yaml:"prompt_instructions,omitempty"`
+	ConfirmedAnswers    []ConfirmedApplicationAnswer `json:"-" yaml:"-"`
+	PersonalInformation PersonalInformation          `json:"personal_information,omitempty" yaml:"personal_information,omitempty"`
+	EducationDetails    []EducationDetail            `json:"education_details,omitempty" yaml:"education_details,omitempty"`
+	ExperienceDetails   []ExperienceDetail           `json:"experience_details,omitempty" yaml:"experience_details,omitempty"`
+	Projects            []Project                    `json:"projects,omitempty" yaml:"projects,omitempty"`
+	Certifications      []Certification              `json:"certifications,omitempty" yaml:"certifications,omitempty"`
+	Publications        []Publication                `json:"publications,omitempty" yaml:"publications,omitempty"`
+	Presentations       []Presentation               `json:"presentations,omitempty" yaml:"presentations,omitempty"`
+	Grants              []Grant                      `json:"grants,omitempty" yaml:"grants,omitempty"`
+	Languages           []Language                   `json:"languages,omitempty" yaml:"languages,omitempty"`
+	Skills              []string                     `json:"skills,omitempty" yaml:"skills,omitempty"`
+	Interests           []string                     `json:"interests,omitempty" yaml:"interests,omitempty"`
+	Summary             string                       `json:"summary,omitempty" yaml:"summary,omitempty"`
+	ApplicationDefaults ApplicationDefaults          `json:"application_defaults,omitempty" yaml:"application_defaults,omitempty"`
+	PromptInstructions  string                       `json:"prompt_instructions,omitempty" yaml:"prompt_instructions,omitempty"`
 }
 
 // ─── Settings ──────────────────────────────────────────────────────────────

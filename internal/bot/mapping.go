@@ -142,7 +142,7 @@ func (s *DBMappingStore) Write(ctx context.Context, snap StepSnapshot, resolutio
 			continue
 		}
 		if verified && (r.grounded.profileDigest == "" || r.grounded.platform != snap.Platform || r.grounded.employer != snap.EmployerKey ||
-			r.grounded.fieldSig != f.FieldSignature(snap.Platform) || r.grounded.answerDigest != groundedAnswerDigest(r.IntentType, r.BindingKey, r.Value) || manualDeclaration(f)) {
+			r.grounded.fieldSig != f.FieldSignature(snap.Platform) || r.grounded.answerDigest != groundedAnswerDigest(r.IntentType, r.BindingKey, r.Value)) {
 			continue
 		}
 		if r.Provenance == ProvenanceVerifiedByModel && !verified {

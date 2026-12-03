@@ -198,7 +198,9 @@ func NewRouter(svc *Services) *chi.Mux {
 			r.Post("/application-answers/reviews/read", answers.Read)
 			r.Get("/application-answers/reviews/{id}", answers.Detail)
 			r.Post("/application-answers/reviews/{id}/confirm", answers.Confirm)
+			r.Post("/application-answers/reviews/{id}/meaning", answers.AdoptMeaning)
 			r.Post("/application-answers/reviews/{id}/dismiss", answers.Dismiss)
+			r.Patch("/application-answers/confirmed/{id}", answers.UpdateMeaning)
 			r.Get("/resume", settings.ResumeGet)
 			r.Get("/form-mappings", settings.FormMappings)
 			r.Post("/form-mappings/{id}/confirm", settings.ConfirmFormMapping)
@@ -234,6 +236,7 @@ func NewRouter(svc *Services) *chi.Mux {
 		if os.Getenv("JOBIFAI_E2E") == "1" {
 			e2eH := NewE2EFixtureHandlers(svc)
 			r.Post("/api/e2e/seed-jobs", e2eH.SeedJobs)
+			r.Post("/api/e2e/seed-answer-review", e2eH.SeedAnswerReview)
 			r.Post("/api/e2e/clear-jobs", e2eH.ClearJobs)
 			e2eResH := NewE2EResourceFixtureHandlers(svc)
 			r.Post("/api/e2e/resource/run-browser-session", e2eResH.RunBrowserSession)

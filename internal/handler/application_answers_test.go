@@ -66,6 +66,43 @@ func mustJSON(t *testing.T, value any) []byte {
 	return raw
 }
 
+func TestApplicationAnswers_HTTPConfirmedMeaningOwnerRevisionAndValidation(t *testing.T) {
+	svc, database := newTestServices(t)
+	answers := applicationanswers.NewService(database, svc.Config.(*config.Store))
+	svc.ApplicationAnswers = answers
+	router := handler.NewRouter(svc)
+	token := registerAndLogin(t, router, "meaning-http@fixture.test", "password123")
+	foreign := registerAndLogin(t, router, "foreign-meaning@fixture.test", "password123")
+	var userID string
+	require.NoError(t, database.QueryRow("SELECT id FROM users WHERE email='meaning-http@fixture.test'").Scan(&userID))
+	p := domain.ResumeProfile{Summary: "Fixture"}
+	require.NoError(t, svc.Config.Set(userID, "resume_profile", p))
+	id, err := answers.RecordEncounter(context.Background(), userID, domain.ApplicationAnswerEncounter{ID: "meaning-http", FieldSignature: "hours", Question: "Weekly hours?", Status: "required", ProfileRevision: applicationanswers.ProfileRevision(&p)})
+	require.NoError(t, err)
+	response := authPost(t, router, "/api/settings/application-answers/reviews/"+id+"/confirm", token, domain.ApplicationAnswerConfirmation{Answer: "40", Revision: 1, Reuse: &domain.AnswerMeaningConfirmation{Scope: "equivalent", Meaning: domain.AnswerMeaning{Kind: "fact", Statement: "I prefer a 40-hour work week."}}})
+	require.Equal(t, 200, response.Code, response.Body.String())
+	facts, err := answers.LoadConfirmedAnswers(context.Background(), userID)
+	require.NoError(t, err)
+	require.Len(t, facts, 1)
+	path := "/api/settings/application-answers/confirmed/" + facts[0].ID
+	send := func(auth string, body any) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(http.MethodPatch, path, bytes.NewReader(mustJSON(t, body)))
+		if auth != "" {
+			r.Header.Set("Authorization", "Bearer "+auth)
+		}
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, r)
+		return w
+	}
+	require.Equal(t, 401, send("", map[string]any{"revision": 1, "revoke": true}).Code)
+	require.Equal(t, 404, send(foreign, map[string]any{"revision": 1, "revoke": true}).Code)
+	require.Equal(t, 400, send(token, map[string]any{"revision": 1, "meaning": map[string]any{"statement": "", "kind": "fact"}, "scope": "equivalent"}).Code)
+	require.Equal(t, 400, send(token, map[string]any{"revision": 1, "revoke": true, "confirmed_by_user": true}).Code)
+	require.Equal(t, 409, send(token, map[string]any{"revision": 99, "revoke": true}).Code)
+	require.Equal(t, 200, send(token, map[string]any{"revision": 1, "revoke": true}).Code)
+	require.Equal(t, 409, send(token, map[string]any{"revision": 1, "revoke": true}).Code)
+}
+
 func TestApplicationAnswers_HTTPOriginalChoicesRejectAliasesWithoutChangingFacts(t *testing.T) {
 	svc, database := newTestServices(t)
 	answers := applicationanswers.NewService(database, svc.Config.(*config.Store))

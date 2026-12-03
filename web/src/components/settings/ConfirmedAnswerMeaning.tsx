@@ -1,0 +1,40 @@
+import { useState } from 'react'
+import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { settingsApi, type ApplicationAnswerReview, type AnswerMeaningConfirmation } from '../../api/settings'
+import { Button } from '../Button'
+import { AnswerMeaningControl } from './AnswerMeaningControl'
+
+export function ConfirmedAnswerMeaning({ item }: { item: ApplicationAnswerReview }) {
+  const a = item.confirmation!
+  const qc = useQueryClient()
+  const [editing, setEditing] = useState(false)
+  const [draft, setDraft] = useState<AnswerMeaningConfirmation>({ meaning: a.meaning, scope: a.scope.level })
+  const [revision, setRevision] = useState(a.revision)
+  const save = useMutation({
+    mutationFn: (body: { revision: number; revoke?: boolean; meaning?: typeof draft.meaning; scope?: typeof draft.scope }) => settingsApi.applicationAnswers.updateMeaning(a.id, body),
+    onSuccess: () => { setEditing(false); void qc.invalidateQueries({ queryKey: ['application-answer-reviews'] }); void qc.invalidateQueries({ queryKey: ['application-answer-review', item.id] }); void qc.invalidateQueries({ queryKey: ['application-answers'] }) },
+  })
+  return <section className="space-y-2 rounded-lg bg-[var(--color-bg)] p-3">
+    <p className="text-xs font-medium">{a.status === 'active' ? 'Confirmed information' : 'Revoked information'}</p>
+    <p className="whitespace-pre-wrap break-words text-sm">{a.meaning.statement}</p>
+    <p className="text-xs text-[var(--color-text-dim)]">{a.scope.level === 'equivalent' ? 'Equivalent questions across applications' : a.scope.level === 'employer' ? 'Equivalent questions from ' + a.scope.employer : 'This question in this application'}{a.scope.country ? ' · ' + a.scope.country : ''}</p>
+    {a.meaning.conditions && <p className="whitespace-pre-wrap text-xs">Conditions: {a.meaning.conditions}</p>}
+    {a.meaning.methods?.length ? <p className="text-xs">{a.meaning.decision === 'allow' ? 'Allowed methods' : 'Declined combination'}: {a.meaning.methods.map(m => m.replaceAll('_', ' ')).join(', ')}</p> : null}
+    {a.meaning.valid_until && <p className="text-xs">Valid until: {a.meaning.valid_until}</p>}
+    {a.status === 'active' && (editing ? <form className="space-y-3" onSubmit={e => { e.preventDefault(); save.mutate({ revision, ...draft }) }}><AnswerMeaningControl value={draft} onChange={setDraft} employer={a.scope.employer || item.employer} country={a.scope.country} /><div className="flex flex-wrap gap-2"><Button type="submit" loading={save.isPending} disabled={!draft.meaning.statement.trim() || draft.meaning.kind === 'verification_consent' && (!draft.meaning.decision || !draft.meaning.methods?.length)}>Save confirmed information</Button><Button variant="secondary" disabled={save.isPending} onClick={() => setEditing(false)}>Cancel</Button></div></form> : <div className="flex flex-wrap gap-2"><Button variant="secondary" onClick={() => { setRevision(a.revision); setDraft({ meaning: a.meaning, scope: a.scope.level }); save.reset(); setEditing(true) }}>Edit confirmed information</Button><Button variant="secondary" loading={save.isPending} onClick={() => save.mutate({ revision: a.revision, revoke: true })}>Revoke future reuse</Button></div>)}
+    {save.isError && <p role="alert" className="text-sm text-red-400">{save.error instanceof Error ? save.error.message : 'Could not update confirmed information.'} Reload this question before retrying. Your draft is still here.</p>}
+  </section>
+}
+
+export function LegacyAnswerMeaning({ item }: { item: ApplicationAnswerReview }) {
+  const qc = useQueryClient()
+  const [editing, setEditing] = useState(false)
+  const [revision, setRevision] = useState(item.revision)
+  const [draft, setDraft] = useState<AnswerMeaningConfirmation>({ scope: 'question', meaning: { kind: 'fact', statement: 'Question: ' + item.question + '\nConfirmed answer: ' + item.confirmed_answer } })
+  const save = useMutation({ mutationFn: () => settingsApi.applicationAnswers.adoptMeaning(item.id, { revision, reuse: draft }), onSuccess: () => { setEditing(false); void qc.invalidateQueries({ queryKey: ['application-answer-reviews'] }); void qc.invalidateQueries({ queryKey: ['application-answer-review', item.id] }) } })
+  return <section className="space-y-3">
+    <p className="text-xs text-[var(--color-text-dim)]">This answer has no separately confirmed meaning or reuse scope yet.</p>
+    {editing ? <form className="space-y-3" onSubmit={e => { e.preventDefault(); save.mutate() }}><p className="whitespace-pre-wrap text-sm">Original confirmed answer: {item.confirmed_answer}</p><AnswerMeaningControl value={draft} onChange={setDraft} employer={item.employer} country={item.country} /><div className="flex flex-wrap gap-2"><Button type="submit" loading={save.isPending} disabled={!draft.meaning.statement.trim() || draft.meaning.kind === 'verification_consent' && (!draft.meaning.decision || !draft.meaning.methods?.length)}>Confirm meaning and scope</Button><Button variant="secondary" disabled={save.isPending} onClick={() => setEditing(false)}>Cancel</Button></div></form> : <Button variant="secondary" onClick={() => { setRevision(item.revision); save.reset(); setEditing(true) }}>Set meaning for this saved answer</Button>}
+    {save.isError && <p role="alert" className="text-sm text-red-400">{save.error instanceof Error ? save.error.message : 'Could not confirm meaning.'} Reload this question before retrying. Your draft is still here.</p>}
+  </section>
+}

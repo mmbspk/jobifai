@@ -231,7 +231,9 @@ func (si *StepInterpreter) InterpretStep(ctx context.Context, snap StepSnapshot,
 			local, localOK = compositePhoneResolution(f, snap, profile)
 		}
 		if !localOK {
-			local, localOK = deterministicResolve(f, profile)
+			if !manualDeclaration(f) {
+				local, localOK = deterministicResolve(f, profile)
+			}
 		}
 		if res, ok := local, localOK; ok {
 			if res.Action == ActionFill && !bindingValueCompatible(f, res.BindingKey, res.Value) {
@@ -291,6 +293,14 @@ func (si *StepInterpreter) InterpretStep(ctx context.Context, snap StepSnapshot,
 				}
 				res.Value = v
 			}
+			if manualDeclaration(f) && res.Provenance != ProvenanceVerifiedByModel && !exactConfirmationAllows(profile, snap, f, res.Value) {
+				if hasConfirmedDeclaration(profile, snap, f) {
+					queueForLLM(fieldIndex, f)
+					continue
+				}
+				result.Fields = append(result.Fields, FieldResolution{Ref: f.Ref, Source: SourceReview, Action: ActionSkip, Pending: true, Reason: PendingAmbiguous})
+				continue
+			}
 			var evidence []ProfileEvidence
 			if res.cached != nil {
 				evidence = res.cached.Evidence
@@ -326,6 +336,10 @@ func (si *StepInterpreter) InterpretStep(ctx context.Context, snap StepSnapshot,
 			continue
 		}
 		// Not resolved yet — queue for LLM.
+		if manualDeclaration(f) && !hasConfirmedDeclaration(profile, snap, f) {
+			result.Fields = append(result.Fields, FieldResolution{Ref: f.Ref, Source: SourceReview, Action: ActionSkip, Pending: true, Reason: PendingAmbiguous})
+			continue
+		}
 		queueForLLM(fieldIndex, f)
 	}
 
@@ -614,7 +628,7 @@ func validateLLMProposals(proposals []LLMFieldProposal, toLLM []string, snap Ste
 			out = append(out, FieldResolution{Ref: ref, Source: SourceReview, Action: ActionSkip, Pending: f.Required, Reason: PendingMissingProfile})
 			continue
 		}
-		if action != ActionFill || manualDeclaration(f) {
+		if action != ActionFill || manualDeclaration(f) && !confirmedDeclarationCompatible(profile, snap, f, p.Evidence) {
 			out = append(out, FieldResolution{Ref: ref, Source: SourceReview, Action: ActionSkip, Pending: true, Reason: PendingAmbiguous})
 			continue
 		}
