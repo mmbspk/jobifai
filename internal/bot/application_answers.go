@@ -168,6 +168,8 @@ func reviewEncounterIdentity(lazy *lazyDocGen, snap StepSnapshot, f SnapField, p
 		MaxChars                                                                     int
 	}{f.Group, f.HelpText, sponsorshipTiming(f), f.OptionSetHash, f.InputType, f.Locale, f.MinValue, f.MaxValue, f.StepValue, f.Pattern, f.Options, f.OptionValues, f.Required, f.MaxChars})
 	encounter.ContextKey = string(qualifiers)
+	encounter.Field = &domain.ApplicationAnswerField{Version: 1, Type: string(f.Type), Options: append([]string(nil), f.Options...), OptionValues: append([]string(nil), f.OptionValues...), Required: f.Required, Truncated: f.Truncated, MaxChars: f.MaxChars, MinValue: f.MinValue, MaxValue: f.MaxValue, StepValue: f.StepValue, Pattern: f.Pattern, InputType: f.InputType, Group: f.Group, HelpText: f.HelpText}
+
 	if lazy != nil {
 		encounter.AttemptID = lazy.attemptID
 		encounter.JobID = lazy.job.ID

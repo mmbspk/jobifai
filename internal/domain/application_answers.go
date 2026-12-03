@@ -46,34 +46,36 @@ type ApplicationAnswersPatch struct {
 // GroupKey may be supplied only after equivalent question semantics have been
 // established. An empty key falls back to the exact field signature.
 type ApplicationAnswerEncounter struct {
-	ID               string   `json:"id"`
-	ReviewID         string   `json:"review_id,omitempty"`
-	GroupKey         string   `json:"-"`
-	FieldSignature   string   `json:"-"`
-	FieldInstanceKey string   `json:"-"`
-	MappingID        string   `json:"-"`
-	Question         string   `json:"question"`
-	Status           string   `json:"status"` // suggested|required; used derives from fill evidence
-	ProposedAnswer   string   `json:"suggested_answer,omitempty"`
-	AnswerUsed       string   `json:"answer_used,omitempty"`
-	TopicID          string   `json:"topic_id,omitempty"`
-	Country          string   `json:"country,omitempty"`
-	Employer         string   `json:"employer,omitempty"`
-	Platform         string   `json:"platform,omitempty"`
-	JobTitle         string   `json:"job_title,omitempty"`
-	JobID            string   `json:"job_id,omitempty"`
-	JobScope         string   `json:"-"`
-	ContextKey       string   `json:"-"` // choices, temporal/pay/credential qualifiers
-	AttemptID        string   `json:"attempt_id,omitempty"`
-	Evidence         []string `json:"evidence,omitempty"`
-	Reason           string   `json:"reason"`
-	Source           string   `json:"source"`
-	ProfileRevision  string   `json:"profile_revision"`
-	UseStatus        string   `json:"use_status"` // not_used|filled|replaced|submitted|submission_unknown
-	CreatedAt        string   `json:"created_at"`
+	Field            *ApplicationAnswerField `json:"field,omitempty"`
+	ID               string                  `json:"id"`
+	ReviewID         string                  `json:"review_id,omitempty"`
+	GroupKey         string                  `json:"-"`
+	FieldSignature   string                  `json:"-"`
+	FieldInstanceKey string                  `json:"-"`
+	MappingID        string                  `json:"-"`
+	Question         string                  `json:"question"`
+	Status           string                  `json:"status"` // suggested|required; used derives from fill evidence
+	ProposedAnswer   string                  `json:"suggested_answer,omitempty"`
+	AnswerUsed       string                  `json:"answer_used,omitempty"`
+	TopicID          string                  `json:"topic_id,omitempty"`
+	Country          string                  `json:"country,omitempty"`
+	Employer         string                  `json:"employer,omitempty"`
+	Platform         string                  `json:"platform,omitempty"`
+	JobTitle         string                  `json:"job_title,omitempty"`
+	JobID            string                  `json:"job_id,omitempty"`
+	JobScope         string                  `json:"-"`
+	ContextKey       string                  `json:"-"` // choices, temporal/pay/credential qualifiers
+	AttemptID        string                  `json:"attempt_id,omitempty"`
+	Evidence         []string                `json:"evidence,omitempty"`
+	Reason           string                  `json:"reason"`
+	Source           string                  `json:"source"`
+	ProfileRevision  string                  `json:"profile_revision"`
+	UseStatus        string                  `json:"use_status"` // not_used|filled|replaced|submitted|submission_unknown
+	CreatedAt        string                  `json:"created_at"`
 }
 
 type ApplicationAnswerReview struct {
+	Field           *ApplicationAnswerField      `json:"field,omitempty"`
 	ID              string                       `json:"id"`
 	Question        string                       `json:"question"`
 	Status          string                       `json:"status"`

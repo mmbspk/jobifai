@@ -66,6 +66,43 @@ func mustJSON(t *testing.T, value any) []byte {
 	return raw
 }
 
+func TestApplicationAnswers_HTTPOriginalChoicesRejectAliasesWithoutChangingFacts(t *testing.T) {
+	svc, database := newTestServices(t)
+	answers := applicationanswers.NewService(database, svc.Config.(*config.Store))
+	answers.ConfirmMapping = bot.ConfirmFormMappingTx
+	svc.ApplicationAnswers = answers
+	router := handler.NewRouter(svc)
+	token := registerAndLogin(t, router, "original-choice@fixture.test", "password123")
+	var userID string
+	require.NoError(t, database.QueryRow(`SELECT id FROM users WHERE email='original-choice@fixture.test'`).Scan(&userID))
+	profile := domain.ResumeProfile{Summary: "Fixture candidate"}
+	require.NoError(t, svc.Config.Set(userID, "resume_profile", profile))
+	options := []string{"Yes, I consent", "No, I do not consent"}
+	field := bot.SnapField{Ref: "f0", Label: "Mock hiring verification: do you consent?", Type: bot.SnapTypeSelect, Options: options, Required: true}
+	store := bot.DBMappingStore{DB: database, UserID: userID}
+	require.NoError(t, store.RecordProposals(context.Background(), bot.StepSnapshot{Platform: "linkedin", EmployerKey: "Fixture", Fields: []bot.SnapField{field}}, bot.StepInterpretation{Fields: []bot.FieldResolution{{Ref: "f0", Source: bot.SourceReview, Pending: true}}}))
+	var mapping string
+	require.NoError(t, database.QueryRow(`SELECT id FROM form_field_mappings WHERE user_id=?`, userID).Scan(&mapping))
+	id, err := answers.RecordEncounter(context.Background(), userID, domain.ApplicationAnswerEncounter{ID: "control-fixture", FieldSignature: field.FieldSignature("linkedin"), Question: field.Label, Status: "required", MappingID: mapping, ProfileRevision: applicationanswers.ProfileRevision(&profile), Field: &domain.ApplicationAnswerField{Version: 1, Type: "select", Options: options, Required: true}})
+	require.NoError(t, err)
+	response := authGet(t, router, "/api/settings/application-answers/reviews", token)
+	require.Equal(t, 200, response.Code)
+	var page domain.ApplicationAnswerReviewPage
+	require.NoError(t, json.NewDecoder(response.Body).Decode(&page))
+	require.Equal(t, options, page.Items[0].Field.Options)
+	path := "/api/settings/application-answers/reviews/" + id + "/confirm"
+	response = authPost(t, router, path, token, map[string]any{"answer": "yes", "revision": 1})
+	require.Equal(t, 400, response.Code)
+	require.Contains(t, response.Body.String(), "original form options")
+	var saved domain.ResumeProfile
+	require.NoError(t, svc.Config.Get(userID, "resume_profile", &saved))
+	require.Equal(t, profile, saved)
+	response = authPost(t, router, path, token, map[string]any{"answer": "Yes, I consent", "revision": 1})
+	require.Equal(t, 200, response.Code, response.Body.String())
+	require.NoError(t, svc.Config.Get(userID, "resume_profile", &saved))
+	require.Equal(t, "Yes, I consent", saved.ApplicationDefaults.FormAnswers["mapping_"+mapping])
+}
+
 func TestApplicationAnswers_HTTPInboxOwnershipReadAndOlderMapping(t *testing.T) {
 	svc, database := newTestServices(t)
 	answers := applicationanswers.NewService(database, svc.Config.(*config.Store))
