@@ -15,9 +15,53 @@ labelled legacy text fallback; incomplete or unsupported controls require a fres
 form scan. JavaScript-only validation patterns and private numeric step bases
 still require validation against the live form rather than invented constraints.
 
-This original-control repair is story #175 under epic #174. Reusable confirmed
-meaning and explicit scope (#176), semantic runtime interpretation/learning (#177),
-and complete end-to-end qualification (#178) are separate follow-up dependencies.
+Epic #174 covers original controls (#175), confirmed meaning and scope (#176),
+semantic runtime learning (#177), and qualification (#178).
+
+## Confirmed meaning and reuse scope
+
+Choose **Set meaning and reuse scope** beside an encountered question. Keep the
+original form answer and describe the information it establishes. Select this
+question/application, equivalent questions from the employer, or equivalent
+questions across applications. Country, purpose, recipient, timing, units and
+other conditions still apply. Quick confirmation retains the exact question's
+narrow authority; it does not broaden verification permission.
+
+For hiring verification, explicitly choose allow/decline and the methods you mean.
+Government-issued ID, facial/biometric checks, background checks and reference
+checks are separate methods. You can explicitly broaden your preference, but ID
+permission never silently becomes background-check permission. Declining a
+combination does not decline every component separately. Permission to undergo a
+check cannot answer questions about criminal history or work eligibility.
+
+Confirmed information is visible on the question's history/detail. **Edit confirmed
+information** corrects its current meaning/scope; **Revoke future reuse** withdraws
+it. Both are revision-checked. Original answers and use/submission evidence stay
+immutable. Migration 066 preserves existing records without creating broad consent.
+For an older saved answer, **Set meaning for this saved answer** explicitly adds
+meaning and scope using its recorded original answer and current review revision.
+Confirmation authority lives in owned database records, excluded from CV/profile
+JSON and YAML import. A model or client provenance flag cannot create it.
+
+The adaptive engine tries deterministic answers and valid scoped mappings first.
+Unresolved fields can use confirmed meaning in a proposal request and a separate
+verification request. Both see the actual question, current choices and the full
+confirmation's conditions. Local checks enforce current authority, scope, expiry,
+method coverage and original control constraints. Unknown terms and unrelated
+declarations still need an answer. The executor binds a fresh unique control and
+records its actual fill, then learns that user/employer's verified mapping.
+
+Warm reuse avoids provider calls while the confirmation and control remain valid.
+Edits/revocation invalidate the owner's derived mappings and remove old literal
+mapping answers; current-evidence checks also stop already-running applications
+before further effects. A conservative owner-wide invalidation is used for derived
+answers. Other users' mappings stay unchanged. Provider and quota errors retain
+their operational handling, rather than becoming missing-fact requests.
+
+Qualification includes isolated native control fixtures and a real-server mobile
+browser flow for save/reload/edit/revoke. Semantic provider responses in automated
+tests are controlled fixtures; live employers and production submissions are not
+part of those tests.
 
 ## Common answers and profile facts
 

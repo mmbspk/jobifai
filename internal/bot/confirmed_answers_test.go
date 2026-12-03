@@ -1,0 +1,386 @@
+package bot
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+	"github.com/user/jobifai/internal/applicationanswers"
+	"github.com/user/jobifai/internal/browser"
+	"github.com/user/jobifai/internal/config"
+	"github.com/user/jobifai/internal/domain"
+)
+
+func confirmedFixtureProfile() *domain.ResumeProfile {
+	p := basicProfile()
+	p.ConfirmedAnswers = []domain.ConfirmedApplicationAnswer{{ID: "confirmed", ReviewID: "review", Revision: 1, Status: "active", Original: domain.ConfirmedAnswerOriginal{Question: "Do you consent to government-issued ID and facial verification?", Answer: "Yes, I consent"}, Meaning: domain.AnswerMeaning{Kind: "verification_consent", Statement: "I allow government-issued ID and facial biometric checks for hiring identity verification.", Decision: "allow", Methods: []string{"identity_document", "facial_biometrics"}, Conditions: "Hiring identity verification only."}, Scope: domain.AnswerReuseScope{Level: "equivalent"}}}
+	return p
+}
+
+func confirmedProposal(value string) string {
+	raw, _ := json.Marshal([]LLMFieldProposal{{Ref: "f0", Action: "fill", IntentType: FieldIntentLLM, Value: value, Evidence: []ProfileEvidence{{Path: "/confirmed_answers/0/meaning/statement", Quote: confirmedFixtureProfile().ConfirmedAnswers[0].Meaning.Statement}}}})
+	return string(raw)
+}
+
+func TestConfirmedMeaningConsentParaphrasesTypesColdWarmAndNegation(t *testing.T) {
+	for _, tc := range []struct {
+		kind            SnapFieldType
+		question, value string
+		options         []string
+	}{
+		{SnapTypeRadio, "Do you consent to government-issued ID and biometric verification for hiring?", "I agree", []string{"I agree", "I decline"}},
+		{SnapTypeSelect, "Do you refuse government-issued ID and facial verification for hiring?", "No", []string{"Yes", "No"}},
+		{SnapTypeTextarea, "Are you willing to provide a government-issued ID and selfie for hiring identity verification?", "I consent to these hiring identity checks.", nil},
+		{SnapTypeCheckbox, "Do you consent to government-issued ID and facial biometric hiring verification?", "I consent", []string{"I consent"}},
+	} {
+		t.Run(string(tc.kind), func(t *testing.T) {
+			p := confirmedFixtureProfile()
+			snap := makeSnap(SnapField{Ref: "f0", Type: tc.kind, Label: tc.question, Options: tc.options, Required: true})
+			snap.EmployerKey = "Employer"
+			server := newGroundedCountingServer(t, func(body []byte) string {
+				require.Contains(t, string(body), "confirmed_answers")
+				require.Contains(t, string(body), "Hiring identity verification only.")
+				return confirmedProposal(tc.value)
+			})
+			store := &DBMappingStore{DB: openMappingDB(t), UserID: "candidate"}
+			cold, err := (&StepInterpreter{Mapping: store, LLM: NewLLMFormInterpreter(server.newClient(t))}).InterpretStep(context.Background(), snap, p)
+			require.NoError(t, err)
+			require.False(t, cold.Paused, "%+v", cold.Fields)
+			require.Equal(t, tc.value, cold.Fields[0].Value)
+			require.Equal(t, int32(2), server.requests.Load())
+			writeVerifiedFilledStep(context.Background(), store, snap, cold, StepExecResult{FilledRefs: []string{"f0"}})
+			warm, err := (&StepInterpreter{Mapping: store}).InterpretStep(context.Background(), snap, p)
+			require.NoError(t, err)
+			require.False(t, warm.Paused)
+			require.Equal(t, SourceMapping, warm.Fields[0].Source)
+			p.ConfirmedAnswers[0].Revision++
+			p.ConfirmedAnswers[0].Meaning.Decision = "decline"
+			p.ConfirmedAnswers[0].Meaning.Statement = "I decline these checks."
+			stale, err := (&StepInterpreter{Mapping: store}).InterpretStep(context.Background(), snap, p)
+			require.NoError(t, err)
+			require.True(t, stale.Paused)
+			require.NotEqual(t, SourceMapping, stale.Fields[0].Source)
+			require.Equal(t, int32(2), server.requests.Load())
+		})
+	}
+}
+
+func TestConfirmedMeaningNonConsentFactsRespectCurrentUnitsScopeAndConstraints(t *testing.T) {
+	for _, tc := range []struct {
+		name, question, statement, value string
+		kind                             SnapFieldType
+		options                          []string
+		reject                           bool
+	}{
+		{"notice", "When are you available to start?", "My notice period is two weeks.", "Two weeks", SnapTypeSelect, []string{"Immediately", "Two weeks"}, false},
+		{"pay", "What annual base salary do you expect in AUD?", "My salary expectation is AUD 120000 per year as base salary, excluding superannuation.", "120000", SnapTypeNumber, nil, false},
+		{"changed units", "What monthly salary do you expect in EUR?", "My salary expectation is AUD 120000 per year as base salary, excluding superannuation.", "120000", SnapTypeNumber, nil, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := basicProfile()
+			p.ApplicationDefaults = domain.ApplicationDefaults{}
+			p.ConfirmedAnswers = []domain.ConfirmedApplicationAnswer{{ID: "fact", Revision: 1, Status: "active", Meaning: domain.AnswerMeaning{Kind: "fact", Statement: tc.statement}, Scope: domain.AnswerReuseScope{Level: "equivalent"}}}
+			snap := makeSnap(SnapField{Ref: "f0", Label: tc.question, Type: tc.kind, Options: tc.options, Required: true})
+			server := newCountingServer(t, func(body []byte) string {
+				if strings.Contains(string(body), "VERIFY_GROUNDED_FORM_ANSWERS_V1") {
+					return fixtureGroundedVerdicts(body, !tc.reject)
+				}
+				raw, _ := json.Marshal([]LLMFieldProposal{{Ref: "f0", Action: "fill", IntentType: FieldIntentLLM, Value: tc.value, Evidence: []ProfileEvidence{{Path: "/confirmed_answers/0/meaning/statement", Quote: tc.statement}}}})
+				return string(raw)
+			})
+			result, err := (&StepInterpreter{LLM: NewLLMFormInterpreter(server.newClient(t))}).InterpretStep(context.Background(), snap, p)
+			require.NoError(t, err)
+			require.Equal(t, tc.reject, result.Paused, "%+v", result.Fields)
+			if !tc.reject {
+				require.Equal(t, tc.value, result.Fields[0].Value)
+				require.Equal(t, int32(2), server.requests.Load())
+			}
+		})
+	}
+}
+
+func TestConfirmedMeaningQuickConfirmationReusesOnlyOriginalConsentScope(t *testing.T) {
+	ctx := context.Background()
+	db := openMappingDB(t)
+	_, err := db.Exec("INSERT INTO users(id,email,password_hash) VALUES('candidate','scope@fixture.test','fixture')")
+	require.NoError(t, err)
+	cfg := config.NewStore(db)
+	p := basicProfile()
+	require.NoError(t, cfg.Set("candidate", "resume_profile", p))
+	svc := applicationanswers.NewService(db, cfg)
+	svc.ConfirmMapping = ConfirmFormMappingTx
+	f := SnapField{Ref: "f0", Label: "Do you consent to government-issued ID verification?", JobID: "original-job", Type: SnapTypeSelect, Options: []string{"Yes, I consent", "No, I do not consent"}, Required: true}
+	snap := makeSnap(f)
+	snap.EmployerKey = "Employer"
+	store := &DBMappingStore{DB: db, UserID: "candidate"}
+	require.NoError(t, store.RecordProposals(ctx, snap, StepInterpretation{Fields: []FieldResolution{{Ref: "f0", Source: SourceReview, Pending: true}}}))
+	var mappingID string
+	require.NoError(t, db.QueryRow("SELECT id FROM form_field_mappings WHERE user_id='candidate'").Scan(&mappingID))
+	e := reviewEncounterIdentity(nil, snap, f, p, true)
+	e.ID = "original"
+	e.Status = "required"
+	e.MappingID = mappingID
+	e.JobID = f.JobID
+	id, err := svc.RecordEncounter(ctx, "candidate", e)
+	require.NoError(t, err)
+	_, err = svc.Confirm(ctx, "candidate", id, domain.ApplicationAnswerConfirmation{Answer: "Yes, I consent", Revision: 1})
+	require.NoError(t, err)
+	require.NoError(t, cfg.Get("candidate", "resume_profile", p))
+	p.ConfirmedAnswers, err = svc.LoadConfirmedAnswers(ctx, "candidate")
+	require.NoError(t, err)
+	original, err := (&StepInterpreter{Mapping: store}).InterpretStep(ctx, snap, p)
+	require.NoError(t, err)
+	require.False(t, original.Paused)
+	require.Equal(t, "Yes, I consent", original.Fields[0].Value)
+	snap.Fields[0].JobID = "other-job"
+	different, err := (&StepInterpreter{Mapping: store}).InterpretStep(ctx, snap, p)
+	require.NoError(t, err)
+	require.True(t, different.Paused)
+	p.ConfirmedAnswers[0].Scope.Level = "equivalent"
+	snap.Fields[0].JobID = "original-job"
+	// A broad fact scope cannot promote an old consent string into a policy.
+	broadFact, err := (&StepInterpreter{Mapping: store}).InterpretStep(ctx, snap, p)
+	require.NoError(t, err)
+	require.True(t, broadFact.Paused)
+	p.ConfirmedAnswers[0].Meaning = domain.AnswerMeaning{Kind: "verification_consent", Statement: "I allow government-issued ID for hiring verification.", Decision: "allow", Methods: []string{"identity_document"}}
+	server := newGroundedCountingServer(t, func([]byte) string {
+		raw, _ := json.Marshal([]LLMFieldProposal{{Ref: "f0", Action: "fill", IntentType: FieldIntentLLM, Value: "Yes, I consent", Evidence: []ProfileEvidence{{Path: "/confirmed_answers/0/meaning/statement", Quote: p.ConfirmedAnswers[0].Meaning.Statement}}}})
+		return string(raw)
+	})
+	verified, err := (&StepInterpreter{Mapping: store, LLM: NewLLMFormInterpreter(server.newClient(t))}).InterpretStep(ctx, snap, p)
+	require.NoError(t, err)
+	require.False(t, verified.Paused)
+	require.Equal(t, ProvenanceVerifiedByModel, verified.Fields[0].Provenance)
+	require.Equal(t, int32(2), server.requests.Load())
+}
+
+func TestConfirmedMeaningUsesAreRecordedWithoutAnotherConfirmation(t *testing.T) {
+	ctx := context.Background()
+	db := openMappingDB(t)
+	_, err := db.Exec("INSERT INTO users(id,email,password_hash) VALUES('candidate','history@fixture.test','fixture')")
+	require.NoError(t, err)
+	cfg := config.NewStore(db)
+	p := basicProfile()
+	require.NoError(t, cfg.Set("candidate", "resume_profile", p))
+	svc := applicationanswers.NewService(db, cfg)
+	original := SnapField{Ref: "f0", Label: "Do you consent to government-issued ID and facial verification?", Type: SnapTypeSelect, Options: []string{"Yes, I consent", "No, I do not consent"}, Required: true}
+	snap := makeSnap(original)
+	snap.EmployerKey = "Original employer"
+	e := reviewEncounterIdentity(nil, snap, original, p, true)
+	e.ID = "original-confirmation"
+	e.Status = "required"
+	id, err := svc.RecordEncounter(ctx, "candidate", e)
+	require.NoError(t, err)
+	_, err = svc.Confirm(ctx, "candidate", id, domain.ApplicationAnswerConfirmation{Answer: "Yes, I consent", Revision: 1, Reuse: &domain.AnswerMeaningConfirmation{Scope: "equivalent", Meaning: confirmedFixtureProfile().ConfirmedAnswers[0].Meaning}})
+	require.NoError(t, err)
+	p.ConfirmedAnswers, err = svc.LoadConfirmedAnswers(ctx, "candidate")
+	require.NoError(t, err)
+	snap = makeSnap(SnapField{Ref: "f0", Label: "Do you consent to government-issued ID and biometric verification for hiring?", Type: SnapTypeRadio, Options: []string{"I agree", "I decline"}, Required: true})
+	snap.EmployerKey = "New employer"
+	server := newGroundedCountingServer(t, func([]byte) string { return confirmedProposal("I agree") })
+	store := &DBMappingStore{DB: db, UserID: "candidate"}
+	b := New(Config{DB: db, Profile: p, UserID: "candidate", ApplicationAnswers: svc, AdaptiveMapping: store})
+	cold, err := (&StepInterpreter{Mapping: store, LLM: NewLLMFormInterpreter(server.newClient(t))}).InterpretStep(ctx, snap, p)
+	require.NoError(t, err)
+	require.False(t, cold.Paused)
+	recordUse := func(interp StepInterpretation) {
+		lazy := &lazyDocGen{b: b}
+		ids, err := b.prepareAnswerReviews(ctx, lazy, snap, interp, p)
+		require.NoError(t, err)
+		require.Len(t, ids, 1)
+		require.NoError(t, b.answerFillRecorder(ids)(ctx, snap.Fields[0], interp.Fields[0]))
+		writeVerifiedFilledStep(ctx, store, snap, interp, StepExecResult{FilledRefs: []string{"f0"}})
+	}
+	recordUse(cold)
+	warm, err := (&StepInterpreter{Mapping: store}).InterpretStep(ctx, snap, p)
+	require.NoError(t, err)
+	require.False(t, warm.Paused)
+	recordUse(warm)
+	active, err := svc.ListReviews(ctx, "candidate", "", "active", 20)
+	require.NoError(t, err)
+	require.Zero(t, active.UnresolvedCount)
+	history, err := svc.ListReviews(ctx, "candidate", "", "history", 20)
+	require.NoError(t, err)
+	require.Len(t, history.Items, 2)
+	for _, item := range history.Items {
+		if item.Source != "confirmed_information" {
+			continue
+		}
+		detail, err := svc.GetReview(ctx, "candidate", item.ID)
+		require.NoError(t, err)
+		require.Len(t, detail.Encounters, 2)
+		for _, encounter := range detail.Encounters {
+			require.Equal(t, "I agree", encounter.AnswerUsed)
+			require.Equal(t, "filled", encounter.UseStatus)
+		}
+	}
+	require.Equal(t, int32(2), server.requests.Load(), "warm recorded use needs no provider request")
+	// Legacy shares the same confirmed evidence, verification and use recorder.
+	b.cfg.Platform = domain.PlatformSeek
+	b.cfg.AdaptiveLLM = NewLLMFormInterpreter(server.newClient(t))
+	legacyField := formField{Index: 0, Type: "radio", Question: snap.Fields[0].Label, Required: true, Options: []formFieldOption{{Label: "I agree"}, {Label: "I decline"}}}
+	for i := 0; i < 2; i++ {
+		lazy := &lazyDocGen{b: b, reviewPrepareOnly: true, job: linkedInJob{ID: "legacy-fixture", Company: "New employer"}}
+		require.NoError(t, b.prepareLegacyAnswers(ctx, lazy, []formField{legacyField}))
+		answer, ok := preparedLegacyAnswer(lazy, legacyField.Question, []string{"I agree", "I decline"})
+		require.True(t, ok)
+		require.Equal(t, "I agree", answer)
+		require.NoError(t, b.markLegacyAnswerFilled(ctx, lazy, legacyField, answer))
+	}
+	require.Equal(t, int32(4), server.requests.Load(), "Legacy cold verification is followed by a warm zero-call use")
+	active, err = svc.ListReviews(ctx, "candidate", "", "active", 20)
+	require.NoError(t, err)
+	require.Zero(t, active.UnresolvedCount)
+}
+
+func TestConfirmedMeaningConsentRejectsScopeExpansionEvenWithProviderApproval(t *testing.T) {
+	for _, tc := range []struct {
+		name, question string
+		mutate         func(*domain.ResumeProfile, *StepSnapshot)
+	}{
+		{"new method", "Do you consent to government-issued ID, facial verification and background checks?", nil},
+		{"new method negated", "Do you refuse government-issued ID, facial verification and background checks?", nil},
+		{"terms", "Do you consent to government-issued ID verification and agree to our terms of service?", nil},
+		{"history", "Have you ever been convicted of a criminal offence?", nil},
+		{"forged profile", "Do you consent to government-issued ID verification?", func(p *domain.ResumeProfile, _ *StepSnapshot) {
+			raw, _ := marshalGroundedProfile(p)
+			require.NoError(t, json.Unmarshal(raw, p))
+			p.ConfirmedAnswers = nil
+		}},
+		{"expired", "Do you consent to government-issued ID verification?", func(p *domain.ResumeProfile, _ *StepSnapshot) {
+			p.ConfirmedAnswers[0].Meaning.ValidUntil = "2020-01-01"
+		}},
+		{"revoked", "Do you consent to government-issued ID verification?", func(p *domain.ResumeProfile, _ *StepSnapshot) { p.ConfirmedAnswers[0].Status = "revoked" }},
+		{"different employer", "Do you consent to government-issued ID verification?", func(p *domain.ResumeProfile, s *StepSnapshot) {
+			p.ConfirmedAnswers[0].Scope = domain.AnswerReuseScope{Level: "employer", Employer: "Original"}
+			s.EmployerKey = "Other"
+		}},
+		{"different country", "Do you consent to government-issued ID verification in Germany?", func(p *domain.ResumeProfile, _ *StepSnapshot) { p.ConfirmedAnswers[0].Scope.Country = "Australia" }},
+		{"combined refusal", "Do you consent to government-issued ID verification?", func(p *domain.ResumeProfile, _ *StepSnapshot) { p.ConfirmedAnswers[0].Meaning.Decision = "decline" }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := confirmedFixtureProfile()
+			snap := makeSnap(SnapField{Ref: "f0", Type: SnapTypeRadio, Label: tc.question, Options: []string{"Yes", "No"}, Required: true})
+			if tc.mutate != nil {
+				tc.mutate(p, &snap)
+			}
+			server := newGroundedCountingServer(t, func([]byte) string { return confirmedProposal("Yes") })
+			result, err := (&StepInterpreter{LLM: NewLLMFormInterpreter(server.newClient(t))}).InterpretStep(context.Background(), snap, p)
+			require.NoError(t, err)
+			require.True(t, result.Paused)
+			require.NotEqual(t, ActionFill, result.Fields[0].Action)
+		})
+	}
+}
+
+func TestConfirmedMeaningIndependentVerifierRejectsChangedPurpose(t *testing.T) {
+	p := confirmedFixtureProfile()
+	snap := makeSnap(SnapField{Ref: "f0", Label: "Do you consent to government-issued ID verification for identity research?", Type: SnapTypeRadio, Options: []string{"Yes", "No"}, Required: true})
+	server := newCountingServer(t, func(body []byte) string {
+		if strings.Contains(string(body), "VERIFY_GROUNDED_FORM_ANSWERS_V1") {
+			require.Contains(t, string(body), "Hiring identity verification only.")
+			require.Contains(t, string(body), "purpose")
+			return fixtureGroundedVerdicts(body, false)
+		}
+		return confirmedProposal("Yes")
+	})
+	result, err := (&StepInterpreter{LLM: NewLLMFormInterpreter(server.newClient(t))}).InterpretStep(context.Background(), snap, p)
+	require.NoError(t, err)
+	require.True(t, result.Paused)
+	require.NotEqual(t, ActionFill, result.Fields[0].Action)
+	require.Equal(t, int32(2), server.requests.Load())
+}
+
+func TestConfirmedMeaningManagerReloadStopsStaleUsesAndMissingSuppression(t *testing.T) {
+	ctx := context.Background()
+	db := openMappingDB(t)
+	_, err := db.Exec("INSERT INTO users(id,email,password_hash) VALUES('candidate','candidate@fixture.test','fixture'),('other','other@fixture.test','fixture')")
+	require.NoError(t, err)
+	cfg := config.NewStore(db)
+	p := basicProfile()
+	require.NoError(t, cfg.Set("candidate", "resume_profile", p))
+	svc := applicationanswers.NewService(db, cfg)
+	snap := makeSnap(SnapField{Ref: "f0", Label: "Preferred weekly hours?", Type: SnapTypeText, Required: true})
+	snap.EmployerKey = "Employer"
+	b := New(Config{Profile: p, UserID: "candidate", ApplicationAnswers: svc})
+	e := reviewEncounterIdentity(nil, snap, snap.Fields[0], p, true)
+	e.ID = "missing"
+	e.Status = "required"
+	e.Reason = domain.ApplicationAnswerMissingFactReason
+	id, err := svc.RecordEncounter(ctx, "candidate", e)
+	require.NoError(t, err)
+	known, err := svc.KnownMissing(ctx, "candidate", e)
+	require.NoError(t, err)
+	require.True(t, known)
+	_, err = svc.Confirm(ctx, "candidate", id, domain.ApplicationAnswerConfirmation{Answer: "40", Revision: 1, Reuse: &domain.AnswerMeaningConfirmation{Scope: "equivalent", Meaning: domain.AnswerMeaning{Kind: "fact", Statement: "I prefer a 40-hour work week."}}})
+	require.NoError(t, err)
+	secrets := config.NewSecretsStore(db, "fixture")
+	m := NewManager(ctx, db, cfg, secrets, browser.NewSessionStore(db, secrets), nil, nil, nil, nil, "")
+	m.SetApplicationAnswers(svc)
+	worker, _, err := m.setupBot("candidate", domain.PlatformSeek, "")
+	require.NoError(t, err)
+	current := worker.currentProfile()
+	require.Len(t, current.ConfirmedAnswers, 1)
+	foreign := m.enrichConfirmedProfile("other", p)
+	require.Empty(t, foreign.ConfirmedAnswers)
+	require.Equal(t, profileDigest(p), profileDigest(current), "profile review revision excludes runtime authority")
+	require.NotEqual(t, answerEvidenceDigest(p), answerEvidenceDigest(current))
+	lazy := &lazyDocGen{b: worker, answerProfileDigest: answerEvidenceDigest(current)}
+	require.NoError(t, worker.ensureAnswerFactsCurrent(lazy))
+	a := current.ConfirmedAnswers[0]
+	_, err = svc.UpdateConfirmedAnswer(ctx, "candidate", a.ID, domain.ConfirmedAnswerUpdate{Revision: 1, Revoke: true})
+	require.NoError(t, err)
+	require.Error(t, worker.ensureAnswerFactsCurrent(lazy))
+	require.Empty(t, worker.currentProfile().ConfirmedAnswers)
+	// An unrelated current confirmation changes the suppression evidence, even
+	// when it does not add a literal profile answer.
+	changed := *p
+	changed.ConfirmedAnswers = current.ConfirmedAnswers
+	next := reviewEncounterIdentity(nil, snap, snap.Fields[0], &changed, true)
+	require.NotEmpty(t, next.ConfirmedRevision)
+	known, err = svc.KnownMissing(ctx, "candidate", next)
+	require.NoError(t, err)
+	require.False(t, known)
+	_ = b
+}
+
+func TestConfirmedMeaningFreshNativeControlFillRecordsActualValue(t *testing.T) {
+	for _, platform := range []string{"seek", "linkedin"} {
+		t.Run(platform, func(t *testing.T) {
+			ctx := context.Background()
+			p := confirmedFixtureProfile()
+			page := adaptiveControlTestPage(t, `<html><body><form data-testid="quick-apply-form"><label for="consent">Do you consent to government-issued ID and facial verification for hiring?</label><select id="consent" required><option value="">Choose</option><option value="opaque-allow">I agree</option><option value="opaque-decline">I decline</option></select></form></body></html>`)
+			b := newTestBot(t)
+			b.cfg.Profile = p
+			fields, _, err := b.scanAdaptiveStep(ctx, page)
+			require.NoError(t, err)
+			snap := captureStepSnapshot(fields, nil, platform, 0, "")
+			snap.EmployerKey = "Fixture"
+			require.Len(t, snap.Fields, 1)
+			server := newGroundedCountingServer(t, func([]byte) string { return confirmedProposal("I agree") })
+			store := &DBMappingStore{DB: openMappingDB(t), UserID: "candidate"}
+			interp, err := (&StepInterpreter{LLM: NewLLMFormInterpreter(server.newClient(t)), Mapping: store}).InterpretStep(ctx, snap, p)
+			require.NoError(t, err)
+			require.False(t, interp.Paused, fmt.Sprintf("%+v", interp.Fields))
+			filled := fillAdaptiveControl(ctx, page, snap.Fields[0], interp.Fields[0].Value, p)
+			require.NoError(t, filled.Err)
+			require.True(t, filled.Filled)
+			value, err := page.Eval(`()=>document.getElementById('consent').value`)
+			require.NoError(t, err)
+			require.Equal(t, "opaque-allow", value.Value.String())
+			writeVerifiedFilledStep(ctx, store, snap, interp, StepExecResult{FilledRefs: []string{"f0"}})
+			warm, err := (&StepInterpreter{Mapping: store}).InterpretStep(ctx, snap, p)
+			require.NoError(t, err)
+			require.False(t, warm.Paused)
+			require.Equal(t, SourceMapping, warm.Fields[0].Source)
+			_, err = page.Eval(`()=>document.querySelector('option[value="opaque-allow"]').value='replaced'`)
+			require.NoError(t, err)
+			stale := fillAdaptiveControl(ctx, page, snap.Fields[0], "I agree", p)
+			require.Error(t, stale.Err)
+			require.False(t, stale.Filled)
+		})
+	}
+}

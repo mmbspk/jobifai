@@ -21,6 +21,11 @@ const keyApplyEngineConfig = "apply_engine_config"
 // Keep mapping lookup available even when the model is disabled.
 func (m *Manager) configureApplyEngine(cfg *Config, client *llm.Client) {
 	cfg.ApplicationAnswers = m.applicationAnswers
+	cfg.Profile = m.enrichConfirmedProfile(cfg.UserID, cfg.Profile)
+	originalLoader := cfg.ProfileLoader
+	if originalLoader != nil {
+		cfg.ProfileLoader = func() *domain.ResumeProfile { return m.enrichConfirmedProfile(cfg.UserID, originalLoader()) }
+	}
 	cfg.EngineStore = m.cfgStore
 	cfg.EngineMode = pinnedEngine(m.cfgStore, cfg.UserID, cfg.Platform)
 	if m.cfgStore != nil {

@@ -83,7 +83,7 @@ func (b *Bot) prepareAnswerReviews(ctx context.Context, lazy *lazyDocGen, snap S
 	}
 	if b.cfg.ApplicationAnswers != nil && lazy != nil {
 		if lazy.answerProfileDigest == "" {
-			lazy.answerProfileDigest = profileDigest(profile)
+			lazy.answerProfileDigest = answerEvidenceDigest(profile)
 		}
 		if err := b.ensureAnswerFactsCurrent(lazy); err != nil {
 			return nil, err
@@ -98,7 +98,8 @@ func (b *Bot) prepareAnswerReviews(ctx context.Context, lazy *lazyDocGen, snap S
 			return nil, fmt.Errorf("application form could not be resolved: %s", r.Reason)
 		}
 		provisional := eligibleAnswerReview(snap, f, r, profile)
-		if !candidatePending(r) && !provisional {
+		confirmedUse := confirmedResolutionUsed(profile, snap, f, r)
+		if !candidatePending(r) && !provisional && !confirmedUse {
 			continue
 		}
 		if b.cfg.ApplicationAnswers == nil {
@@ -106,6 +107,10 @@ func (b *Bot) prepareAnswerReviews(ctx context.Context, lazy *lazyDocGen, snap S
 		}
 		encounter := reviewEncounterIdentity(lazy, snap, f, profile, candidatePending(r))
 		encounter.ID, encounter.Status, encounter.ProposedAnswer, encounter.Reason, encounter.Source = newAttemptID(), "suggested", r.Value, "Supported phrasing needs your confirmation", string(r.Source)
+		if confirmedUse {
+			encounter.Source = "confirmed_information"
+			encounter.Reason = "Answered from current confirmed information within its reuse scope"
+		}
 		if candidatePending(r) {
 			encounter.Status = "required"
 			encounter.ProposedAnswer = ""
@@ -127,6 +132,28 @@ func (b *Bot) prepareAnswerReviews(ctx context.Context, lazy *lazyDocGen, snap S
 				encounter.Evidence = append(encounter.Evidence, entry.Quote)
 			}
 		}
+		if confirmedUse {
+			var evidence []ProfileEvidence
+			if r.grounded != nil {
+				evidence = r.grounded.evidence
+			} else if r.cached != nil {
+				evidence = r.cached.Evidence
+			}
+			for i, a := range profile.ConfirmedAnswers {
+				referenced := false
+				for _, entry := range evidence {
+					if index, ok := confirmedEvidenceIndex(entry.Path); ok && index == i {
+						referenced = true
+					}
+				}
+				if r.Provenance == ProvenanceConfirmedByReviewer && a.Original.FieldSignature == encounter.FieldSignature && a.Original.Answer == r.Value {
+					referenced = true
+				}
+				if referenced {
+					encounter.Evidence = append(encounter.Evidence, fmt.Sprintf("Confirmed information %s, revision %d; scope=%s; country=%s; employer=%s; decision=%s; methods=%s; valid_until=%s; conditions=%s", a.ID, a.Revision, a.Scope.Level, a.Scope.Country, a.Scope.Employer, a.Meaning.Decision, strings.Join(a.Meaning.Methods, ","), a.Meaning.ValidUntil, a.Meaning.Conditions))
+				}
+			}
+		}
 		if b.cfg.DB != nil {
 			err := b.cfg.DB.QueryRowContext(ctx, `SELECT id FROM form_field_mappings WHERE user_id=? AND field_sig=? AND employer_key=?`, b.cfg.UserID, encounter.FieldSignature, snap.EmployerKey).Scan(&encounter.MappingID)
 			if err != nil {
@@ -136,7 +163,7 @@ func (b *Bot) prepareAnswerReviews(ctx context.Context, lazy *lazyDocGen, snap S
 		if _, err := b.cfg.ApplicationAnswers.RecordEncounter(ctx, b.cfg.UserID, encounter); err != nil {
 			return nil, fmt.Errorf("persist answer review: %w", err)
 		}
-		if provisional {
+		if provisional || confirmedUse {
 			ids[r.Ref] = encounter.ID
 		}
 	}
@@ -145,6 +172,10 @@ func (b *Bot) prepareAnswerReviews(ctx context.Context, lazy *lazyDocGen, snap S
 
 func reviewEncounterIdentity(lazy *lazyDocGen, snap StepSnapshot, f SnapField, profile *domain.ResumeProfile, pending bool) domain.ApplicationAnswerEncounter {
 	encounter := domain.ApplicationAnswerEncounter{FieldSignature: f.FieldSignature(snap.Platform), Question: f.Label, TopicID: answerTopic(f), Platform: snap.Platform, Employer: snap.EmployerKey, JobScope: f.JobContext, ProfileRevision: profileDigest(profile), UseStatus: "not_used"}
+	if profile != nil && len(profile.ConfirmedAnswers) > 0 {
+		raw, _ := json.Marshal(profile.ConfirmedAnswers)
+		encounter.ConfirmedRevision = fmt.Sprintf("%x", sha256.Sum256(raw))
+	}
 	identity := f.ControlID
 	if identity == "" {
 		ordinal := f.Ref
@@ -331,7 +362,7 @@ func (b *Bot) prepareLegacyAnswers(ctx context.Context, lazy *lazyDocGen, fields
 	scopeJobDependentFields(&snap, lazy.job)
 	snap.EmployerKey = lazy.job.Company
 	profile := b.currentProfile()
-	lazy.answerProfileDigest = profileDigest(profile)
+	lazy.answerProfileDigest = answerEvidenceDigest(profile)
 	si := StepInterpreter{LLM: boundFormLLM(b.cfg.AdaptiveLLM), Mapping: b.cfg.AdaptiveMapping, KnownMissing: b.knownMissingChecker(lazy), Preferences: b.currentPreferences()}
 	interp, err := si.InterpretStep(ctx, snap, profile)
 	if err != nil {
@@ -404,7 +435,7 @@ func (b *Bot) ensureAnswerFactsCurrent(lazy *lazyDocGen) error {
 			return errors.New("current application profile could not be loaded; stop before using stale facts")
 		}
 	}
-	if lazy.answerProfileDigest != profileDigest(current) {
+	if lazy.answerProfileDigest != answerEvidenceDigest(current) {
 		return errors.New("application profile changed during filling; retry this application in a future run with current facts")
 	}
 	return nil

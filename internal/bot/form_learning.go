@@ -3,7 +3,6 @@ package bot
 import (
 	"context"
 	"crypto/sha256"
-	"encoding/json"
 	"fmt"
 	"sync"
 
@@ -31,7 +30,7 @@ func (c *FormLearningCoordinator) Interpret(ctx context.Context, scope string, p
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
 	}
-	raw, err := json.Marshal(profile)
+	raw, err := marshalGroundedProfile(profile)
 	if err != nil {
 		return nil, err
 	}

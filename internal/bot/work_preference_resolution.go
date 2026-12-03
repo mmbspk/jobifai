@@ -145,7 +145,7 @@ func (b *Bot) guardWorkPreferenceResolutions(lazy *lazyDocGen, snap StepSnapshot
 			lazy.answerPreferencesDigest = workPreferenceDigest(preferences)
 			// Preference answers also depend on profile commute conditions. Keep
 			// those facts current even when no answer-review recorder is wired.
-			lazy.answerProfileDigest = profileDigest(profile)
+			lazy.answerProfileDigest = answerEvidenceDigest(profile)
 		}
 	}
 	return nil
