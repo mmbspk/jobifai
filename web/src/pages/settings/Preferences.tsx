@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import { Check } from 'lucide-react'
 import { settingsApi } from '../../api/settings'
 import { TagInput } from '../../components/TagInput'
@@ -9,6 +9,8 @@ import { PageHeader } from '../../components/shell/PageHeader'
 import { SettingsSection } from '../../components/settings/settings-ui'
 import type { SearchTarget, WorkPreferences } from '../../types'
 import { cn } from '../../lib'
+import { TargetRoleList } from '../../components/settings/TargetRoleList'
+import { useGeneralSettings } from '../../hooks/useGeneralSettings'
 
 function Radio({ label, checked, onChange }: { label: string; checked: boolean; onChange: () => void }) {
   return (
@@ -72,7 +74,7 @@ const DEFAULT: WorkPreferences = {
 
 function normalizePrefs(p: WorkPreferences): WorkPreferences {
   const dateKey = pickDateFilter(p.date_filters)
-  const withDate = { ...p, date_filters: dateFilterRecord(dateKey) }
+  const withDate = { ...p, date_filters: dateFilterRecord(dateKey), target_roles: p.target_roles ?? (p.positions ?? []).map(title => ({ id: title, title })), target_role_limit: p.target_role_limit ?? 2 }
   if (withDate.search_targets?.length) return withDate
   if (withDate.locations?.length) {
     return {
@@ -105,13 +107,34 @@ export function Preferences() {
   const { data } = useQuery({ queryKey: ['settings-preferences'], queryFn: settingsApi.preferences.get })
   const [form, setForm] = useState<WorkPreferences>(DEFAULT)
   const [saved, setSaved] = useState(false)
+  const [attachmentsBusy, setAttachmentsBusy] = useState(false)
+  const initialized = useRef(false)
+  const { data: generalSettings } = useGeneralSettings()
 
-  useEffect(() => { if (data) setForm(normalizePrefs(data)) }, [data])
+  useEffect(() => {
+    if (!data) return
+    if (!initialized.current) { initialized.current = true; setForm(normalizePrefs(data)) }
+    else setForm(f => ({ ...f, target_role_limit: data.target_role_limit, target_role_plan: data.target_role_plan }))
+  }, [data])
+
+  async function refreshRoleDocuments() {
+    const latest = await settingsApi.preferences.get()
+    setForm(f => ({ ...f, target_roles: latest.target_roles ?? [], positions: latest.positions ?? [], target_roles_revision: latest.target_roles_revision, target_role_limit: latest.target_role_limit, target_role_plan: latest.target_role_plan }))
+    qc.setQueryData(['settings-preferences'], latest)
+  }
+
+  async function persistPreferences() {
+    await settingsApi.preferences.set(form)
+    const latest = await settingsApi.preferences.get()
+    setForm(f => ({ ...f, target_roles: latest.target_roles ?? [], positions: latest.positions ?? [], target_roles_revision: latest.target_roles_revision, target_role_limit: latest.target_role_limit, target_role_plan: latest.target_role_plan }))
+    qc.setQueryData(['settings-preferences'], latest)
+    return latest
+  }
 
   const save = useMutation({
-    mutationFn: () => settingsApi.preferences.set(form),
+    mutationFn: persistPreferences,
     onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ['settings-preferences'] })
+      qc.invalidateQueries({ queryKey: ['settings-preferences'], refetchType: 'none' })
       setSaved(true)
       setTimeout(() => setSaved(false), 2000)
     },
@@ -132,9 +155,9 @@ export function Preferences() {
       />
 
       <SettingsSection title="Target roles">
-        <div className="rounded-[var(--radius-md)] border border-[var(--color-border)] bg-[var(--color-surface-2)] p-2.5 min-h-11">
-          <TagInput values={form.positions ?? []} onChange={v => setForm(f => ({ ...f, positions: v }))} placeholder="Add target title…" />
-        </div>
+        <TargetRoleList preferences={form} policies={generalSettings?.document_policies} disabled={!data || save.isPending} onBusyChange={setAttachmentsBusy}
+          onChange={roles => { setSaved(false); setForm(f => ({ ...f, target_roles: roles, positions: roles.map(r => r.title) })) }}
+          persist={persistPreferences} refresh={refreshRoleDocuments} />
       </SettingsSection>
 
       <SettingsSection title="Search targets" description="Location searches and work arrangements per region.">
@@ -204,7 +227,8 @@ export function Preferences() {
         </div>
       </SettingsSection>
 
-      <Button variant="primary" fullWidth loading={save.isPending} leftIcon={saved ? <Check size={14} /> : undefined} onClick={() => save.mutate()}>
+      {save.isError && <p role="alert" className="text-sm text-[var(--color-danger)]">{save.error.message}</p>}
+      <Button variant="primary" fullWidth disabled={attachmentsBusy || !data} loading={save.isPending} leftIcon={saved ? <Check size={14} /> : undefined} onClick={() => save.mutate()}>
         {saved ? 'Saved' : 'Save changes'}
       </Button>
     </div>

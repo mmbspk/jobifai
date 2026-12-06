@@ -144,7 +144,7 @@ export function ApplicationSettingsPage() {
             {markets.map(m => <option key={m.name} value={m.name}>{m.name}</option>)}
           </SettingsSelect>
         </SettingsField>
-        <SettingsField label="Resume policy" sub="How Jobifai chooses a resume for each application">
+        <SettingsField label="Resume policy" sub="Default prefers the Target Role’s resume, then your existing defaults">
           <SettingsSelect
             value={form.document_policies?.resume_mode ?? 'default'}
             onChange={e => setDocPolicy({ resume_mode: e.target.value as ResumeDocumentMode })}
@@ -154,7 +154,7 @@ export function ApplicationSettingsPage() {
             <option value="site">Use the job-site resume</option>
           </SettingsSelect>
         </SettingsField>
-        <SettingsField label="Cover letter policy" sub="Cover generation uses AI credits; optional skips respect your choice">
+        <SettingsField label="Cover letter policy" sub="General default prefers the Target Role’s cover letter. AI generation uses credits.">
           <SettingsSelect
             value={form.document_policies?.cover_mode ?? 'when_required'}
             onChange={e => setDocPolicy({ cover_mode: e.target.value as CoverDocumentMode })}

@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ApiError } from '../../api/client'
 import { botApi, type ReviewDocumentsResponse } from '../../api/bot'
+import { settingsApi } from '../../api/settings'
+import type { TargetRole } from '../../types'
 
 function actionLabel(action: string): string {
   switch (action) {
@@ -67,6 +68,12 @@ export function ReviewDocumentsPanel({ jobId }: ReviewDocumentsPanelProps) {
     queryFn: () => botApi.reviewDocuments(jobId),
   })
 
+  const { data: preferences } = useQuery({ queryKey: ['settings-preferences'], queryFn: settingsApi.preferences.get })
+  const roleSave = useMutation({ mutationFn: (id: string) => botApi.reviewTargetRole(jobId, id), onSuccess: () => {
+    qc.invalidateQueries({ queryKey: ['review-documents', jobId] })
+    qc.invalidateQueries({ queryKey: ['review-pending'] })
+  } })
+
   const save = useMutation({
     mutationFn: (body: Parameters<typeof botApi.reviewDocumentsPut>[1]) =>
       botApi.reviewDocumentsPut(jobId, body),
@@ -83,12 +90,15 @@ export function ReviewDocumentsPanel({ jobId }: ReviewDocumentsPanelProps) {
     return <p className="text-xs text-[var(--color-danger)]">Could not load document options.</p>
   }
 
-  const saveError = save.error instanceof ApiError ? save.error.message : save.error ? 'Could not save document selection.' : null
+  const failure = save.error ?? roleSave.error
+  const saveError = failure instanceof Error ? failure.message : failure ? 'Could not save document selection.' : null
 
   return (
     <ReviewDocumentsForm
       data={data}
-      saving={save.isPending}
+      saving={save.isPending || roleSave.isPending}
+      roles={preferences?.target_roles ?? []}
+      onRoleChange={id => roleSave.mutate(id)}
       saveError={saveError}
       onSave={(sel) => save.mutate(sel)}
     />
@@ -107,8 +117,12 @@ function ReviewDocumentsForm({
   saving,
   saveError,
   onSave,
+  roles,
+  onRoleChange,
 }: {
   data: ReviewDocumentsResponse
+  roles: TargetRole[]
+  onRoleChange: (id: string) => void
   saving: boolean
   saveError: string | null
   onSave: (body: SelectionBody) => void
@@ -128,6 +142,14 @@ function ReviewDocumentsForm({
   return (
     <div className="mt-4 space-y-3 border-t border-[var(--color-border-subtle)] pt-4">
       <p className="text-xs font-semibold text-[var(--color-text)]">Documents for this application</p>
+      <label className="block text-xs text-[var(--color-text-muted)]">Target Role
+        <select value={pf.target_role?.id ?? ''} disabled={saving} onChange={e => onRoleChange(e.target.value)} className="mt-1 w-full rounded-[var(--radius-md)] border border-[var(--color-border)] bg-[var(--color-surface)] px-2 py-2 text-sm">
+          <option value="">Use existing defaults</option>
+          {pf.target_role && !roles.some(role => role.id === pf.target_role?.id) && <option value={pf.target_role.id}>{pf.target_role.title} (removed)</option>}
+          {roles.map(role => <option key={role.id} value={role.id}>{role.title}</option>)}
+        </select>
+      </label>
+      {(pf.resume.mode === 'target_role_default' || pf.cover.mode === 'target_role_default') && <p className="text-xs text-[var(--color-accent)]">Using documents attached to {pf.target_role?.title} under Default policy.</p>}
       <p className="text-xs text-[var(--color-text-dim)] leading-5">
         Policy: resume <span className="font-medium">{pf.policies.resume_mode || 'default'}</span>
         {' · '}

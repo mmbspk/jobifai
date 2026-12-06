@@ -56,7 +56,7 @@ func (h *BotHandlers) reviewPendingRow(r *http.Request, userID, jobID string) (
 	return
 }
 
-func (h *BotHandlers) reviewResolveContext(r *http.Request, userID string, resumeCol, coverCol, refsJSON string) (
+func (h *BotHandlers) reviewResolveContext(r *http.Request, userID string, resumeCol, coverCol, refsJSON string, jobIDs ...string) (
 	documents.ResolveReviewInput, documents.ReviewDocumentOptions, error,
 ) {
 	pack := documents.ParseApplicationPackJSON(refsJSON)
@@ -106,7 +106,16 @@ func (h *BotHandlers) reviewResolveContext(r *http.Request, userID string, resum
 		}
 	}
 
+	var targetRole *domain.TargetRole
+	if len(jobIDs) > 0 && h.svc.Documents != nil {
+		var err error
+		targetRole, err = h.svc.Documents.ApplicationTargetRole(r.Context(), userID, jobIDs[0])
+		if err != nil {
+			return documents.ResolveReviewInput{}, documents.ReviewDocumentOptions{}, err
+		}
+	}
 	in := documents.ResolveReviewInput{
+		TargetRole:               targetRole,
 		Policies:                 gs.DocumentPolicies,
 		Defaults:                 def,
 		EffectiveResumeVersionID: effectiveResume,
@@ -145,7 +154,7 @@ func (h *BotHandlers) ReviewGetDocuments(w http.ResponseWriter, r *http.Request)
 		notFound(w, "no pending review for job_id "+jobID)
 		return
 	}
-	in, opts, err := h.reviewResolveContext(r, userID, resumeCol, coverCol, refsJSON)
+	in, opts, err := h.reviewResolveContext(r, userID, resumeCol, coverCol, refsJSON, jobID)
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"message": err.Error()})
 		return
@@ -224,7 +233,7 @@ func (h *BotHandlers) ReviewPutDocuments(w http.ResponseWriter, r *http.Request)
 	_ = resumeCol
 	_ = coverCol
 	_ = refsJSON
-	in, opts, err := h.reviewResolveContext(r, userID, sel.ResumeVersionID, sel.CoverVersionID, packJSON)
+	in, opts, err := h.reviewResolveContext(r, userID, sel.ResumeVersionID, sel.CoverVersionID, packJSON, jobID)
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"message": err.Error()})
 		return

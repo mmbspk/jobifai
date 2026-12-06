@@ -138,6 +138,15 @@ export const settingsApi = {
   preferences: {
     get: () => apiGet<WorkPreferences>('/settings/preferences'),
     set: (body: WorkPreferences) => apiPost<void>('/settings/preferences', body),
+    attachRoleDocument: (roleId: string, kind: 'resume' | 'cover_letter', contentVersionId: string, expectedVersionId?: string) =>
+      apiPut<void>(`/settings/preferences/roles/${encodeURIComponent(roleId)}/documents`, { kind, content_version_id: contentVersionId, expected_version_id: expectedVersionId }),
+    uploadRoleDocument: (roleId: string, kind: 'resume' | 'cover_letter', file: File, expectedVersionId: string) => {
+      const form = new FormData()
+      form.set('kind', kind)
+      form.set('file', file)
+      form.set('expected_version_id', expectedVersionId)
+      return apiPostForm<{ content_version_id: string }>(`/settings/preferences/roles/${encodeURIComponent(roleId)}/upload`, form)
+    },
   },
   resume: {
     get: () => apiGet<ResumeSettingsProfile>('/settings/resume'),

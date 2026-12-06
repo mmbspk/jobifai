@@ -32,7 +32,17 @@ func (s *Store) GetTx(ctx context.Context, tx *sql.Tx, userID, key string, dst a
 	if err != nil {
 		return fmt.Errorf("config get %q: %w", key, err)
 	}
-	return json.Unmarshal([]byte(raw), dst)
+	if err := json.Unmarshal([]byte(raw), dst); err != nil {
+		return err
+	}
+	if p, ok := dst.(*domain.WorkPreferences); ok {
+		p.NormalizeTargetRoles()
+		p.TargetRolesRevision = domain.TargetRolesRevision(p.TargetRoles)
+		plan, limit, err := roleMembership(ctx, tx, userID)
+		p.TargetRolePlan, p.TargetRoleLimit = plan, limit
+		return err
+	}
+	return nil
 }
 
 var ErrNotFound = fmt.Errorf("config: key not found: %w", domain.ErrNotFound)
@@ -44,6 +54,9 @@ func (s *Store) Get(userID, key string, dst any) error {
 		"SELECT value FROM settings WHERE user_id = ? AND key = ?", userID, key,
 	).Scan(&raw)
 	if errors.Is(err, sql.ErrNoRows) {
+		if p, ok := dst.(*domain.WorkPreferences); ok {
+			return s.decoratePreferences(userID, p)
+		}
 		return ErrNotFound
 	}
 	if err != nil {
@@ -52,11 +65,22 @@ func (s *Store) Get(userID, key string, dst any) error {
 	if err := json.Unmarshal([]byte(raw), dst); err != nil {
 		return fmt.Errorf("config unmarshal %q: %w", key, err)
 	}
+	if p, ok := dst.(*domain.WorkPreferences); ok {
+		return s.decoratePreferences(userID, p)
+	}
 	return nil
 }
 
 // SetTx upserts a setting within an existing transaction.
 func (s *Store) SetTx(ctx context.Context, tx *sql.Tx, userID, key string, src any) error {
+	if key == "work_preferences" {
+		if p, ok := src.(domain.WorkPreferences); ok {
+			return s.savePreferencesTx(ctx, tx, userID, p)
+		}
+		if p, ok := src.(*domain.WorkPreferences); ok {
+			return s.savePreferencesTx(ctx, tx, userID, *p)
+		}
+	}
 	raw, err := json.Marshal(src)
 	if err != nil {
 		return fmt.Errorf("config marshal %q: %w", key, err)
@@ -74,6 +98,14 @@ func (s *Store) SetTx(ctx context.Context, tx *sql.Tx, userID, key string, src a
 
 // Set JSON-encodes src and upserts it at (userID, key).
 func (s *Store) Set(userID, key string, src any) error {
+	if key == "work_preferences" {
+		if p, ok := src.(domain.WorkPreferences); ok {
+			return s.savePreferences(userID, p)
+		}
+		if p, ok := src.(*domain.WorkPreferences); ok {
+			return s.savePreferences(userID, *p)
+		}
+	}
 	raw, err := json.Marshal(src)
 	if err != nil {
 		return fmt.Errorf("config marshal %q: %w", key, err)

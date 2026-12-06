@@ -307,7 +307,7 @@ export function Documents() {
       <DialogRoot open={deletingDocument !== null} onOpenChange={open => {
         if (!open && !deleteDocument.isPending) setDeletingDocument(null)
       }}>
-        <DialogContent title="Delete document?" description={`Remove “${deletingDocument?.title ?? 'this document'}” and all its versions from your saved documents. Copies used by applications remain available in application history.`}>
+        <DialogContent title="Delete document?" description={`Remove “${deletingDocument?.title ?? 'this document'}” and all its versions from your saved documents. Global defaults and Target Role attachments are cleared. Copies used by applications remain available in application history.`}>
           {deletingDocument?.versions?.some(version => version.id === defaults?.resume_version_id || version.id === defaults?.cover_letter_version_id) && (
             <p className="text-sm text-[var(--color-warn)] mb-4">This document is a default. Deleting it clears that default; choose another document for future applications.</p>
           )}
@@ -391,7 +391,7 @@ function DocumentCard({
               {doc.kind === 'resume' && v.content_kind === 'resume_json' && (
                 <Button size="sm" variant="ghost" onClick={() => onEditResume(doc.id, v.id)}>Edit → new version</Button>
               )}
-              {doc.kind === 'cover_letter' && (
+              {doc.kind === 'cover_letter' && v.content_kind === 'cover_text' && (
                 <Button size="sm" variant="ghost" onClick={() => onEditCover(doc.id, v.id)}>Edit → new version</Button>
               )}
               {defaultKind && !isDefault && (

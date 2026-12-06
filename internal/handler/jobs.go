@@ -105,6 +105,7 @@ func (h *JobHandlers) Applied(w http.ResponseWriter, r *http.Request) {
 		j.AppliedAt = logParseTime(appliedStr, "applied_at")
 		j.ResumeArtifactEvicted = resumeEvicted != 0
 		j.CoverLetterArtifactEvicted = coverEvicted != 0
+		j.TargetRoleID, j.TargetRoleTitle = applicationRoleLabel(h.svc.DB, userID, j.ID)
 		out = append(out, j)
 	}
 	if err := rows.Err(); err != nil {
@@ -272,6 +273,7 @@ func (h *JobHandlers) Skipped(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		j.ViewedAt = logParseTime(viewedStr, "viewed_at")
+		j.TargetRoleID, j.TargetRoleTitle = applicationRoleLabel(h.svc.DB, userID, j.ID)
 		out = append(out, j)
 	}
 	if err := rows.Err(); err != nil {
@@ -325,6 +327,7 @@ func (h *JobHandlers) CannotApply(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		j.ViewedAt, _ = parseTime(viewedStr)
+		j.TargetRoleID, j.TargetRoleTitle = applicationRoleLabel(h.svc.DB, userID, j.ID)
 		out = append(out, j)
 	}
 	if err := rows.Err(); err != nil {
@@ -641,6 +644,7 @@ func (h *JobHandlers) TopMatches(w http.ResponseWriter, r *http.Request) {
 				p.HalalVerdict = &hv
 			}
 		}
+		p.TargetRoleID, p.TargetRoleTitle = applicationRoleLabel(h.svc.DB, userID, p.JobID)
 		out = append(out, p)
 	}
 	if err := rows.Err(); err != nil {

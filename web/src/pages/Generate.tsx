@@ -100,6 +100,9 @@ export function Generate() {
     if (resumePdf || coverPdf) void qc.invalidateQueries({ queryKey: ['documents'] })
   }, [qc, resumePdf, coverPdf])
   const [applyStarting, setApplyStarting] = useState(false)
+  const [applyRoleId, setApplyRoleId] = useState('')
+  const restoredApplyRoleTask = useRef('')
+  const { data: applyPreferences } = useQuery({ queryKey: ['settings-preferences'], queryFn: settingsApi.preferences.get, enabled: tab === 'apply' })
   const [applyError, setApplyError] = useState<string | null>(null)
   const [applyUrl, setApplyUrl] = useState<string>(() => {
     if (searchParams.get('url')) return searchParams.get('url')!
@@ -131,6 +134,10 @@ export function Generate() {
   }, [searchParams])
   useEffect(() => {
     if (!applyTask) return
+    if (restoredApplyRoleTask.current !== applyTask.id) {
+      restoredApplyRoleTask.current = applyTask.id
+      setApplyRoleId(applyTask.target_role_id ?? '')
+    }
     if (!applyUrl && !searchParams.get('url')) setApplyUrl(applyTask.url)
     if (applyTask.url === applyUrl || !applyUrl) {
       setApplyResponse(applyTask.response ?? null)
@@ -177,11 +184,11 @@ export function Generate() {
     setApplyStarting(true)
     setApplyError(null)
     if (!force) setApplyResponse(null)
-    const fingerprint = JSON.stringify([applyUrl, f.market, force])
+    const fingerprint = JSON.stringify([applyUrl, f.market, force, applyRoleId])
     const id = pendingApplyRequest.current?.fingerprint === fingerprint ? pendingApplyRequest.current.id : crypto.randomUUID()
     pendingApplyRequest.current = { id, fingerprint }
     try {
-      const task = await botApi.startApplyTask(id, applyUrl, f.market, force)
+      const task = await botApi.startApplyTask(id, applyUrl, f.market, force, applyRoleId)
       pendingApplyRequest.current = null
       qc.setQueryData(applyTaskKey, { task })
       void refreshApplyTask()
@@ -506,6 +513,13 @@ export function Generate() {
       {/* AI Apply tab */}
       {tab === 'apply' && (
         <>
+          <label className="block text-sm text-[var(--color-text-muted)]">Target Role
+            <select value={applyTask?.state === 'running' ? applyTask.target_role_id ?? '' : applyRoleId} disabled={applyLoading} onChange={e => setApplyRoleId(e.target.value)} className={cn(inputClassName, 'mt-2')}>
+              <option value="">Use existing defaults</option>
+              {applyPreferences?.target_roles?.map(role => <option key={role.id} value={role.id}>{role.title}</option>)}
+            </select>
+          </label>
+
           <div>
             <p className="text-xs text-[var(--color-text-dim)] mb-2">
               Job Posting URL <span className="text-red-400">*</span>

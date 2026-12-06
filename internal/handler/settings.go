@@ -374,12 +374,15 @@ func (h *SettingsHandlers) PreferencesGet(w http.ResponseWriter, r *http.Request
 func (h *SettingsHandlers) PreferencesSet(w http.ResponseWriter, r *http.Request) {
 	userID := auth.UserIDFromCtx(r.Context())
 	var p domain.WorkPreferences
-	if err := json.NewDecoder(r.Body).Decode(&p); err != nil {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&p); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"message": err.Error()})
 		return
 	}
 	p.Normalize()
 	if err := h.svc.Config.Set(userID, keyWorkPreferences, p); err != nil {
+		if writeTargetRoleError(w, err) {
+			return
+		}
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"message": err.Error()})
 		return
 	}

@@ -130,6 +130,8 @@ type PlatformSession struct {
 // ─── Jobs ──────────────────────────────────────────────────────────────────
 
 type AppliedJob struct {
+	TargetRoleID                string        `json:"target_role_id,omitempty"`
+	TargetRoleTitle             string        `json:"target_role_title,omitempty"`
 	ID                          string        `json:"id"`
 	Platform                    Platform      `json:"platform"`
 	Company                     string        `json:"company"`
@@ -159,6 +161,8 @@ type HalalVerdict struct {
 }
 
 type SkippedJob struct {
+	TargetRoleID         string        `json:"target_role_id,omitempty"`
+	TargetRoleTitle      string        `json:"target_role_title,omitempty"`
 	ID                   string        `json:"id"`
 	Platform             Platform      `json:"platform"`
 	Company              string        `json:"company"`
@@ -173,6 +177,8 @@ type SkippedJob struct {
 }
 
 type PendingReview struct {
+	TargetRoleID                string        `json:"target_role_id,omitempty"`
+	TargetRoleTitle             string        `json:"target_role_title,omitempty"`
 	ResumeContentVersionID      string        `json:"resume_content_version_id,omitempty"`
 	CoverLetterContentVersionID string        `json:"cover_letter_content_version_id,omitempty"`
 	DocumentRefsJSON            string        `json:"document_refs_json,omitempty"` // frozen pack after prepare/approve
@@ -517,20 +523,31 @@ type SearchTarget struct {
 	Onsite   bool   `json:"onsite,omitempty"`
 }
 
+type TargetRole struct {
+	ID              string `json:"id"`
+	Title           string `json:"title"`
+	ResumeVersionID string `json:"resume_version_id,omitempty"`
+	CoverVersionID  string `json:"cover_version_id,omitempty"`
+}
+
 type WorkPreferences struct {
-	Remote            bool                  `json:"remote,omitempty"`
-	Hybrid            bool                  `json:"hybrid,omitempty"`
-	Onsite            bool                  `json:"onsite,omitempty"`
-	ExperienceLevel   ExperienceLevelConfig `json:"experience_level,omitempty"`
-	JobTypes          JobTypeConfig         `json:"job_types,omitempty"`
-	Date              DateFilterConfig      `json:"date_filters,omitempty"`
-	Positions         []string              `json:"positions,omitempty"`
-	SearchTargets     []SearchTarget        `json:"search_targets,omitempty"`
-	Locations         []string              `json:"locations,omitempty"`
-	Distance          int                   `json:"distance,omitempty"`
-	CompanyBlacklist  []string              `json:"company_blacklist,omitempty"`
-	TitleBlacklist    []string              `json:"title_blacklist,omitempty"`
-	LocationBlacklist []string              `json:"location_blacklist,omitempty"`
+	TargetRoles         []TargetRole          `json:"target_roles,omitempty"`
+	TargetRolesRevision string                `json:"target_roles_revision,omitempty"`
+	TargetRoleLimit     int                   `json:"target_role_limit"`
+	TargetRolePlan      string                `json:"target_role_plan,omitempty"`
+	Remote              bool                  `json:"remote,omitempty"`
+	Hybrid              bool                  `json:"hybrid,omitempty"`
+	Onsite              bool                  `json:"onsite,omitempty"`
+	ExperienceLevel     ExperienceLevelConfig `json:"experience_level,omitempty"`
+	JobTypes            JobTypeConfig         `json:"job_types,omitempty"`
+	Date                DateFilterConfig      `json:"date_filters,omitempty"`
+	Positions           []string              `json:"positions,omitempty"`
+	SearchTargets       []SearchTarget        `json:"search_targets,omitempty"`
+	Locations           []string              `json:"locations,omitempty"`
+	Distance            int                   `json:"distance,omitempty"`
+	CompanyBlacklist    []string              `json:"company_blacklist,omitempty"`
+	TitleBlacklist      []string              `json:"title_blacklist,omitempty"`
+	LocationBlacklist   []string              `json:"location_blacklist,omitempty"`
 }
 
 type SecretsConfig struct {

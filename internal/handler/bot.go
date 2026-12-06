@@ -200,6 +200,7 @@ func (h *BotHandlers) ReviewListPending(w http.ResponseWriter, r *http.Request) 
 		if t, err2 := parseTime(prepFinishedStr); err2 == nil && !t.IsZero() {
 			p.PrepareFinishedAt = &t
 		}
+		p.TargetRoleID, p.TargetRoleTitle = applicationRoleLabel(h.svc.DB, userID, p.JobID)
 		out = append(out, p)
 	}
 	if err := rows.Err(); err != nil {

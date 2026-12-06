@@ -285,10 +285,17 @@ func (s *Service) AppendResumeVersion(ctx context.Context, userID, documentID, t
 }
 
 func (s *Service) StoreOriginalUpload(ctx context.Context, userID, filename, mediaType string, r io.Reader) (versionID string, err error) {
+	return s.StoreOriginalUploadForKind(ctx, userID, filename, mediaType, KindOriginalUpload, r)
+}
+
+func (s *Service) StoreOriginalUploadForKind(ctx context.Context, userID, filename, mediaType, kind string, r io.Reader) (versionID string, err error) {
+	if kind != KindOriginalUpload && kind != KindResume && kind != KindCoverLetter {
+		return "", ErrReviewVersionWrongKind
+	}
 	if filename == "" {
 		filename = "upload.bin"
 	}
-	docID, err := s.Store.CreateDocument(ctx, userID, KindOriginalUpload, filename)
+	docID, err := s.Store.CreateDocument(ctx, userID, kind, filename)
 	if err != nil {
 		return "", err
 	}

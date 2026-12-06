@@ -27,15 +27,16 @@ type ApplicationDocumentOverrides struct {
 
 // ResolveInput bundles policy, defaults, overrides, and form capabilities.
 type ResolveInput struct {
-	Policies              domain.DocumentPolicies
-	Defaults              DefaultsView
+	TargetRole               *domain.TargetRole
+	Policies                 domain.DocumentPolicies
+	Defaults                 DefaultsView
 	EffectiveResumeVersionID string // global or regional default resume version
-	Overrides             ApplicationDocumentOverrides
-	Caps                  FormDocumentCapabilities
-	EffectiveMarket       string
-	HasConfirmedProfile     bool
-	DefaultResumeExists     bool
-	DefaultCoverExists      bool
+	Overrides                ApplicationDocumentOverrides
+	Caps                     FormDocumentCapabilities
+	EffectiveMarket          string
+	HasConfirmedProfile      bool
+	DefaultResumeExists      bool
+	DefaultCoverExists       bool
 }
 
 // ResolvedDocument is the resolver output for one kind (resume or cover).
@@ -118,6 +119,9 @@ func resolveResume(in ResolveInput) ResolvedDocument {
 		}
 		return ResolvedDocument{Kind: kind, Outcome: domain.DocumentOutcomeLocalFile, NeedTailor: true, PolicyMode: string(mode)}
 	case domain.ResumeDocumentModeDefault:
+		if in.TargetRole != nil && in.TargetRole.ResumeVersionID != "" {
+			return ResolvedDocument{Kind: kind, Outcome: domain.DocumentOutcomeLocalFile, VersionID: in.TargetRole.ResumeVersionID, NeedDefaultUpload: true, PolicyMode: "target_role_default"}
+		}
 		vid := strings.TrimSpace(in.EffectiveResumeVersionID)
 		if vid == "" {
 			vid = strings.TrimSpace(in.Defaults.ResumeVersionID)
@@ -164,6 +168,9 @@ func resolveCover(in ResolveInput) ResolvedDocument {
 	}
 	switch mode {
 	case domain.CoverDocumentModeGeneralDefault:
+		if in.TargetRole != nil && in.TargetRole.CoverVersionID != "" {
+			return ResolvedDocument{Kind: kind, Outcome: domain.DocumentOutcomeLocalFile, VersionID: in.TargetRole.CoverVersionID, NeedDefaultUpload: true, PolicyMode: "target_role_default"}
+		}
 		if in.Defaults.CoverLetterVersionID != "" {
 			return ResolvedDocument{Kind: kind, Outcome: domain.DocumentOutcomeLocalFile, VersionID: in.Defaults.CoverLetterVersionID, NeedDefaultUpload: true, PolicyMode: string(mode)}
 		}
