@@ -55,7 +55,9 @@ func (s *Store) Get(userID, key string, dst any) error {
 	).Scan(&raw)
 	if errors.Is(err, sql.ErrNoRows) {
 		if p, ok := dst.(*domain.WorkPreferences); ok {
-			return s.decoratePreferences(userID, p)
+			if err := s.decoratePreferences(userID, p); err != nil {
+				return err
+			}
 		}
 		return ErrNotFound
 	}

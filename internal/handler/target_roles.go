@@ -72,6 +72,10 @@ func (h *SettingsHandlers) RoleAttachmentUpload(w http.ResponseWriter, r *http.R
 	userID, roleID := auth.UserIDFromCtx(r.Context()), chi.URLParam(r, "role_id")
 	var prefs domain.WorkPreferences
 	if err := h.svc.Config.Get(userID, keyWorkPreferences, &prefs); err != nil {
+		if errors.Is(err, domain.ErrNotFound) {
+			notFound(w, "target role not found")
+			return
+		}
 		writeJSON(w, 500, map[string]string{"message": "could not read roles"})
 		return
 	}

@@ -239,3 +239,16 @@ func TestTargetRoleLibraryDeletionClearsOnlyLiveAttachment(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "%PDF-original", string(original))
 }
+
+func TestTargetRoleEmptyPreferencesKeepLegacyDefaults(t *testing.T) {
+	svc, _ := newTestServices(t)
+	router := handler.NewRouter(svc)
+	token := registerAndLogin(t, router, "empty@roles.test", "password123")
+	user, _ := svc.Users.ByEmail("empty@roles.test")
+	p := rolePreferences(t, router, token)
+	require.Equal(t, 2, p.TargetRoleLimit)
+	require.NotEmpty(t, p.TargetRolesRevision)
+	require.Empty(t, p.SearchTargets, "unsaved preferences must retain the existing UI fallback for locations")
+	var missing domain.WorkPreferences
+	require.ErrorIs(t, svc.Config.Get(user.ID, "work_preferences", &missing), domain.ErrNotFound)
+}

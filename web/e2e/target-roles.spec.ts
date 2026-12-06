@@ -6,6 +6,8 @@ test('role uploads persist exact versions and independent defaults across refres
   const headers = { Authorization: 'Bearer ' + user.accessToken }
   await page.goto('/settings/preferences')
   await expect(page.getByText('0 of 2 roles')).toBeVisible()
+  await expect(page.getByRole('checkbox', { name: 'Remote', exact: true })).toBeChecked()
+  await expect(page.getByRole('checkbox', { name: 'Hybrid', exact: true })).toBeChecked()
   for (const title of ['Product Manager', 'Business Analyst']) {
     await page.getByRole('textbox', { name: 'New Target Role' }).fill(title)
     await page.getByRole('button', { name: 'Add role', exact: true }).click()

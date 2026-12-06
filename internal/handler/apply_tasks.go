@@ -86,6 +86,10 @@ func (h *BotHandlers) StartApplyTask(w http.ResponseWriter, r *http.Request) {
 	if req.TargetRoleID != "" {
 		var prefs domain.WorkPreferences
 		if err := h.svc.Config.Get(userID, "work_preferences", &prefs); err != nil {
+			if errors.Is(err, domain.ErrNotFound) {
+				notFound(w, "Target Role not found")
+				return
+			}
 			writeJSON(w, 500, map[string]string{"message": "could not read Target Roles"})
 			return
 		}

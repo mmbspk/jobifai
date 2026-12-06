@@ -13,7 +13,7 @@ Per-Target-Role default resumes and cover letters, with Trial/Starter/Pro caps o
 
 ## Verification
 
-- Race-enabled role tests cover all 12 policy combinations, independent missing slots, overrides/frozen versions, form capabilities, ownership/kind validation, upload rejection/conflicts, stale saves, concurrency, legacy limits/downgrade, reassignment and soft deletion.
+- Race-enabled role tests cover all 12 policy combinations, independent missing slots, overrides/frozen versions, form capabilities, ownership/kind validation, upload rejection/conflicts, stale saves, concurrency, legacy limits/downgrade, unset preference defaults, reassignment and soft deletion.
 - LinkedIn and SEEK tests materialize exact role resume/cover original bytes through the bot resolver and verify neither AI hook is called.
 - Retention verifies a role-selected PDF survives eviction and becomes eligible after detachment.
 - Frontend tests cover upload targeting, exact version selection, duplicate titles, caps, failure feedback, rename/reorder and pinning a role in AI Apply.
