@@ -157,10 +157,13 @@ func TestTargetRoleConcurrentAdditionAndLegacyMigration(t *testing.T) {
 	require.NoError(t, err)
 	p := rolePreferences(t, router, token)
 	require.Len(t, p.TargetRoles, 3)
+	require.Contains(t, p.TargetRoles[0].ID, "role-")
+	originalID := p.TargetRoles[0].ID
 	require.Equal(t, 2, p.TargetRoleLimit)
 	p.TargetRoles[0].Title = "Senior Coordinator"
 	require.Equal(t, 200, authPost(t, router, "/api/settings/preferences", token, p).Code)
 	p = rolePreferences(t, router, token)
+	require.Equal(t, originalID, p.TargetRoles[0].ID)
 	p.TargetRoles = p.TargetRoles[:1]
 	require.Equal(t, 200, authPost(t, router, "/api/settings/preferences", token, p).Code)
 	p = rolePreferences(t, router, token)

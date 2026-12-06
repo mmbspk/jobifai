@@ -162,11 +162,11 @@ func (h *BotHandlers) RunLogs(w http.ResponseWriter, r *http.Request) {
 func (h *BotHandlers) ReviewListPending(w http.ResponseWriter, r *http.Request) {
 	userID := auth.UserIDFromCtx(r.Context())
 	rows, err := h.svc.DB.QueryContext(r.Context(),
-		`SELECT job_id,company,role,COALESCE(location,''),platform,link,resume_path,cover_letter_path,
+		`SELECT jobs_pending_review.job_id,company,role,COALESCE(location,''),platform,link,resume_path,cover_letter_path,
 		        COALESCE(resume_content_version_id,''),COALESCE(cover_letter_content_version_id,''),COALESCE(document_refs_json,''),
 		        suitability_score,easy_apply,COALESCE(halal_verdict,''),created_at,
-        COALESCE(prepare_status,''),COALESCE(prepare_started_at,''),COALESCE(prepare_finished_at,'')
-		 FROM jobs_pending_review WHERE user_id = ? AND easy_apply = 1 AND NOT EXISTS (SELECT 1 FROM jobs_skipped s WHERE s.user_id=jobs_pending_review.user_id AND s.id=jobs_pending_review.job_id) ORDER BY created_at DESC`, userID)
+        COALESCE(prepare_status,''),COALESCE(prepare_started_at,''),COALESCE(prepare_finished_at,''),COALESCE(role_ref.role_id,''),COALESCE(role_ref.role_title,'')
+		 FROM jobs_pending_review LEFT JOIN application_target_roles role_ref ON role_ref.user_id = jobs_pending_review.user_id AND role_ref.job_id = jobs_pending_review.job_id WHERE jobs_pending_review.user_id = ? AND easy_apply = 1 AND NOT EXISTS (SELECT 1 FROM jobs_skipped s WHERE s.user_id=jobs_pending_review.user_id AND s.id=jobs_pending_review.job_id) ORDER BY created_at DESC`, userID)
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"message": err.Error()})
 		return
@@ -180,7 +180,7 @@ func (h *BotHandlers) ReviewListPending(w http.ResponseWriter, r *http.Request) 
 		if err := rows.Scan(&p.JobID, &p.Company, &p.Role, &p.Location, &p.Platform,
 			&p.Link, &p.ResumePath, &p.CoverLetterPath, &p.ResumeContentVersionID, &p.CoverLetterContentVersionID, &p.DocumentRefsJSON,
 			&p.SuitabilityScore, &p.EasyApply, &halalJSON, &createdStr,
-			&prepStatus, &prepStartedStr, &prepFinishedStr); err != nil {
+			&prepStatus, &prepStartedStr, &prepFinishedStr, &p.TargetRoleID, &p.TargetRoleTitle); err != nil {
 			log.Error().Err(err).Msg("review pending: scan row")
 			continue
 		}
@@ -200,7 +200,6 @@ func (h *BotHandlers) ReviewListPending(w http.ResponseWriter, r *http.Request) 
 		if t, err2 := parseTime(prepFinishedStr); err2 == nil && !t.IsZero() {
 			p.PrepareFinishedAt = &t
 		}
-		p.TargetRoleID, p.TargetRoleTitle = applicationRoleLabel(h.svc.DB, userID, p.JobID)
 		out = append(out, p)
 	}
 	if err := rows.Err(); err != nil {

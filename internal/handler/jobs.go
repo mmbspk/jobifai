@@ -65,13 +65,15 @@ func (h *JobHandlers) Applied(w http.ResponseWriter, r *http.Request) {
 	             COALESCE(ja.resume_content_version_id,''), COALESCE(ja.cover_letter_content_version_id,''),
 	             COALESCE(ja.suitability_score,0), ja.applied_at,
 	             CASE WHEN ra.evicted_at IS NOT NULL AND ra.evicted_at != '' THEN 1 ELSE 0 END,
-	             CASE WHEN ca.evicted_at IS NOT NULL AND ca.evicted_at != '' THEN 1 ELSE 0 END
+	             CASE WHEN ca.evicted_at IS NOT NULL AND ca.evicted_at != '' THEN 1 ELSE 0 END,
+             COALESCE(role_ref.role_id,''), COALESCE(role_ref.role_title,'')
 	      FROM jobs_applied ja
 	      LEFT JOIN document_version_artifact_refs rvr ON rvr.content_version_id = ja.resume_content_version_id
 	      LEFT JOIN document_render_artifacts ra ON ra.id = rvr.artifact_id
 	      LEFT JOIN document_version_artifact_refs cvr ON cvr.content_version_id = ja.cover_letter_content_version_id
 	      LEFT JOIN document_render_artifacts ca ON ca.id = cvr.artifact_id
-	      WHERE ja.user_id = ?`
+	      LEFT JOIN application_target_roles role_ref ON role_ref.user_id = ja.user_id AND role_ref.job_id = ja.id
+      WHERE ja.user_id = ?`
 	args := []any{userID}
 	if platform != "" {
 		q += " AND ja.platform = ?"
@@ -98,14 +100,13 @@ func (h *JobHandlers) Applied(w http.ResponseWriter, r *http.Request) {
 		if err := rows.Scan(&j.ID, &j.Platform, &j.Company, &j.Role, &j.Location,
 			&j.Link, &j.ResumePath, &j.CoverLetterPath,
 			&j.ResumeContentVersionID, &j.CoverLetterContentVersionID,
-			&j.SuitabilityScore, &appliedStr, &resumeEvicted, &coverEvicted); err != nil {
+			&j.SuitabilityScore, &appliedStr, &resumeEvicted, &coverEvicted, &j.TargetRoleID, &j.TargetRoleTitle); err != nil {
 			log.Error().Err(err).Msg("applied jobs: scan row")
 			continue
 		}
 		j.AppliedAt = logParseTime(appliedStr, "applied_at")
 		j.ResumeArtifactEvicted = resumeEvicted != 0
 		j.CoverLetterArtifactEvicted = coverEvicted != 0
-		j.TargetRoleID, j.TargetRoleTitle = applicationRoleLabel(h.svc.DB, userID, j.ID)
 		out = append(out, j)
 	}
 	if err := rows.Err(); err != nil {
@@ -234,9 +235,10 @@ func (h *JobHandlers) Skipped(w http.ResponseWriter, r *http.Request) {
 	todayOnly := r.URL.Query().Get("today") == "true"
 
 	q := `SELECT id,platform,company,role,COALESCE(location,''),link,skip_reason,
-	             CASE WHEN suitability_score = 0 AND skip_reason NOT LIKE 'score 0 < %' THEN NULL ELSE suitability_score END,COALESCE(suitability_reasoning,''),halal_verdict,viewed_at
+	             CASE WHEN suitability_score = 0 AND skip_reason NOT LIKE 'score 0 < %' THEN NULL ELSE suitability_score END,COALESCE(suitability_reasoning,''),halal_verdict,viewed_at,COALESCE(role_ref.role_id,''),COALESCE(role_ref.role_title,'')
 	      FROM jobs_skipped
-	      WHERE user_id = ? AND skip_reason NOT LIKE 'easy apply:%' AND skip_reason NOT LIKE 'seek apply:%' AND skip_reason NOT LIKE 'quick apply:%'`
+	      LEFT JOIN application_target_roles role_ref ON role_ref.user_id = jobs_skipped.user_id AND role_ref.job_id = jobs_skipped.id
+	      WHERE jobs_skipped.user_id = ? AND skip_reason NOT LIKE 'easy apply:%' AND skip_reason NOT LIKE 'seek apply:%' AND skip_reason NOT LIKE 'quick apply:%'`
 	args := []any{userID}
 	if reason != "" {
 		q += " AND skip_reason LIKE ?"
@@ -262,7 +264,7 @@ func (h *JobHandlers) Skipped(w http.ResponseWriter, r *http.Request) {
 		var halalRaw []byte
 		if err := rows.Scan(&j.ID, &j.Platform, &j.Company, &j.Role, &j.Location,
 			&j.Link, &j.SkipReason, &j.SuitabilityScore, &j.SuitabilityReasoning,
-			&halalRaw, &viewedStr); err != nil {
+			&halalRaw, &viewedStr, &j.TargetRoleID, &j.TargetRoleTitle); err != nil {
 			log.Error().Err(err).Msg("skipped jobs: scan row")
 			continue
 		}
@@ -273,7 +275,6 @@ func (h *JobHandlers) Skipped(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		j.ViewedAt = logParseTime(viewedStr, "viewed_at")
-		j.TargetRoleID, j.TargetRoleTitle = applicationRoleLabel(h.svc.DB, userID, j.ID)
 		out = append(out, j)
 	}
 	if err := rows.Err(); err != nil {
@@ -291,9 +292,10 @@ func (h *JobHandlers) CannotApply(w http.ResponseWriter, r *http.Request) {
 	platform := r.URL.Query().Get("platform")
 
 	q := `SELECT id,platform,company,role,COALESCE(location,''),link,skip_reason,
-	             CASE WHEN suitability_score = 0 AND skip_reason NOT LIKE 'score 0 < %' THEN NULL ELSE suitability_score END,COALESCE(suitability_reasoning,''),halal_verdict,viewed_at
+	             CASE WHEN suitability_score = 0 AND skip_reason NOT LIKE 'score 0 < %' THEN NULL ELSE suitability_score END,COALESCE(suitability_reasoning,''),halal_verdict,viewed_at,COALESCE(role_ref.role_id,''),COALESCE(role_ref.role_title,'')
 	      FROM jobs_skipped
-	      WHERE user_id = ? AND (skip_reason LIKE 'easy apply:%' OR skip_reason LIKE 'seek apply:%' OR skip_reason LIKE 'quick apply:%')`
+	      LEFT JOIN application_target_roles role_ref ON role_ref.user_id = jobs_skipped.user_id AND role_ref.job_id = jobs_skipped.id
+	      WHERE jobs_skipped.user_id = ? AND (skip_reason LIKE 'easy apply:%' OR skip_reason LIKE 'seek apply:%' OR skip_reason LIKE 'quick apply:%')`
 	args := []any{userID}
 	if platform != "" {
 		q += " AND platform = ?"
@@ -316,7 +318,7 @@ func (h *JobHandlers) CannotApply(w http.ResponseWriter, r *http.Request) {
 		var halalRaw []byte
 		if err := rows.Scan(&j.ID, &j.Platform, &j.Company, &j.Role, &j.Location,
 			&j.Link, &j.SkipReason, &j.SuitabilityScore, &j.SuitabilityReasoning,
-			&halalRaw, &viewedStr); err != nil {
+			&halalRaw, &viewedStr, &j.TargetRoleID, &j.TargetRoleTitle); err != nil {
 			log.Error().Err(err).Msg("cannot-apply jobs: scan row")
 			continue
 		}
@@ -327,7 +329,6 @@ func (h *JobHandlers) CannotApply(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		j.ViewedAt, _ = parseTime(viewedStr)
-		j.TargetRoleID, j.TargetRoleTitle = applicationRoleLabel(h.svc.DB, userID, j.ID)
 		out = append(out, j)
 	}
 	if err := rows.Err(); err != nil {
@@ -606,12 +607,13 @@ func (h *JobHandlers) TopMatches(w http.ResponseWriter, r *http.Request) {
 	}
 	filter := `suitability_score >= ? AND ` + sqlVerifiedManualListing
 
-	q := `SELECT job_id,company,role,COALESCE(location,''),platform,COALESCE(link,''),
+	q := `SELECT jobs_pending_review.job_id,company,role,COALESCE(location,''),platform,COALESCE(link,''),
 	             COALESCE(resume_path,''),COALESCE(cover_letter_path,''),
 	             suitability_score,COALESCE(suitability_reasoning,''),COALESCE(due_date,''),COALESCE(posted_date,''),
-	             easy_apply,COALESCE(halal_verdict,''),created_at,COALESCE(document_refs_json,'')
+	             easy_apply,COALESCE(halal_verdict,''),created_at,COALESCE(document_refs_json,''),COALESCE(role_ref.role_id,''),COALESCE(role_ref.role_title,'')
 	      FROM jobs_pending_review
-	      WHERE user_id = ? AND (` + filter + `) AND easy_apply = 0
+	      LEFT JOIN application_target_roles role_ref ON role_ref.user_id = jobs_pending_review.user_id AND role_ref.job_id = jobs_pending_review.job_id
+	      WHERE jobs_pending_review.user_id = ? AND (` + filter + `) AND easy_apply = 0
 	      AND NOT EXISTS (SELECT 1 FROM jobs_skipped s WHERE s.user_id=jobs_pending_review.user_id AND s.id=jobs_pending_review.job_id)
 	      ORDER BY suitability_score DESC, created_at DESC
 	      LIMIT ? OFFSET ?`
@@ -632,7 +634,7 @@ func (h *JobHandlers) TopMatches(w http.ResponseWriter, r *http.Request) {
 			&p.JobID, &p.Company, &p.Role, &p.Location, &p.Platform, &p.Link,
 			&p.ResumePath, &p.CoverLetterPath,
 			&p.SuitabilityScore, &p.SuitabilityReasoning, &p.DueDate, &p.PostedDate,
-			&p.EasyApply, &halalJSON, &createdStr, &p.DocumentRefsJSON,
+			&p.EasyApply, &halalJSON, &createdStr, &p.DocumentRefsJSON, &p.TargetRoleID, &p.TargetRoleTitle,
 		); err != nil {
 			log.Error().Err(err).Msg("top matches: scan row")
 			continue
@@ -644,7 +646,6 @@ func (h *JobHandlers) TopMatches(w http.ResponseWriter, r *http.Request) {
 				p.HalalVerdict = &hv
 			}
 		}
-		p.TargetRoleID, p.TargetRoleTitle = applicationRoleLabel(h.svc.DB, userID, p.JobID)
 		out = append(out, p)
 	}
 	if err := rows.Err(); err != nil {

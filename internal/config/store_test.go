@@ -1,6 +1,7 @@
 package config_test
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"path/filepath"
@@ -92,4 +93,20 @@ func TestStore_TargetRoles_OmittedLegacyVersusExplicitEmpty(t *testing.T) {
 	var cleared domain.WorkPreferences
 	require.NoError(t, s.Get("user-roles", "work_preferences", &cleared))
 	require.Empty(t, cleared.TargetRoles)
+}
+
+func TestStore_GetContextCancellationAndMissingTransaction(t *testing.T) {
+	db := newTestDB(t)
+	s := config.NewStore(db)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	var prefs domain.WorkPreferences
+	require.ErrorIs(t, s.GetContext(ctx, "user", "work_preferences", &prefs), context.Canceled)
+
+	tx, err := db.BeginTx(t.Context(), nil)
+	require.NoError(t, err)
+	defer func() { _ = tx.Rollback() }()
+	err = s.GetTx(t.Context(), tx, "user", "work_preferences", &prefs)
+	require.ErrorIs(t, err, config.ErrNotFound)
+	require.ErrorIs(t, err, domain.ErrNotFound)
 }

@@ -74,7 +74,8 @@ const DEFAULT: WorkPreferences = {
 
 function normalizePrefs(p: WorkPreferences): WorkPreferences {
   const dateKey = pickDateFilter(p.date_filters)
-  const withDate = { ...p, date_filters: dateFilterRecord(dateKey), target_roles: p.target_roles ?? (p.positions ?? []).map(title => ({ id: title, title })), target_role_limit: p.target_role_limit ?? 2 }
+  // The server supplies stable IDs, including for migrated legacy positions.
+  const withDate = { ...p, date_filters: dateFilterRecord(dateKey), target_roles: p.target_roles ?? [], target_role_limit: p.target_role_limit ?? 2 }
   if (withDate.search_targets?.length) return withDate
   if (withDate.locations?.length) {
     return {

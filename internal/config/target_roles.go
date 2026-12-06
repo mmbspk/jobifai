@@ -36,10 +36,10 @@ func roleMembership(ctx context.Context, q interface {
 	return plan, limit, nil
 }
 
-func (s *Store) decoratePreferences(userID string, p *domain.WorkPreferences) error {
+func (s *Store) decoratePreferences(ctx context.Context, userID string, p *domain.WorkPreferences) error {
 	p.NormalizeTargetRoles()
 	p.TargetRolesRevision = domain.TargetRolesRevision(p.TargetRoles)
-	plan, limit, err := roleMembership(context.Background(), s.db, userID)
+	plan, limit, err := roleMembership(ctx, s.db, userID)
 	p.TargetRolePlan, p.TargetRoleLimit = plan, limit
 	return err
 }

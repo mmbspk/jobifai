@@ -359,7 +359,7 @@ func (h *SettingsHandlers) GeneralSet(w http.ResponseWriter, r *http.Request) {
 func (h *SettingsHandlers) PreferencesGet(w http.ResponseWriter, r *http.Request) {
 	userID := auth.UserIDFromCtx(r.Context())
 	var p domain.WorkPreferences
-	if err := h.svc.Config.Get(userID, keyWorkPreferences, &p); errors.Is(err, domain.ErrNotFound) {
+	if err := config.GetContext(r.Context(), h.svc.Config, userID, keyWorkPreferences, &p); errors.Is(err, domain.ErrNotFound) {
 		writeJSON(w, http.StatusOK, p)
 		return
 	} else if err != nil {

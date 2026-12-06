@@ -95,9 +95,3 @@ func (h *BotHandlers) ReviewTargetRoleSet(w http.ResponseWriter, r *http.Request
 	}
 	okMsg(w, "Target Role saved — prepare documents again")
 }
-
-func applicationRoleLabel(db *sql.DB, userID, jobID string) (string, string) {
-	var id, title string
-	_ = db.QueryRow("SELECT role_id,role_title FROM application_target_roles WHERE user_id=? AND job_id=?", userID, jobID).Scan(&id, &title)
-	return id, title
-}

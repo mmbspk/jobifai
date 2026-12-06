@@ -15,6 +15,7 @@ import (
 	"github.com/rs/zerolog/log"
 	"github.com/user/jobifai/internal/auth"
 	"github.com/user/jobifai/internal/bot"
+	"github.com/user/jobifai/internal/config"
 	"github.com/user/jobifai/internal/domain"
 )
 
@@ -85,7 +86,7 @@ func (h *BotHandlers) StartApplyTask(w http.ResponseWriter, r *http.Request) {
 	userID := auth.UserIDFromCtx(r.Context())
 	if req.TargetRoleID != "" {
 		var prefs domain.WorkPreferences
-		if err := h.svc.Config.Get(userID, "work_preferences", &prefs); err != nil {
+		if err := config.GetContext(r.Context(), h.svc.Config, userID, "work_preferences", &prefs); err != nil {
 			if errors.Is(err, domain.ErrNotFound) {
 				notFound(w, "Target Role not found")
 				return

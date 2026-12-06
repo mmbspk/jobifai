@@ -2,6 +2,7 @@ package bot
 
 import (
 	"context"
+	"fmt"
 	"github.com/user/jobifai/internal/domain"
 )
 
@@ -37,5 +38,5 @@ func (b *Bot) captureExplicitTargetRole(ctx context.Context, jobID string) error
 			return err
 		}
 	}
-	return domain.ErrNotFound
+	return fmt.Errorf("selected Target Role is no longer available; choose another role: %w", domain.ErrNotFound)
 }

@@ -76,3 +76,10 @@ func TestTargetRoleUploadPayloadOnBothPlatforms(t *testing.T) {
 		})
 	}
 }
+
+func TestTargetRoleExplicitMissingRetainsNotFoundCause(t *testing.T) {
+	b := &Bot{cfg: Config{Preferences: domain.WorkPreferences{TargetRoles: []domain.TargetRole{{ID: "current", Title: "Coordinator"}}}}}
+	err := b.captureExplicitTargetRole(domain.WithTargetRole(t.Context(), "removed"), "job")
+	require.ErrorIs(t, err, domain.ErrNotFound)
+	require.Contains(t, err.Error(), "selected Target Role is no longer available")
+}
