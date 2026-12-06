@@ -67,3 +67,29 @@ func TestStore_UserIsolation(t *testing.T) {
 	assert.Equal(t, "value-a", a)
 	assert.Equal(t, "value-b", b)
 }
+
+func TestStore_TargetRoles_OmittedLegacyVersusExplicitEmpty(t *testing.T) {
+	s := config.NewStore(newTestDB(t))
+	require.NoError(t, s.Set("user-roles", "work_preferences", domain.WorkPreferences{Positions: []string{"Coordinator"}}))
+
+	// A legacy client sends positions and no role revision. It must remain usable.
+	require.NoError(t, s.Set("user-roles", "work_preferences", domain.WorkPreferences{
+		Positions: []string{"Coordinator"}, CompanyBlacklist: []string{"Legacy company"},
+	}))
+	var current domain.WorkPreferences
+	require.NoError(t, s.Get("user-roles", "work_preferences", &current))
+	require.Len(t, current.TargetRoles, 1)
+	require.Equal(t, []string{"Legacy company"}, current.CompanyBlacklist)
+
+	// An explicit empty role collection is an intentional deletion and needs the
+	// current revision, even though len(target_roles) is zero.
+	request := domain.WorkPreferences{TargetRoles: []domain.TargetRole{}, TargetRolesRevision: "stale"}
+	require.ErrorIs(t, s.Set("user-roles", "work_preferences", request), config.ErrTargetRoleConflict)
+	require.NoError(t, s.Get("user-roles", "work_preferences", &current))
+	require.Len(t, current.TargetRoles, 1)
+	request.TargetRolesRevision = current.TargetRolesRevision
+	require.NoError(t, s.Set("user-roles", "work_preferences", request))
+	var cleared domain.WorkPreferences
+	require.NoError(t, s.Get("user-roles", "work_preferences", &cleared))
+	require.Empty(t, cleared.TargetRoles)
+}

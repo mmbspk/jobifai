@@ -60,9 +60,6 @@ func (s *Store) savePreferencesTx(ctx context.Context, tx *sql.Tx, userID string
 		return err
 	}
 	current.NormalizeTargetRoles()
-	if p.TargetRoles != nil && len(current.TargetRoles) > 0 && p.TargetRolesRevision != domain.TargetRolesRevision(current.TargetRoles) {
-		return ErrTargetRoleConflict
-	}
 	if p.TargetRoles == nil {
 		// Legacy callers edit positions. Preserve document choices for unchanged titles.
 		p.NormalizeTargetRoles()
@@ -74,6 +71,8 @@ func (s *Store) savePreferencesTx(ctx context.Context, tx *sql.Tx, userID string
 				}
 			}
 		}
+	} else if len(current.TargetRoles) > 0 && p.TargetRolesRevision != domain.TargetRolesRevision(current.TargetRoles) {
+		return ErrTargetRoleConflict
 	}
 	ids, titles := map[string]bool{}, map[string]bool{}
 	previous := map[string]domain.TargetRole{}
