@@ -77,7 +77,7 @@ export function PlanCard({
 
       {!compact && (
         <ul className="mt-6 space-y-3">
-          {[`${plan.target_role_limit ?? ({ trial: 2, starter: 5, pro: 10 }[plan.id])} target roles with individual documents`, ...featureCopy].map(feature => (
+          {[`${plan.target_role_limit ?? ({ trial: 2, starter: 5, pro: 10 }[plan.id]) ?? 0} target roles with individual documents`, ...featureCopy].map(feature => (
             <li key={feature} className="flex gap-2.5 text-sm text-[var(--color-text-muted)]">
               <Check size={16} className="mt-0.5 shrink-0 text-[var(--color-accent)]" />
               <span>{feature}</span>
