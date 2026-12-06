@@ -1,6 +1,12 @@
 package documents
 
-import "context"
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"github.com/user/jobifai/internal/domain"
+)
 
 // DeleteDocument removes a document from the user's saved library. Immutable
 // versions remain addressable for application history and frozen review packs.
@@ -34,6 +40,51 @@ func (s *Store) DeleteDocument(ctx context.Context, userID, documentID string) e
 		(SELECT id FROM document_content_versions WHERE document_id = ? AND user_id = ?)`, userID, documentID, userID)
 	if err != nil {
 		return err
+	}
+	var raw string
+	if err := tx.QueryRowContext(ctx, "SELECT value FROM settings WHERE user_id=? AND key='work_preferences'", userID).Scan(&raw); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	if raw != "" {
+		var prefs domain.WorkPreferences
+		if err := json.Unmarshal([]byte(raw), &prefs); err != nil {
+			return err
+		}
+		prefs.NormalizeTargetRoles()
+		rows, err := tx.QueryContext(ctx, "SELECT id FROM document_content_versions WHERE document_id=? AND user_id=?", documentID, userID)
+		if err != nil {
+			return err
+		}
+		ids := map[string]bool{}
+		for rows.Next() {
+			var id string
+			if err := rows.Scan(&id); err != nil {
+				_ = rows.Close()
+				return err
+			}
+			ids[id] = true
+		}
+		if err := rows.Err(); err != nil {
+			_ = rows.Close()
+			return err
+		}
+		_ = rows.Close()
+		for i := range prefs.TargetRoles {
+			role := &prefs.TargetRoles[i]
+			if ids[role.ResumeVersionID] {
+				role.ResumeVersionID = ""
+			}
+			if ids[role.CoverVersionID] {
+				role.CoverVersionID = ""
+			}
+		}
+		updated, err := json.Marshal(prefs)
+		if err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, "UPDATE settings SET value=? WHERE user_id=? AND key='work_preferences'", string(updated), userID); err != nil {
+			return err
+		}
 	}
 	return tx.Commit()
 }

@@ -66,7 +66,7 @@ func (b *Bot) effectiveResumeVersionID(def documents.DefaultsView) string {
 	return def.ResumeVersionID
 }
 
-func (b *Bot) resolveApplicationDocs(overrides documents.ApplicationDocumentOverrides, caps documents.FormDocumentCapabilities) documents.ResolveResult {
+func (b *Bot) resolveApplicationDocs(overrides documents.ApplicationDocumentOverrides, caps documents.FormDocumentCapabilities, jobIDs ...string) documents.ResolveResult {
 	var r documents.Resolver
 	policies := b.policies()
 	def := documents.DefaultsView{}
@@ -75,10 +75,19 @@ func (b *Bot) resolveApplicationDocs(overrides documents.ApplicationDocumentOver
 			def = list.Defaults
 		}
 	}
+	var role *domain.TargetRole
+	if len(jobIDs) > 0 && b.cfg.Documents != nil {
+		var err error
+		role, err = b.cfg.Documents.ApplicationTargetRole(context.Background(), b.cfg.UserID, jobIDs[0])
+		if err != nil {
+			return documents.ResolveResult{Hold: true, HoldReason: "could not load Target Role documents"}
+		}
+	}
 	hasProfile := b.currentProfile() != nil
 	hasResumeDefault := b.effectiveResumeVersionID(def) != "" || def.ResumeVersionID != ""
 	hasCoverDefault := def.CoverLetterVersionID != ""
 	return r.Resolve(documents.ResolveInput{
+		TargetRole:               role,
 		Policies:                 policies,
 		Defaults:                 def,
 		EffectiveResumeVersionID: b.effectiveResumeVersionID(def),
@@ -159,7 +168,7 @@ func (l *lazyDocGen) materializeWithPolicies() {
 		l.holdReason = ""
 	}
 	overrides := l.applicationDocumentOverrides()
-	res := l.b.resolveApplicationDocs(overrides, l.formCaps)
+	res := l.b.resolveApplicationDocs(overrides, l.formCaps, l.job.ID)
 	if res.Hold {
 		l.holdReason = res.HoldReason
 		l.pack = documents.PackFromPrepared(l.holdReason, res.Resume, res.Cover, "", "")

@@ -596,6 +596,82 @@ paths:
         "200":
           $ref: "#/components/responses/OkResponse"
 
+  /api/settings/preferences/roles/{role_id}/documents:
+    parameters:
+      - { name: role_id, in: path, required: true, schema: { type: string } }
+    put:
+      operationId: settingsRoleDocumentSet
+      tags: [settings]
+      summary: Attach or remove one immutable version for a Target Role
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [kind, content_version_id]
+              properties:
+                kind: { type: string, enum: [resume, cover_letter] }
+                content_version_id: { type: string, description: Empty removes the attachment }
+                expected_version_id: { type: string, description: Previous attachment; empty means none }
+      responses:
+        "200": { $ref: "#/components/responses/OkResponse" }
+        "404": { description: Role or active version not found }
+        "409": { description: Attachment changed since read }
+        "422": { description: Wrong document kind or unsuitable reusable cover }
+
+  /api/settings/preferences/roles/{role_id}/upload:
+    parameters:
+      - { name: role_id, in: path, required: true, schema: { type: string } }
+    post:
+      operationId: settingsRoleDocumentUpload
+      tags: [settings]
+      summary: Upload and attach original resume or reusable cover bytes
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [kind, file]
+              properties:
+                kind: { type: string, enum: [resume, cover_letter] }
+                file: { type: string, format: binary, description: PDF, DOCX or text; maximum 16 MiB }
+                expected_version_id: { type: string }
+      responses:
+        "201":
+          description: Exact original saved and attached to the role
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  content_version_id: { type: string }
+        "400": { description: Missing, oversized or unsupported upload }
+        "404": { description: Role not found }
+        "409": { description: Uploaded to Documents but role attachment changed }
+        "422": { description: Cover is not readable reusable prose }
+
+  /api/bot/review/{job_id}/target-role:
+    parameters:
+      - { name: job_id, in: path, required: true, schema: { type: string } }
+    put:
+      operationId: botReviewTargetRoleSet
+      tags: [bot]
+      summary: Explicitly reassign a pending application to a Target Role
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                target_role_id: { type: string, description: Empty restores existing defaults }
+      responses:
+        "200": { $ref: "#/components/responses/OkResponse" }
+        "404": { description: Pending application or Target Role not found }
+        "409": { description: Preparation or submission already claimed }
+
   /api/settings/secrets:
     get:
       operationId: settingsSecretsGet
@@ -1294,9 +1370,24 @@ components:
         hybrid: { type: boolean }
         onsite: { type: boolean }
 
+    TargetRole:
+      type: object
+      required: [id, title]
+      properties:
+        id: { type: string, description: Stable identity preserved across rename and reorder }
+        title: { type: string, maxLength: 120 }
+        resume_version_id: { type: string, readOnly: true }
+        cover_version_id: { type: string, readOnly: true }
+
     WorkPreferences:
       type: object
       properties:
+        target_roles:
+          type: array
+          items: { $ref: "#/components/schemas/TargetRole" }
+        target_roles_revision: { type: string, description: Last-read role revision required when updating existing roles }
+        target_role_limit: { type: integer, readOnly: true }
+        target_role_plan: { type: string, readOnly: true }
         remote: { type: boolean }
         hybrid: { type: boolean }
         onsite: { type: boolean }

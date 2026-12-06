@@ -155,7 +155,9 @@ func buildProtectionIndex(ctx context.Context, db DB, userID string, retainLates
 	_ = approved.Close()
 
 	defRows, err := db.QueryContext(ctx, `
-		SELECT ud.content_version_id FROM user_document_defaults ud WHERE ud.user_id = ?`, userID)
+		SELECT content_version_id FROM user_document_defaults WHERE user_id = ?
+ UNION SELECT json_extract(role.value,'$.resume_version_id') FROM settings,json_each(settings.value,'$.target_roles') role WHERE settings.user_id=? AND settings.key='work_preferences' AND json_extract(role.value,'$.resume_version_id') IS NOT NULL
+ UNION SELECT json_extract(role.value,'$.cover_version_id') FROM settings,json_each(settings.value,'$.target_roles') role WHERE settings.user_id=? AND settings.key='work_preferences' AND json_extract(role.value,'$.cover_version_id') IS NOT NULL`, userID, userID, userID)
 	if err != nil {
 		return out, err
 	}

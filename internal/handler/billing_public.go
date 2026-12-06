@@ -10,14 +10,15 @@ import (
 )
 
 type publicPlan struct {
-	ID          string `json:"id"`
-	Name        string `json:"name"`
-	Credits     int    `json:"credits"`
-	TrialDays   int    `json:"trial_days,omitempty"`
-	UnitAmount  *int64 `json:"unit_amount,omitempty"`
-	Currency    string `json:"currency,omitempty"`
-	Interval    string `json:"interval,omitempty"`
-	Configured  bool   `json:"configured"`
+	TargetRoleLimit int    `json:"target_role_limit"`
+	ID              string `json:"id"`
+	Name            string `json:"name"`
+	Credits         int    `json:"credits"`
+	TrialDays       int    `json:"trial_days,omitempty"`
+	UnitAmount      *int64 `json:"unit_amount,omitempty"`
+	Currency        string `json:"currency,omitempty"`
+	Interval        string `json:"interval,omitempty"`
+	Configured      bool   `json:"configured"`
 }
 
 type publicPlansResponse struct {
@@ -33,12 +34,13 @@ func (h *BillingHandlers) PublicPlans(w http.ResponseWriter, r *http.Request) {
 	def := h.svc.Quota.LoadDefaults()
 	plans := []publicPlan{
 		{
-			ID:         domain.QuotaPlanTrial,
-			Name:       "Trial",
-			Credits:    def.TrialCredits,
-			TrialDays:  def.TrialDays,
-			UnitAmount: int64Ptr(0),
-			Configured: true,
+			ID:              domain.QuotaPlanTrial,
+			TargetRoleLimit: domain.TargetRoleLimit(domain.QuotaPlanTrial),
+			Name:            "Trial",
+			Credits:         def.TrialCredits,
+			TrialDays:       def.TrialDays,
+			UnitAmount:      int64Ptr(0),
+			Configured:      true,
 		},
 		buildPaidPublicPlan(domain.QuotaPlanStarter, "Starter", def.StarterCreditsMonthly, def.StripePriceStarter),
 		buildPaidPublicPlan(domain.QuotaPlanPro, "Pro", def.ProCreditsMonthly, def.StripePricePro),
@@ -49,10 +51,11 @@ func (h *BillingHandlers) PublicPlans(w http.ResponseWriter, r *http.Request) {
 
 func buildPaidPublicPlan(id, name string, credits int, stripePriceID string) publicPlan {
 	out := publicPlan{
-		ID:         id,
-		Name:       name,
-		Credits:    credits,
-		Configured: stripePriceID != "",
+		ID:              id,
+		TargetRoleLimit: domain.TargetRoleLimit(id),
+		Name:            name,
+		Credits:         credits,
+		Configured:      stripePriceID != "",
 	}
 	if stripePriceID == "" || !stripeEnabled() {
 		return out

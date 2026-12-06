@@ -28,14 +28,14 @@ func (s ApplicationDocumentSelection) Overrides(frozen bool) ApplicationDocument
 
 // ReviewDocumentChoice is one selectable version in the review picker.
 type ReviewDocumentChoice struct {
-	VersionID     string `json:"version_id"`
-	DocumentID    string `json:"document_id"`
-	Kind          string `json:"kind"`
-	Title         string `json:"title"`
-	Source        string `json:"source,omitempty"`
-	IsOriginal    bool   `json:"is_original,omitempty"`
-	HasPDF        bool   `json:"has_pdf"`
-	Reconstructible bool `json:"reconstructible,omitempty"`
+	VersionID       string `json:"version_id"`
+	DocumentID      string `json:"document_id"`
+	Kind            string `json:"kind"`
+	Title           string `json:"title"`
+	Source          string `json:"source,omitempty"`
+	IsOriginal      bool   `json:"is_original,omitempty"`
+	HasPDF          bool   `json:"has_pdf"`
+	Reconstructible bool   `json:"reconstructible,omitempty"`
 }
 
 // ReviewDocumentOptions lists eligible versions grouped by kind.
@@ -46,16 +46,16 @@ type ReviewDocumentOptions struct {
 
 // ReviewDocumentAction describes how one kind will be resolved.
 type ReviewDocumentAction struct {
-	Kind              string  `json:"kind"`
-	Mode              string  `json:"mode,omitempty"`
-	Action            string  `json:"action"` // policy | reuse | render | tailor | generate | site | skip | hold | unknown
-	UsesAI            bool    `json:"uses_ai"`
-	CreditsEstimate   *int64  `json:"credits_estimate,omitempty"` // nil when unknown; 0 for reuse/render
+	Kind            string `json:"kind"`
+	Mode            string `json:"mode,omitempty"`
+	Action          string `json:"action"` // policy | reuse | render | tailor | generate | site | skip | hold | unknown
+	UsesAI          bool   `json:"uses_ai"`
+	CreditsEstimate *int64 `json:"credits_estimate,omitempty"` // nil when unknown; 0 for reuse/render
 	// CreditBreakdown splits CreditsEstimate into AI and compute components.
 	// Present whenever CreditsEstimate is non-nil.
-	CreditBreakdown   *CreditBreakdown `json:"credit_breakdown,omitempty"`
-	HoldReason        string  `json:"hold_reason,omitempty"`
-	VersionID         string  `json:"version_id,omitempty"`
+	CreditBreakdown *CreditBreakdown `json:"credit_breakdown,omitempty"`
+	HoldReason      string           `json:"hold_reason,omitempty"`
+	VersionID       string           `json:"version_id,omitempty"`
 }
 
 // CreditBreakdown splits a credit estimate into AI and compute (document render) components.
@@ -66,16 +66,17 @@ type CreditBreakdown struct {
 
 // ReviewDocumentPreflight is shown before/after prepare in Review.
 type ReviewDocumentPreflight struct {
-	Policies           domain.DocumentPolicies      `json:"policies"`
-	Fallbacks          domain.DocumentFallbackPolicy `json:"fallbacks"`
-	Selection          ApplicationDocumentSelection `json:"selection"`
-	Capabilities       FormDocumentCapabilities     `json:"capabilities"`
-	CapabilitiesKnown  bool                         `json:"capabilities_known"`
-	Prepared           bool                         `json:"prepared"`
-	Resume             ReviewDocumentAction         `json:"resume"`
-	Cover              ReviewDocumentAction         `json:"cover"`
-	BlockingReasons    []string                     `json:"blocking_reasons,omitempty"`
-	PackHoldReason     string                       `json:"pack_hold_reason,omitempty"`
+	TargetRole        *domain.TargetRole            `json:"target_role,omitempty"`
+	Policies          domain.DocumentPolicies       `json:"policies"`
+	Fallbacks         domain.DocumentFallbackPolicy `json:"fallbacks"`
+	Selection         ApplicationDocumentSelection  `json:"selection"`
+	Capabilities      FormDocumentCapabilities      `json:"capabilities"`
+	CapabilitiesKnown bool                          `json:"capabilities_known"`
+	Prepared          bool                          `json:"prepared"`
+	Resume            ReviewDocumentAction          `json:"resume"`
+	Cover             ReviewDocumentAction          `json:"cover"`
+	BlockingReasons   []string                      `json:"blocking_reasons,omitempty"`
+	PackHoldReason    string                        `json:"pack_hold_reason,omitempty"`
 }
 
 var ErrReviewVersionForbidden = errors.New("document version not found")
@@ -253,6 +254,7 @@ func PackAfterSelectionChange(sel ApplicationDocumentSelection) ApplicationDocum
 
 // ResolveReviewInput is the data needed to preview review document actions.
 type ResolveReviewInput struct {
+	TargetRole               *domain.TargetRole
 	Policies                 domain.DocumentPolicies
 	Defaults                 DefaultsView
 	EffectiveResumeVersionID string
@@ -272,6 +274,7 @@ type ResolveReviewInput struct {
 func ResolveReviewPreflight(in ResolveReviewInput) (ReviewDocumentPreflight, ResolveResult) {
 	var r Resolver
 	res := r.Resolve(ResolveInput{
+		TargetRole:               in.TargetRole,
 		Policies:                 in.Policies,
 		Defaults:                 in.Defaults,
 		EffectiveResumeVersionID: in.EffectiveResumeVersionID,
@@ -282,5 +285,6 @@ func ResolveReviewPreflight(in ResolveReviewInput) (ReviewDocumentPreflight, Res
 		DefaultCoverExists:       in.DefaultCoverExists,
 	})
 	pf := BuildReviewPreflight(in.Policies, in.Selection, in.Caps, in.Pack, res, in.CreditEstimator, in.RenderCredits)
+	pf.TargetRole = in.TargetRole
 	return pf, res
 }

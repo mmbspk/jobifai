@@ -55,3 +55,18 @@ func ValidateCoverContent(body string) error {
 	}
 	return nil
 }
+
+// ValidateReusableCover rejects unresolved template placeholders in reusable
+// defaults. Imported prose is checked without rewriting its original bytes.
+func ValidateReusableCover(body string) error {
+	if err := ValidateCoverContent(body); err != nil {
+		return err
+	}
+	lower := strings.ToLower(body)
+	for _, marker := range []string{"[company", "[employer", "[your", "[insert", "{{", "<company", "company name", "employer name"} {
+		if strings.Contains(lower, marker) {
+			return errors.New("use a reusable cover letter without employer placeholders")
+		}
+	}
+	return nil
+}

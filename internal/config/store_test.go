@@ -1,6 +1,7 @@
 package config_test
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"path/filepath"
@@ -66,4 +67,46 @@ func TestStore_UserIsolation(t *testing.T) {
 	require.NoError(t, s.Get("user-b", "key", &b))
 	assert.Equal(t, "value-a", a)
 	assert.Equal(t, "value-b", b)
+}
+
+func TestStore_TargetRoles_OmittedLegacyVersusExplicitEmpty(t *testing.T) {
+	s := config.NewStore(newTestDB(t))
+	require.NoError(t, s.Set("user-roles", "work_preferences", domain.WorkPreferences{Positions: []string{"Coordinator"}}))
+
+	// A legacy client sends positions and no role revision. It must remain usable.
+	require.NoError(t, s.Set("user-roles", "work_preferences", domain.WorkPreferences{
+		Positions: []string{"Coordinator"}, CompanyBlacklist: []string{"Legacy company"},
+	}))
+	var current domain.WorkPreferences
+	require.NoError(t, s.Get("user-roles", "work_preferences", &current))
+	require.Len(t, current.TargetRoles, 1)
+	require.Equal(t, []string{"Legacy company"}, current.CompanyBlacklist)
+
+	// An explicit empty role collection is an intentional deletion and needs the
+	// current revision, even though len(target_roles) is zero.
+	request := domain.WorkPreferences{TargetRoles: []domain.TargetRole{}, TargetRolesRevision: "stale"}
+	require.ErrorIs(t, s.Set("user-roles", "work_preferences", request), config.ErrTargetRoleConflict)
+	require.NoError(t, s.Get("user-roles", "work_preferences", &current))
+	require.Len(t, current.TargetRoles, 1)
+	request.TargetRolesRevision = current.TargetRolesRevision
+	require.NoError(t, s.Set("user-roles", "work_preferences", request))
+	var cleared domain.WorkPreferences
+	require.NoError(t, s.Get("user-roles", "work_preferences", &cleared))
+	require.Empty(t, cleared.TargetRoles)
+}
+
+func TestStore_GetContextCancellationAndMissingTransaction(t *testing.T) {
+	db := newTestDB(t)
+	s := config.NewStore(db)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	var prefs domain.WorkPreferences
+	require.ErrorIs(t, s.GetContext(ctx, "user", "work_preferences", &prefs), context.Canceled)
+
+	tx, err := db.BeginTx(t.Context(), nil)
+	require.NoError(t, err)
+	defer func() { _ = tx.Rollback() }()
+	err = s.GetTx(t.Context(), tx, "user", "work_preferences", &prefs)
+	require.ErrorIs(t, err, config.ErrNotFound)
+	require.ErrorIs(t, err, domain.ErrNotFound)
 }

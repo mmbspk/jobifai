@@ -26,7 +26,9 @@ func (s *Service) collectOrphanBlobKeys(ctx context.Context, userID string, reta
 		return nil, err
 	}
 	defRows, err := s.DB.QueryContext(ctx,
-		`SELECT content_version_id FROM user_document_defaults WHERE user_id = ?`, userID)
+		`SELECT content_version_id FROM user_document_defaults WHERE user_id = ?
+ UNION SELECT json_extract(role.value,'$.resume_version_id') FROM settings,json_each(settings.value,'$.target_roles') role WHERE settings.user_id=? AND settings.key='work_preferences' AND json_extract(role.value,'$.resume_version_id') IS NOT NULL
+ UNION SELECT json_extract(role.value,'$.cover_version_id') FROM settings,json_each(settings.value,'$.target_roles') role WHERE settings.user_id=? AND settings.key='work_preferences' AND json_extract(role.value,'$.cover_version_id') IS NOT NULL`, userID, userID, userID)
 	if err != nil {
 		return nil, err
 	}

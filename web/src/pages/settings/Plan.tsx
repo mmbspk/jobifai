@@ -251,6 +251,7 @@ export function PlanPage() {
                 </div>
                 <p className="mt-3 text-sm text-[var(--color-text-muted)]">
                   {fmtCredits(plan.credits)} credits each month
+                  <span className="block mt-1 text-xs">{plan.target_role_limit ?? (plan.id === 'starter' ? 5 : 10)} Target Roles with individual documents</span>
                 </p>
                 <Button
                   className="mt-4"

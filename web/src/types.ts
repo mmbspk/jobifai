@@ -32,6 +32,8 @@ export interface PlatformSession {
 }
 
 export interface AppliedJob {
+  target_role_id?: string
+  target_role_title?: string
   id: string
   platform: Platform
   company: string
@@ -61,6 +63,8 @@ export interface HalalVerdict {
 }
 
 export interface SkippedJob {
+  target_role_id?: string
+  target_role_title?: string
   id: string
   platform: Platform
   company: string
@@ -75,6 +79,8 @@ export interface SkippedJob {
 }
 
 export interface PendingReview {
+  target_role_id?: string
+  target_role_title?: string
   job_id: string
   company: string
   role: string
@@ -393,7 +399,18 @@ export interface SearchTarget {
   onsite?: boolean
 }
 
+export interface TargetRole {
+  id: string
+  title: string
+  resume_version_id?: string
+  cover_version_id?: string
+}
+
 export interface WorkPreferences {
+  target_roles?: TargetRole[]
+  target_roles_revision?: string
+  target_role_limit?: number
+  target_role_plan?: string
   remote?: boolean
   hybrid?: boolean
   onsite?: boolean

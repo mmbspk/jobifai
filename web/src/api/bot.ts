@@ -1,5 +1,5 @@
 import { apiGet, apiPost, apiPut, type ApiRequestOpts } from './client'
-import type { BotStatus, BotRunLogs, PendingReview } from '../types'
+import type { BotStatus, BotRunLogs, PendingReview, TargetRole } from '../types'
 
 export interface ApplyURLResponse {
   status: 'applied' | 'score_warning' | 'already_applied' | 'not_easy_apply'
@@ -12,6 +12,7 @@ export interface ApplyURLResponse {
 }
 
 export interface ApplyTask {
+  target_role_id?: string
   id: string
   url: string
   market: string
@@ -48,6 +49,7 @@ export interface ReviewDocumentAction {
 export interface ReviewDocumentsResponse {
   options: { resume: ReviewDocumentChoice[]; cover: ReviewDocumentChoice[] }
   preflight: {
+    target_role?: TargetRole
     policies: { resume_mode?: string; cover_mode?: string; fallback?: Record<string, boolean> }
     fallbacks: Record<string, boolean>
     selection: {
@@ -84,11 +86,12 @@ export const botApi = {
       cover_skip?: boolean
     },
   ) => apiPut<ReviewDocumentsResponse>(`/bot/review/${jobId}/documents`, body),
+  reviewTargetRole: (jobId: string, targetRoleId: string) => apiPut<void>(`/bot/review/${encodeURIComponent(jobId)}/target-role`, { target_role_id: targetRoleId }),
   reviewPrepare: (jobId: string) => apiPost<void>(`/bot/review/${jobId}/prepare`, undefined, { timeoutMs: 4.5 * 60 * 1000 }),
   reviewApprove: (jobId: string) => apiPost<void>(`/bot/review/${jobId}/approve`, undefined, { timeoutMs: 4.5 * 60 * 1000 }),
   reviewReject: (jobId: string) => apiPost<void>(`/bot/review/${jobId}/reject`),
-  startApplyTask: (id: string, url: string, market: string, force = false) =>
-    apiPost<ApplyTask>('/bot/apply-tasks', { id, url, market, force }),
+  startApplyTask: (id: string, url: string, market: string, force = false, targetRoleId = '') =>
+    apiPost<ApplyTask>('/bot/apply-tasks', { id, url, market, force, target_role_id: targetRoleId }),
   currentApplyTask: () => apiGet<{ task: ApplyTask | null }>('/bot/apply-tasks/current'),
   cancelApplyTask: (id: string) => apiPost<void>('/bot/apply-tasks/' + encodeURIComponent(id) + '/cancel'),
   applyFromURL: (url: string, market: string, force = false, opts?: Pick<ApiRequestOpts, 'signal'>) =>

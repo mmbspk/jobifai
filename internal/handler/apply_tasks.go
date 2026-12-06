@@ -15,32 +15,35 @@ import (
 	"github.com/rs/zerolog/log"
 	"github.com/user/jobifai/internal/auth"
 	"github.com/user/jobifai/internal/bot"
+	"github.com/user/jobifai/internal/config"
+	"github.com/user/jobifai/internal/domain"
 )
 
 // ApplyTask persists an operation independently of the requesting page.
 type ApplyTask struct {
-	ID         string          `json:"id"`
-	URL        string          `json:"url"`
-	Market     string          `json:"market"`
-	Force      bool            `json:"force"`
-	State      string          `json:"state"`
-	Response   json.RawMessage `json:"response,omitempty"`
-	Error      string          `json:"error,omitempty"`
-	StartedAt  string          `json:"started_at"`
-	FinishedAt string          `json:"finished_at,omitempty"`
+	TargetRoleID string          `json:"target_role_id,omitempty"`
+	ID           string          `json:"id"`
+	URL          string          `json:"url"`
+	Market       string          `json:"market"`
+	Force        bool            `json:"force"`
+	State        string          `json:"state"`
+	Response     json.RawMessage `json:"response,omitempty"`
+	Error        string          `json:"error,omitempty"`
+	StartedAt    string          `json:"started_at"`
+	FinishedAt   string          `json:"finished_at,omitempty"`
 }
 
 func scanApplyTask(row *sql.Row) (ApplyTask, error) {
 	var t ApplyTask
 	var response string
-	err := row.Scan(&t.ID, &t.URL, &t.Market, &t.Force, &t.State, &response, &t.Error, &t.StartedAt, &t.FinishedAt)
+	err := row.Scan(&t.ID, &t.URL, &t.TargetRoleID, &t.Market, &t.Force, &t.State, &response, &t.Error, &t.StartedAt, &t.FinishedAt)
 	if response != "" {
 		t.Response = json.RawMessage(response)
 	}
 	return t, err
 }
 
-const applyTaskColumns = "id,url,market,force,state,response_json,error,started_at,finished_at"
+const applyTaskColumns = "id,url,target_role_id,market,force,state,response_json,error,started_at,finished_at"
 
 func (h *BotHandlers) applyTask(ctx context.Context, userID, id string) (ApplyTask, error) {
 	return scanApplyTask(h.svc.DB.QueryRowContext(ctx, "SELECT "+applyTaskColumns+" FROM apply_url_tasks WHERE user_id=? AND id=?", userID, id))
@@ -65,10 +68,11 @@ func (h *BotHandlers) StartApplyTask(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
-		ID     string `json:"id"`
-		URL    string `json:"url"`
-		Market string `json:"market"`
-		Force  bool   `json:"force"`
+		TargetRoleID string `json:"target_role_id"`
+		ID           string `json:"id"`
+		URL          string `json:"url"`
+		Market       string `json:"market"`
+		Force        bool   `json:"force"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"message": "invalid JSON"})
@@ -80,12 +84,34 @@ func (h *BotHandlers) StartApplyTask(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	userID := auth.UserIDFromCtx(r.Context())
+	if req.TargetRoleID != "" {
+		var prefs domain.WorkPreferences
+		if err := config.GetContext(r.Context(), h.svc.Config, userID, "work_preferences", &prefs); err != nil {
+			if errors.Is(err, domain.ErrNotFound) {
+				notFound(w, "Target Role not found")
+				return
+			}
+			writeJSON(w, 500, map[string]string{"message": "could not read Target Roles"})
+			return
+		}
+		prefs.NormalizeTargetRoles()
+		found := false
+		for _, role := range prefs.TargetRoles {
+			if role.ID == req.TargetRoleID {
+				found = true
+			}
+		}
+		if !found {
+			notFound(w, "Target Role not found")
+			return
+		}
+	}
 	defer h.svc.lockBrowserWork(userID)()
 	h.applyMu.Lock()
 	defer h.applyMu.Unlock()
 	prior, err := h.applyTask(r.Context(), userID, req.ID)
 	if err == nil {
-		if prior.URL != req.URL || prior.Market != req.Market || prior.Force != req.Force {
+		if prior.URL != req.URL || prior.Market != req.Market || prior.Force != req.Force || prior.TargetRoleID != req.TargetRoleID {
 			conflict(w, "request ID already belongs to a different application")
 			return
 		}
@@ -106,9 +132,9 @@ func (h *BotHandlers) StartApplyTask(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	t := ApplyTask{ID: req.ID, URL: req.URL, Market: req.Market, Force: req.Force, State: "running", StartedAt: time.Now().UTC().Format(time.RFC3339Nano)}
-	_, err = h.svc.DB.ExecContext(r.Context(), "INSERT INTO apply_url_tasks(id,user_id,url,market,force,state,started_at) VALUES(?,?,?,?,?,'running',?)",
-		t.ID, userID, t.URL, t.Market, t.Force, t.StartedAt)
+	t := ApplyTask{TargetRoleID: req.TargetRoleID, ID: req.ID, URL: req.URL, Market: req.Market, Force: req.Force, State: "running", StartedAt: time.Now().UTC().Format(time.RFC3339Nano)}
+	_, err = h.svc.DB.ExecContext(r.Context(), "INSERT INTO apply_url_tasks(id,user_id,url,target_role_id,market,force,state,started_at) VALUES(?,?,?,?,?,?,'running',?)",
+		t.ID, userID, t.URL, t.TargetRoleID, t.Market, t.Force, t.StartedAt)
 	if err != nil {
 		conflict(w, "Another AI Apply operation is active. Return to it before starting another.")
 		return
@@ -133,7 +159,7 @@ func (h *BotHandlers) runApplyTask(ctx context.Context, userID string, t ApplyTa
 		}
 	}()
 	defer func() { h.applyMu.Lock(); delete(h.applyCancels, t.ID); h.applyMu.Unlock() }()
-	res, err := h.svc.Bot.ApplyFromURL(ctx, userID, t.URL, t.Market, t.Force)
+	res, err := h.svc.Bot.ApplyFromURL(domain.WithTargetRole(ctx, t.TargetRoleID), userID, t.URL, t.Market, t.Force)
 	response := map[string]any{"company": res.Company, "role": res.Role, "job_id": res.JobID}
 	state, message := "succeeded", ""
 	switch {

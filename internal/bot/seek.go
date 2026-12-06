@@ -505,6 +505,10 @@ func (b *Bot) processSeekKeyword(ctx context.Context, br *rod.Browser, page *rod
 			return applied
 		}
 		b.humanPause()
+		if err := b.captureTargetRole(ctx, job.ID, keyword); err != nil {
+			b.log.Error().Err(err).Msg("could not persist Target Role identity")
+			continue
+		}
 		if b.processSeekJob(ctx, br, job) {
 			applied++
 		}

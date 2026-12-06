@@ -17,6 +17,7 @@ vi.mock('../hooks/useQuota', () => ({ useQuota: () => ({ aiDisabled: false, data
 vi.mock('../api/settings', () => ({ settingsApi: {
   markets: { list: vi.fn(async () => []) }, general: { get: vi.fn(async () => ({})) },
   resume: { get: vi.fn(async () => ({})) },
+  preferences: { get: vi.fn(async () => ({ target_roles: [] as import('../types').TargetRole[] })) },
 } }))
 vi.mock('../state/generationStore', () => ({
   generationStore: { setForm: vi.fn() }, STEPS: {},
@@ -164,5 +165,22 @@ describe('Generate profile link shortcuts', () => {
       expect(screen.getByRole('button', { name: 'Copy LinkedIn profile link' })).toHaveAttribute('aria-disabled', 'false')
       expect(screen.getByRole('button', { name: 'Copy GitHub profile link' })).toHaveAttribute('aria-disabled', 'false')
     }
+  })
+})
+
+
+describe('AI Apply Target Role', () => {
+  it('pins the selected role in the background application request', async () => {
+    const user = userEvent.setup()
+    vi.mocked(settingsApi.preferences.get).mockResolvedValue({ target_roles: [{ id: 'pm', title: 'Product Manager' }] })
+    vi.mocked(botApi.startApplyTask).mockImplementation(async (id, url, market, force, target_role_id) => ({ id, url, market, force: force ?? false, target_role_id, state: 'running', started_at: '' }))
+    renderGenerate('apply')
+    await screen.findByRole('option', { name: 'Product Manager' })
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Target Role' }), 'pm')
+    await user.type(screen.getByPlaceholderText('https://linkedin.com/jobs/view/… or https://seek.com.au/job/…'), 'https://www.seek.com.au/job/12345678')
+    const apply = screen.getAllByRole('button', { name: /^AI Apply$/ })[1]
+    await waitFor(() => expect(apply).toBeEnabled())
+    await user.click(apply)
+    await waitFor(() => expect(botApi.startApplyTask).toHaveBeenCalledWith(expect.any(String), 'https://www.seek.com.au/job/12345678', '', false, 'pm'))
   })
 })

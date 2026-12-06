@@ -1674,6 +1674,9 @@ func (m *Manager) ApplyFromURL(ctx context.Context, userID, jobURL, market strin
 		return ApplyFromURLResult{Company: company, Role: role}, ErrAlreadyApplied
 	}
 
+	if err := b.captureExplicitTargetRole(ctx, jobID); err != nil {
+		return ApplyFromURLResult{JobID: jobID}, err
+	}
 	ac.JobID = jobID
 	ac.Role = role
 	ac.Company = company

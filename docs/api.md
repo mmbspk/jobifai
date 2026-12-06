@@ -649,6 +649,30 @@ Save work preferences.
 
 ---
 
+### Target Role documents
+
+Preferences include stable role identities and membership metadata:
+
+~~~json
+{
+  "target_roles": [{ "id": "role-id", "title": "Product Manager", "resume_version_id": "version-id" }],
+  "target_roles_revision": "revision-from-last-read",
+  "target_role_plan": "starter",
+  "target_role_limit": 5
+}
+~~~
+
+Send the last-read target_roles_revision when saving an existing role list. A stale revision returns 409; duplicate/invalid roles or additions exceeding the authenticated membership cap return 422. Limits are Trial 2, Starter 5, Pro 10. Legacy and downgraded accounts retain their saved roles; additions above the current cap are blocked. Use the dedicated attachment endpoints so a general preferences save cannot overwrite newer files.
+
+- **PUT /api/settings/preferences/roles/{role_id}/documents** — body: {"kind":"resume","content_version_id":"version-id","expected_version_id":"previous-id"}. Kind is resume or cover_letter. An empty content_version_id removes that slot. Ownership and active document kind are checked. A changed expected slot returns 409; a missing role/version returns 404. Global defaults and the other slot are unchanged.
+- **POST /api/settings/preferences/roles/{role_id}/upload** — multipart kind, file and expected_version_id. PDF, DOCX and plain text up to 16 MiB. The exact original is retained without profile extraction or AI. Cover uploads must contain readable reusable prose. Success returns 201 with content_version_id. On attachment conflict the saved version stays in Documents and the response explains it was not attached.
+- **PUT /api/bot/review/{job_id}/target-role** — body: {"target_role_id":"role-id"} (empty means existing defaults). Reassignment clears pending preparation while preserving application overrides. Running preparation or an approved queue item returns 409.
+- **POST /api/bot/apply-tasks** accepts optional target_role_id, pinned in the durable task and its request identity. Omit it to retain existing behavior.
+
+Preflight reports target_role and marks role document sources with mode=target_role_default. Resume Default prefers the role resume before existing regional/global defaults. Cover General default prefers the role cover before the global general cover. Other policies, explicit overrides and approved versions retain their behavior. History exposes target_role_id and target_role_title.
+
+---
+
 ### GET /api/settings/secrets
 
 Return which secrets are set (values are never returned in plaintext).
