@@ -31,10 +31,9 @@ test.describe('Dashboard', () => {
 
   test('Logs remains a single panel across responsive layouts and its shortcut focuses it', async ({ page }) => {
     const logsLink = page.locator('aside').getByRole('link', { name: 'Logs', exact: true })
-    await expect(logsLink).not.toHaveAttribute('aria-current', 'page')
-    await logsLink.click()
-    await expect(logsLink).toHaveAttribute('aria-current', 'page')
-    await expect(page.locator('aside').getByRole('link', { name: 'Dashboard', exact: true })).not.toHaveAttribute('aria-current', 'page')
+    await expect(logsLink).toHaveCount(0)
+    await page.goto('/#logs')
+    await expect(page.locator('aside').getByRole('link', { name: 'Dashboard', exact: true })).toHaveAttribute('aria-current', 'page')
     for (const width of [1280, 390, 320]) {
       await page.setViewportSize({ width, height: 900 })
       await expect(page.getByRole('region', { name: 'Automation logs' })).toHaveCount(1)

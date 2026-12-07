@@ -20,7 +20,6 @@ const JOB_LINKS = [
   { to: '/jobs/skipped', label: 'Skipped' },
   { to: '/jobs/cannot-apply', label: 'Cannot Apply' },
   { to: '/documents', label: 'Documents' },
-  { to: '/#logs', label: 'Logs' },
 ] as const
 
 export function AppBottomNav() {
@@ -31,8 +30,7 @@ export function AppBottomNav() {
   const { data: pending } = usePendingReviews()
   const pendingCount = pending?.length ?? 0
 
-  const logsActive = location.pathname === '/' && location.hash === '#logs'
-  const jobsActive = logsActive || JOB_LINKS.some(j => location.pathname.startsWith(j.to))
+  const jobsActive = JOB_LINKS.some(j => location.pathname.startsWith(j.to))
 
   return (
     <nav
@@ -93,12 +91,11 @@ export function AppBottomNav() {
               key={to}
               to={to}
               data-tone={featureToneForPath(to)}
-              aria-current={to === '/' && logsActive ? false : undefined}
               end={end}
               className={({ isActive }) =>
                 cn(
                   'flex-1 flex flex-col items-center justify-center gap-1 py-2 min-h-[56px] text-[0.65rem] relative transition-colors',
-                  isActive && !(to === '/' && logsActive)
+                  isActive
                     ? 'text-[var(--color-accent)]'
                     : 'text-[var(--color-text-dim)]',
                 )
@@ -107,7 +104,7 @@ export function AppBottomNav() {
               {({ isActive }) => (
                 <>
                   <div className="relative">
-                    <Icon size={20} strokeWidth={isActive && !(to === '/' && logsActive) ? 2.2 : 1.8} />
+                    <Icon size={20} strokeWidth={isActive ? 2.2 : 1.8} />
                     {badge && pendingCount > 0 && (
                       <span className="absolute -top-1 -right-2 text-[9px] bg-[var(--color-accent)] text-white rounded-full min-w-[14px] h-[14px] px-0.5 flex items-center justify-center font-bold">
                         {pendingCount > 9 ? '9' : pendingCount}
