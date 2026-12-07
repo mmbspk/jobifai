@@ -172,5 +172,12 @@ class CIPlanTests(unittest.TestCase):
         self.assertEqual(['npx', 'playwright', 'test', r'e2e/role\ \[draft\]\.spec\.ts$'], run.call_args_list[1].args[0])
 
 
+    def test_linter_uses_local_paths_while_retaining_import_identity(self):
+        module = 'example.test/app'
+        self.assertEqual(['.', './internal/handler'], ci_plan.local_go_patterns([module, module + '/internal/handler'], module))
+        with self.assertRaises(ValueError):
+            ci_plan.local_go_patterns(['example.test/app-other/internal/handler'], module)
+
+
 if __name__ == '__main__':
     unittest.main()

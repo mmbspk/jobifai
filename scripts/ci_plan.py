@@ -108,6 +108,12 @@ def check(cmd, **kwargs):
     subprocess.run(cmd, check=True, **kwargs)
 
 
+def local_go_patterns(packages, module):
+    if any(p != module and not p.startswith(module + '/') for p in packages):
+        raise ValueError('Selected package is outside the local module')
+    return ['.' if p == module else './' + p[len(module) + 1:] for p in packages]
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('command', choices=['plan', 'go', 'go-lint', 'e2e', 'gate', 'record-go', 'verify-go'])
@@ -142,6 +148,9 @@ def main():
         if not packages:
             raise ValueError('Selected Go job has no packages')
         cmd = ['go', 'test', '-race', '-count=1', '-timeout=45m', '-coverprofile=coverage.out'] if args.command == 'go' else ['golangci-lint', 'run']
+        if args.command == 'go-lint':
+            module = subprocess.check_output(['go', 'list', '-m'], cwd=ROOT).decode().strip()
+            packages = local_go_patterns(packages, module)
         check(cmd + packages, cwd=ROOT)
     elif args.command == 'e2e':
         specs = json.loads(os.environ['CI_E2E_SPECS'])
