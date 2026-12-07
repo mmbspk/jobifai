@@ -7,11 +7,11 @@ import { DialogRoot, DialogTrigger, DialogContent } from '../ui/dialog'
 import { featureToneForPath } from '../../lib/featureTheme'
 
 const TABS = [
-  { to: '/', icon: LayoutDashboard, label: 'Home', end: true },
+  { to: '/', icon: LayoutDashboard, label: 'Dashboard', end: true },
   { key: 'jobs', icon: Briefcase, label: 'Jobs' },
   { to: '/review', icon: ClipboardCheck, label: 'Review', badge: true },
   { to: '/generate', icon: Sparkles, label: 'Generate' },
-  { to: '/settings/application', icon: Settings, label: 'Settings' },
+  { to: '/settings', icon: Settings, label: 'Settings' },
 ] as const
 
 const JOB_LINKS = [
@@ -31,7 +31,8 @@ export function AppBottomNav() {
   const { data: pending } = usePendingReviews()
   const pendingCount = pending?.length ?? 0
 
-  const jobsActive = JOB_LINKS.some(j => location.pathname.startsWith(j.to))
+  const logsActive = location.pathname === '/' && location.hash === '#logs'
+  const jobsActive = logsActive || JOB_LINKS.some(j => location.pathname.startsWith(j.to))
 
   return (
     <nav
@@ -92,11 +93,12 @@ export function AppBottomNav() {
               key={to}
               to={to}
               data-tone={featureToneForPath(to)}
+              aria-current={to === '/' && logsActive ? false : undefined}
               end={end}
               className={({ isActive }) =>
                 cn(
                   'flex-1 flex flex-col items-center justify-center gap-1 py-2 min-h-[56px] text-[0.65rem] relative transition-colors',
-                  isActive
+                  isActive && !(to === '/' && logsActive)
                     ? 'text-[var(--color-accent)]'
                     : 'text-[var(--color-text-dim)]',
                 )
@@ -105,7 +107,7 @@ export function AppBottomNav() {
               {({ isActive }) => (
                 <>
                   <div className="relative">
-                    <Icon size={20} strokeWidth={isActive ? 2.2 : 1.8} />
+                    <Icon size={20} strokeWidth={isActive && !(to === '/' && logsActive) ? 2.2 : 1.8} />
                     {badge && pendingCount > 0 && (
                       <span className="absolute -top-1 -right-2 text-[9px] bg-[var(--color-accent)] text-white rounded-full min-w-[14px] h-[14px] px-0.5 flex items-center justify-center font-bold">
                         {pendingCount > 9 ? '9' : pendingCount}

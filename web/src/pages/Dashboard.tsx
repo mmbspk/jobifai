@@ -1,11 +1,10 @@
 import { useQuery } from '@tanstack/react-query'
 import { useEffect, useRef, useState } from 'react'
-import { ChevronRight, CircleSlash2, ClipboardCheck, FileText, Send, Settings, Star } from 'lucide-react'
+import { ChevronRight } from 'lucide-react'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { useBot } from '../hooks/useBot'
 import { useLogs } from '../hooks/useLogs'
 import { LogPanel } from '../components/LogPanel'
-import { StatCard } from '../components/StatCard'
 import { BotStatusCard } from '../components/automation/BotStatusCard'
 import { PageHeader } from '../components/shell/PageHeader'
 import { dashboardGreeting } from '../lib/dashboardGreeting'
@@ -15,6 +14,7 @@ import { useManualReview, usePendingReviews } from '../hooks/useManualReview'
 import type { Platform } from '../types'
 import { useAuth } from '../contexts/AuthContext'
 import { ScorePill } from '../components/ScorePill'
+import { DashboardOverview, DashboardDocuments } from '../components/dashboard/WorkspacePanels'
 import { SetupGuide } from '../components/onboarding/SetupGuide'
 import { useSetupReadiness } from '../hooks/useSetupReadiness'
 import { useQuota } from '../hooks/useQuota'
@@ -96,14 +96,10 @@ export function Dashboard() {
   return (
     <div className="dashboard-page">
       <PageHeader
+        eyebrow="Your workspace"
         title={greeting}
         description={description}
-        actions={
-          <>
-            <Button variant="ghost" size="sm" onClick={focusLogs}>View logs</Button>
-            <Button variant="secondary" size="sm" leftIcon={<Settings size={14} />} onClick={() => navigate('/settings/application')}>Settings</Button>
-          </>
-        }
+        actions={<Button variant="secondary" size="sm" onClick={() => navigate('/settings/application')}>Search settings</Button>}
       />
 
       <SetupGuide
@@ -118,6 +114,7 @@ export function Dashboard() {
       <div className="dashboard-grid">
         <div className="dashboard-primary">
           <BotStatusCard
+            onViewLogs={focusLogs}
             status={status}
             state={state}
             platform={platform}
@@ -142,140 +139,44 @@ export function Dashboard() {
             resumePending={resume.isPending}
           />
 
-          <Link
-            to="/documents"
-            data-tone="rose"
-            className="feature-panel dashboard-documents flex items-center gap-3 px-4 py-3 text-sm hover:border-[var(--color-accent)]/40 transition-colors"
-          >
-            <FileText size={18} className="text-[var(--color-accent)]" />
-            <span className="flex-1">
-              <span className="font-medium block">Saved documents</span>
-              <span className="text-[var(--color-text-dim)]">Versioned resumes and cover letters with explicit defaults</span>
-            </span>
-            <ChevronRight size={16} className="text-[var(--color-text-dim)]" />
-          </Link>
+          <DashboardOverview stats={stats} pending={pending} reviewEnabled={review.enabled} />
 
-          <div className={'dashboard-stats ' + (review.enabled ? 'grid grid-cols-1 sm:grid-cols-2 gap-3' : 'grid grid-cols-1 sm:grid-cols-3 gap-3')}>
-            <StatCard
-              label="Applied today"
-              value={stats?.applied_today ?? 0}
-              sub="Submitted applications"
-              icon={<Send size={18} />}
-              tone="success"
-              onClick={() => navigate('/jobs/applied?today=true')}
-            />
-            {review.enabled && <StatCard
-              label="Awaiting review"
-              value={pendingCount}
-              sub={pendingCount > 0 ? 'Ready for your decision' : 'Nothing waiting'}
-              icon={<ClipboardCheck size={18} />}
-              tone="peach"
-              accent={pendingCount > 0}
-              onClick={() => navigate('/review')}
-            />}
-            <StatCard
-              label="Top matches"
-              value={stats?.top_matches_count ?? 0}
-              sub="Strong roles to consider"
-              icon={<Star size={18} />}
-              tone="accent"
-              onClick={() => navigate('/jobs/top-matches')}
-            />
-            <StatCard
-              label="Skipped today"
-              value={stats?.skipped_today ?? 0}
-              sub="Outside your criteria"
-              icon={<CircleSlash2 size={18} />}
-              tone="muted"
-              onClick={() => navigate('/jobs/skipped?today=true')}
-            />
-          </div>
-
-          {pendingCount > 0 && (
-            <Link
-              to="/review"
-              data-tone="peach"
-              className="feature-panel dashboard-review flex items-center gap-3 px-4 py-3 hover:border-[var(--color-warn)]/45 transition-colors"
-            >
-              <ClipboardCheck size={18} className="text-[var(--color-warn)] shrink-0" />
-              <span className="text-sm text-[var(--color-text)]">
-                {pendingCount} application{pendingCount === 1 ? '' : 's'} need review
-              </span>
-              <span className="ml-auto text-xs text-[var(--color-text-muted)]">Review →</span>
-            </Link>
-          )}
-
-          <section data-tone="lavender" className="feature-panel dashboard-matches overflow-hidden">
-            <div className="feature-panel-heading flex items-center justify-between gap-4 px-5 py-4">
+          <section data-tone="lavender" className="feature-panel dashboard-matches" aria-labelledby="matches-heading">
+            <div className="workspace-panel-head">
               <div>
-                <h2 className="text-base font-semibold text-[var(--color-text)]">Top matches</h2>
-                <p className="mt-1 text-xs text-[var(--color-text-dim)]">The strongest roles from your latest search.</p>
+                <h2 id="matches-heading">Your top matches</h2>
+                <p>Roles worth a closer look.</p>
               </div>
-              <Link to="/jobs/top-matches" className="flex items-center gap-1 text-xs font-medium text-[var(--color-accent)] hover:underline">
-                View all <ChevronRight size={14} />
-              </Link>
+              <Link to="/generate" className="workspace-control">Bring a job URL ↗</Link>
             </div>
-            <div className="divide-y divide-[var(--color-border-subtle)] border-t border-[var(--color-border-subtle)]">
-              {topMatches.length > 0 ? topMatches.map(job => (
-                <Link key={job.job_id} to="/jobs/top-matches" className="grid grid-cols-[2.5rem_minmax(0,1fr)_auto] items-center gap-3 px-5 py-4 transition-colors hover:bg-[var(--color-surface-2)]">
-                  <span aria-hidden="true" className="flex h-10 w-10 items-center justify-center rounded-[var(--radius-md)] border border-[var(--color-border)] bg-[var(--color-surface-2)] text-sm font-bold text-[var(--color-text-muted)]">
-                    {(job.company || '?').trim().charAt(0).toUpperCase()}
-                  </span>
-                  <span className="min-w-0">
-                    <strong className="block truncate text-sm font-semibold text-[var(--color-text)]">{job.role}</strong>
-                    <span className="block truncate text-xs text-[var(--color-text-muted)]">{job.company}{job.location ? ` · ${job.location}` : ''}</span>
-                  </span>
-                  {job.suitability_score != null
-                    ? <ScorePill score={job.suitability_score} compact />
-                    : <ChevronRight size={16} className="text-[var(--color-text-dim)]" />}
-                </Link>
-              )) : (
-                <div className="px-5 py-8 text-center">
-                  <p className="text-sm text-[var(--color-text-muted)]">No strong manual matches yet.</p>
-                  <Link to="/generate" className="mt-2 inline-block text-xs font-medium text-[var(--color-accent)] hover:underline">Evaluate a role</Link>
-                </div>
-              )}
-            </div>
+            <table className="workspace-match-table">
+              <thead><tr><th scope="col">Role &amp; employer</th><th scope="col" className="match-location">Location</th><th scope="col">Fit</th></tr></thead>
+              <tbody>{topMatches.map(job => (
+                <tr key={job.job_id}>
+                  <td><Link to="/jobs/top-matches" className="workspace-match-role">
+                    <span className="employer-initial" aria-hidden="true">{(job.company || '?').trim().charAt(0).toUpperCase()}</span>
+                    <span><strong>{job.role}</strong><span>{job.company}</span></span>
+                  </Link></td>
+                  <td className="match-location">{job.location || '—'}</td>
+                  <td><>{job.suitability_score != null ? <ScorePill score={job.suitability_score} compact outOfTen className="workspace-score" /> : <span className="workspace-fit">Unscored</span>}</></td>
+                </tr>
+              ))}</tbody>
+            </table>
+            {topMatches.length === 0 && <div className="workspace-empty">
+              <p>No strong manual matches yet.</p>
+              <Link to="/generate">Evaluate a role</Link>
+            </div>}
+            {topMatches.length > 0 && <Link to="/jobs/top-matches" className="workspace-panel-footer">View all matches <ChevronRight size={12} /></Link>}
           </section>
+
+          <DashboardDocuments />
 
         </div>
 
         <div className="dashboard-logs" data-tone="sky" id="logs">
-          <ActivitySection lines={lines} connected={connected} hasHistory={hasHistory} onClear={wipe} currentJob={status?.current_job} />
+          <LogPanel lines={lines} connected={connected} hasHistory={hasHistory} onClear={wipe} currentJob={status?.current_job} searchAlwaysVisible className="h-full" />
         </div>
       </div>
-    </div>
-  )
-}
-
-function ActivitySection({
-  lines, connected, hasHistory, onClear, currentJob,
-}: {
-  lines: Parameters<typeof LogPanel>[0]['lines']
-  connected: boolean
-  hasHistory: boolean
-  onClear: () => void
-  currentJob: Parameters<typeof LogPanel>[0]['currentJob']
-}) {
-  return (
-    <div className="flex h-full min-h-0 flex-col">
-      <div className="mb-2 flex shrink-0 items-center justify-between">
-        <h2 className="text-sm font-semibold text-[var(--feature-ink)]">Logs</h2>
-        {hasHistory && (
-          <span className="text-xs text-[var(--color-text-dim)]">Showing last run</span>
-        )}
-        <span className="flex items-center gap-1.5 text-xs text-[var(--color-text-dim)]">
-          <span className={`h-1.5 w-1.5 rounded-full ${connected ? 'bg-[var(--color-success)]' : 'bg-[var(--color-text-dim)]'}`} />
-          {connected ? 'Live' : 'Disconnected'}
-        </span>
-      </div>
-      <LogPanel
-        lines={lines}
-        connected={connected}
-        onClear={onClear}
-        className="min-h-0 flex-1"
-        currentJob={currentJob}
-      />
     </div>
   )
 }

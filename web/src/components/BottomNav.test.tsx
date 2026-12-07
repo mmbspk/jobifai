@@ -32,7 +32,7 @@ beforeEach(() => {
 
 test('renders all navigation labels', () => {
   render(<BottomNav />, { wrapper: Wrapper })
-  expect(screen.getByText('Home')).toBeInTheDocument()
+  expect(screen.getByText('Dashboard')).toBeInTheDocument()
   expect(screen.getByText('Jobs')).toBeInTheDocument()
   expect(screen.getByText('Review')).toBeInTheDocument()
   expect(screen.getByText('Generate')).toBeInTheDocument()

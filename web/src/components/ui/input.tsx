@@ -1,7 +1,7 @@
 import { cn } from '../../lib'
 
 export const inputClassName = cn(
-  'w-full h-11 sm:h-10',
+  'workspace-input w-full h-11 sm:h-10',
   'bg-[var(--color-surface)] border border-[var(--color-border)]',
   'rounded-[var(--radius-md)] px-3 text-sm text-[var(--color-text)]',
   'placeholder:text-[var(--color-text-dim)]',

@@ -5,7 +5,7 @@ const featureRoutes: ReadonlyArray<readonly [string, FeatureTone]> = [
   ['/review', 'peach'],
   ['/jobs/applied', 'mint'],
   ['/jobs/skipped', 'peach'],
-  ['/jobs/cannot-apply', 'peach'],
+  ['/jobs/cannot-apply', 'rose'],
   ['/jobs/top-matches', 'lavender'],
   ['/documents', 'rose'],
   ['/generate', 'sky'],

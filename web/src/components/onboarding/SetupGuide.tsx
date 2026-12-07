@@ -76,7 +76,7 @@ export function SetupGuide({ steps, ready, progress, nextStep, loading, onRefres
 
   if (ready && showSuccessBanner) {
     return (
-      <section className="rounded-[var(--radius-xl)] border border-[var(--color-success)]/35 bg-[var(--color-success-soft)] px-5 py-4 shadow-[var(--shadow-sm)]">
+      <section data-tone="mint" className="feature-panel setup-complete px-5 py-3">
         <div className="flex flex-wrap items-center gap-3">
           <div className="flex h-10 w-10 items-center justify-center rounded-[var(--radius-md)] bg-[var(--color-success)]/15 text-[var(--color-success)]">
             <Sparkles size={18} />
@@ -107,7 +107,7 @@ export function SetupGuide({ steps, ready, progress, nextStep, loading, onRefres
       <button
         type="button"
         onClick={() => { setDismissed(false); persistDismissed(false); onRefresh() }}
-        className="flex w-full items-center gap-3 rounded-[var(--radius-lg)] border border-dashed border-[var(--color-accent)]/40 bg-[var(--color-accent-soft)]/40 px-4 py-3 text-left transition-colors hover:border-[var(--color-accent)]/60"
+        className="setup-summary flex w-full items-center gap-3 text-left"
       >
         <ListChecks size={18} className="shrink-0 text-[var(--color-accent)]" />
         <span className="text-sm text-[var(--color-text)]">
@@ -125,8 +125,7 @@ export function SetupGuide({ steps, ready, progress, nextStep, loading, onRefres
   return (
     <section
       className={cn(
-        'overflow-hidden rounded-[var(--radius-xl)] border shadow-[var(--shadow-card)]',
-        'border-[var(--color-accent)]/30 bg-[linear-gradient(145deg,var(--color-surface),var(--color-surface)_55%,var(--color-accent-soft))]',
+        'feature-panel setup-guide overflow-hidden',
       )}
     >
       <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[var(--color-border-subtle)] px-5 py-4">
@@ -170,7 +169,7 @@ export function SetupGuide({ steps, ready, progress, nextStep, loading, onRefres
           </span>
         </div>
 
-        <ol className="space-y-2">
+        <ol className="setup-guide-steps">
           {steps.map(step => {
             const open = expandedId === step.id
             const isNext = nextStep?.id === step.id

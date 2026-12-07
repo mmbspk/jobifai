@@ -379,7 +379,7 @@ export function Generate() {
   const stepIdx = inFlightHere?.step ?? 0
 
   return (
-    <div className="space-y-6">
+    <div className="workspace-page generate-page">
       <PageHeader
         title="Generate"
         description="Evaluate fit, tailor documents, answer questions, or apply from a job URL."
@@ -388,13 +388,13 @@ export function Generate() {
 
       <QuotaLimitNotice />
 
-      <section className="rounded-[var(--radius-xl)] border border-[var(--color-border)] bg-[var(--color-surface)] p-4 shadow-[var(--shadow-card)] sm:p-6">
+      <section className="feature-panel generation-panel" data-tone="sky">
       <div className="space-y-6">
       {/* Tabs */}
       <div className="overflow-x-auto -mx-1 px-1 pb-1">
-        <div className="flex gap-1 p-1 min-w-min bg-[var(--color-surface-2)] rounded-[var(--radius-lg)] border border-[var(--color-border)]">
+        <div className="workspace-segmented generation-tabs" role="group" aria-label="Generate tools">
           {TABS.map(t => (
-            <button key={t.key} type="button" onClick={() => changeTab(t.key)}
+            <button key={t.key} type="button" aria-pressed={tab === t.key} onClick={() => changeTab(t.key)}
               className={cn('py-2 px-3 rounded-[var(--radius-md)] text-sm font-medium transition-all whitespace-nowrap min-h-[44px] sm:min-h-0',
                 tab === t.key ? TAB_ACTIVE : TAB_IDLE)}
             >{t.label}</button>

@@ -3,8 +3,8 @@ import { cn } from '../../lib'
 
 export function SettingsTabNav({ tabs }: { tabs: readonly { to: string; label: string }[] }) {
   return (
-    <div className="overflow-x-auto -mx-1 px-1 pb-1 lg:overflow-visible">
-      <div className="flex gap-1 min-w-min lg:flex-col lg:min-w-0">
+    <div className="workspace-section-nav">
+      <nav aria-label="Settings sections">
         {tabs.map(t => (
           <NavLink
             key={t.to}
@@ -21,7 +21,7 @@ export function SettingsTabNav({ tabs }: { tabs: readonly { to: string; label: s
             {t.label}
           </NavLink>
         ))}
-      </div>
+      </nav>
     </div>
   )
 }

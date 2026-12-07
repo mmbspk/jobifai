@@ -51,7 +51,7 @@ test('welcome stays light without changing theme and fits small screens', async 
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
     await expect(page.getByRole('link', { name: 'Start your trial' })).toBeVisible()
   }
-  await page.getByRole('link', { name: 'Sign in', exact: true }).click()
+  await page.getByRole('link', { name: 'Sign in', exact: true }).first().click()
   await expect(page).toHaveURL(/[/]login$/)
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark')
 })

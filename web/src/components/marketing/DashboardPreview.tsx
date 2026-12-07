@@ -1,7 +1,8 @@
 import { useEffect, useRef } from 'react'
+import { Link } from 'react-router-dom'
 
 /** Illustrative workspace: no authenticated hooks, storage or application submissions. */
-export function DashboardPreview() {
+export function DashboardPreview({ appHref }: { readonly appHref: string }) {
   const viewport = useRef<HTMLDivElement>(null)
   const frame = useRef<HTMLIFrameElement>(null)
   useEffect(() => {
@@ -18,14 +19,14 @@ export function DashboardPreview() {
     return () => observer.disconnect()
   }, [])
   return (
-    <a href="/product-preview/dashboard.html" className="preview-link-wrap" aria-label="Open the interactive Jobifai dashboard with illustrative data">
+    <Link to={appHref} className="preview-link-wrap" aria-label="Open the Jobifai app">
       <div className="preview-card">
-        <div className="preview-top-strip">Interactive dashboard · Demo data <span aria-hidden="true">↗</span></div>
+        <div className="preview-top-strip">Dashboard preview · Illustrative data <span>Open app ↗</span></div>
         <div ref={viewport} className="preview-viewport">
           <iframe ref={frame} title="Jobifai dashboard preview" src="/product-preview/dashboard.html?preview=1&v=3"
             sandbox="allow-scripts allow-same-origin" tabIndex={-1} aria-hidden="true" className="dashboard-embed" />
         </div>
       </div>
-    </a>
+    </Link>
   )
 }

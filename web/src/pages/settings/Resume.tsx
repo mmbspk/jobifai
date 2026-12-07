@@ -1,10 +1,11 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState, useEffect, useRef, type SetStateAction } from 'react'
-import { Check, Plus, Trash2, Upload, Download, ChevronDown, FileText, X, Loader2, Sparkles } from 'lucide-react'
+import { Check, Plus, Trash2, Upload, Download, FileText, X, Loader2, Sparkles } from 'lucide-react'
 import { settingsApi } from '../../api/settings'
 import { cn } from '../../lib'
 import { Button } from '../../components/Button'
 import { PageHeader } from '../../components/shell/PageHeader'
+import { SettingsCollapsibleSection as Section } from '../../components/settings/settings-ui'
 import { TagInput } from '../../components/TagInput'
 import { OpenProfileLink } from '../../components/profile/OpenProfileLink'
 import * as Tabs from '@radix-ui/react-tabs'
@@ -19,22 +20,6 @@ import type {
   Project, Certification, Publication, Presentation, Grant,
 } from '../../types'
 
-function Section({ title, children, defaultOpen = false }: { title: string; children: React.ReactNode; defaultOpen?: boolean }) {
-  const [open, setOpen] = useState(defaultOpen)
-  return (
-    <div className="rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] overflow-hidden">
-      <button
-        onClick={() => setOpen(v => !v)}
-        className="w-full flex items-center justify-between px-4 py-3 text-sm font-medium text-[var(--color-text)] hover:bg-[var(--color-surface-2)] transition-colors"
-      >
-        {title}
-        <ChevronDown size={14} className={cn('text-[var(--color-text-dim)] transition-transform', open && 'rotate-180')} />
-      </button>
-      {open && <div className="px-4 pb-4 space-y-3 border-t border-[var(--color-border-subtle)]">{children}</div>}
-    </div>
-  )
-}
-
 function Field({ label, children }: { label: string; children: React.ReactNode }) {
   return (
     <div className="flex flex-col gap-1">
@@ -47,7 +32,7 @@ function Field({ label, children }: { label: string; children: React.ReactNode }
 function Input({ value, onChange, placeholder, type = 'text', ariaLabel }: { value: string; onChange: (v: string) => void; placeholder?: string; type?: string; ariaLabel?: string }) {
   return (
     <input type={type} aria-label={ariaLabel} value={value ?? ''} onChange={e => onChange(e.target.value)} placeholder={placeholder}
-      className="bg-[var(--color-surface-2)] border border-[var(--color-border)] rounded-lg px-3 py-1.5 text-sm text-[var(--color-text)] placeholder:text-[var(--color-text-dim)] outline-none focus:border-[var(--color-accent)] focus:ring-1 focus:ring-[var(--color-accent)]/20 transition-colors w-full"
+      className="workspace-input bg-[var(--color-surface-2)] border border-[var(--color-border)] rounded-lg px-3 py-1.5 text-sm text-[var(--color-text)] placeholder:text-[var(--color-text-dim)] outline-none focus:border-[var(--color-accent)] focus:ring-1 focus:ring-[var(--color-accent)]/20 transition-colors w-full"
     />
   )
 }
@@ -55,7 +40,7 @@ function Input({ value, onChange, placeholder, type = 'text', ariaLabel }: { val
 function Textarea({ value, onChange, placeholder, rows = 3 }: { value: string; onChange: (v: string) => void; placeholder?: string; rows?: number }) {
   return (
     <textarea value={value ?? ''} onChange={e => onChange(e.target.value)} placeholder={placeholder} rows={rows}
-      className="bg-[var(--color-surface-2)] border border-[var(--color-border)] rounded-lg px-3 py-1.5 text-sm text-[var(--color-text)] placeholder:text-[var(--color-text-dim)] outline-none focus:border-[var(--color-accent)] focus:ring-1 focus:ring-[var(--color-accent)]/20 transition-colors w-full resize-none"
+      className="workspace-input bg-[var(--color-surface-2)] border border-[var(--color-border)] rounded-lg px-3 py-1.5 text-sm text-[var(--color-text)] placeholder:text-[var(--color-text-dim)] outline-none focus:border-[var(--color-accent)] focus:ring-1 focus:ring-[var(--color-accent)]/20 transition-colors w-full resize-none"
     />
   )
 }

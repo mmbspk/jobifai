@@ -1,15 +1,24 @@
 # Product design rollout and feature parity
 
-Audited against main at c539996, the route tree, page components, API clients and
-existing frontend/e2e tests on 2026-12-07. The approved colourful dashboard is
-the design reference. The welcome is merged in PR #185; this app PR targets main.
+Audited against main at ccf82a8 (merged welcome PR #185 and app PR #186), the route
+tree, page components, API clients and existing frontend/e2e tests on 2026-12-07.
+The approved colourful dashboard in web/public/product-preview/ remains the
+visual reference; no new design generation was used.
 
-## What this first app pass changes
+## Correction after the first app pass
 
-Shared light palette, typography, surfaces, controls, navigation and dashboard
-composition now follow the approved system. Dark mode and saved theme choice
-remain supported. Existing settings, job, document, Generate and admin pages
-inherit the shared foundation; their detailed workflows are preserved.
+The first pass shared colours but retained old navigation, dashboard cards and
+page composition. The app now follows the reference geometry too: 195px sidebar,
+60px topbar, 28px content padding, 18px panel gaps, 310px Logs rail, Inter typography
+and compact controls. A real left column prevents a tall Logs rail from stretching
+the dashboard rows. Review and activity sit together, matches use a table and
+documents show real saved versions with links to the library.
+
+Shared light/dark tokens, navigation, controls, settings sections, job rows,
+Review, Documents and Generate use the same system. Account and Security use
+shared sections; Profile reuses the collapsible section primitive. Settings
+navigation remains selected across its nested pages. The original logo, saved
+theme choice, responsive navigation and administrator access remain supported.
 
 The production dashboard uses real data and retains readiness/credit gates,
 all bot states, controls, counts, matches, documents and logs. Logs has one
@@ -18,9 +27,11 @@ connection state, clear and historical-run state. Ctrl/Cmd+F is local to the
 focused Logs panel. Auto-scroll moves the panel, not the entire page. Public
 imports no longer open an unauthenticated log socket.
 
-This is the first app implementation pass, not a claim that every nested form,
-dialog, external platform flow and backend outcome has been redesigned or
-exhaustively qualified. Deeper changes must follow the inventory below.
+Welcome remains accessible at /welcome while signed in. Its dashboard entry
+points now lead to the real app, and plan links lead to account plans; guests
+have visible sign-in and registration links. The illustrative preview links to
+the app/login instead of the standalone demo. Real account data, readiness and
+verification notices can change content height compared with the illustration.
 
 ## Inventory: retain these capabilities when changing a screen
 
@@ -83,34 +94,38 @@ and API contracts are retained here.
 - Validate light/dark, desktop/mobile, reduced motion and keyboard behaviour.
   Capture screenshots with JOBIFAI_DESIGN_SCREENSHOTS=1 when layout changes.
 
-## Next screen-level passes
+## Scope of visual coverage
 
-1. Review and job lists: align expanded details and application/document actions.
-2. Documents and Generate: align editors, long-running progress and preview panels.
-3. Profile, Preferences and application answers: align dense forms without dropping
-   fields, provenance, scopes or original question constraints. Ask Juice for a
-   referenced anchor only if the existing system cannot answer these layouts.
-4. Billing/platform/account and admin tools: finish detailed responsive and state
-   reviews, especially external authentication, payments and large data tables.
-
-Each pass needs its applicable workflow tests and screenshots before merge.
+The route checks and captures cover the shared shell and loaded page surfaces.
+Dialogs, expanded document editors, external platform authentication, live payment
+flows and every possible automation state are not exhaustively visually qualified.
+Their existing controls and workflow tests remain in place. Future screen changes
+should reuse these primitives and add focused checks for their changed states.
 Shared components and tests reduce regression risk; they cannot guarantee that
 future changes will never regress.
 
-## Validation of this first pass
+## Validation of the correction
 
 - Production build, TypeScript and ESLint pass. Vite retains the existing large
   bundle advisory; this change does not introduce a code-splitting migration.
-- The full frontend suite passed with V8 coverage, matching CI: 478 tests in
-  59 files, including Profile rebase and Target Role generation regressions.
-- The full integrated Playwright suite passed: 112 tests against a rebuilt Go
+- The full frontend suite passed with V8 coverage, matching CI: 480 tests in
+  60 files, including Profile rebase and Target Role generation regressions.
+- The full integrated Playwright suite passed: 115 tests against a rebuilt Go
   server and a fresh temporary database. This includes dashboard keyboard/Logs
   checks, the public-page sweep and the Target Role generation, exact-version
   attachment and conflict-recovery flows.
+- After the final Account/Security/Profile and active-navigation corrections,
+  the affected 40 unit tests and 22 browser tests passed again, including both
+  route/theme sweeps and the approved-reference comparison.
 - The route sweep covers 28 authenticated routes and nine public paths at 1280px
   and 390px in both themes. It checks loaded headings, browser errors on app
   routes and horizontal overflow. Dashboard checks also cover 320px and ensure
   a single Logs panel survives viewport changes.
+- A direct reference comparison checks sidebar width, navigation typography,
+  panel gradients/radii, Logs placement and fixed panel gaps with review enabled
+  and disabled. Welcome tests cover signed-in destinations and guest sign-in at
+  1280px, 390px and 320px. Document shortcut tests cover selected default versions
+  and documents without versions.
 - Full-page captures were reviewed for app routes, with focused checks of the
   loaded Profile and member Plan screens, public pricing/authentication screens
   and mobile/dark layouts, plus the integrated Target Role screens. The corrected

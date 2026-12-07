@@ -59,8 +59,8 @@ const SETTINGS_TABS = [
 
 function SettingsLayout() {
   return (
-    <div className="grid grid-cols-1 gap-6 lg:grid-cols-[190px_minmax(0,1fr)] lg:items-start">
-      <div className="min-w-0 lg:sticky lg:top-8">
+    <div className="workspace-page settings-workspace">
+      <div className="min-w-0">
         <SettingsTabNav tabs={SETTINGS_TABS} />
       </div>
       <div className="min-w-0">
@@ -163,20 +163,13 @@ function HomeGate() {
   return <Landing />
 }
 
-/** Public welcome URL — same landing, redirect to app when already signed in. */
-function WelcomePage() {
-  const { user, loading } = useAuth()
-  if (loading) return null
-  if (user) return <Navigate to="/" replace />
-  return <Landing />
-}
 
 function AppRoutes() {
   return (
     <Routes>
       {/* Public pages — kept outside the authenticated app shell. */}
       <Route path="/"        element={<HomeGate />} />
-      <Route path="/welcome" element={<WelcomePage />} />
+      <Route path="/welcome" element={<Landing />} />
       <Route path="/pricing" element={<Pricing />} />
       <Route path="/login"    element={<GuestRoute><Login /></GuestRoute>} />
       <Route path="/register" element={<GuestRoute><Register /></GuestRoute>} />

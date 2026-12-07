@@ -15,7 +15,7 @@ export function JobListPage({
   children: React.ReactNode
 }) {
   return (
-    <div className="space-y-6">
+    <div className="workspace-page jobs-page">
       <PageHeader title={title} description={description} />
       {children}
     </div>
@@ -34,7 +34,7 @@ export function JobSearchBar({
   children?: React.ReactNode
 }) {
   return (
-    <div className="flex flex-col sm:flex-row gap-2 rounded-[var(--radius-lg)] border border-[var(--color-border)] bg-[var(--color-surface)] p-3 shadow-[var(--shadow-sm)]">
+    <div className="feature-panel job-search-bar flex flex-col sm:flex-row gap-2 p-3">
       <input
         value={value}
         onChange={e => onChange(e.target.value)}
@@ -83,7 +83,7 @@ export function ActiveFilterChip({ label, onClear }: { label: string; onClear: (
 
 export function JobListPanel({ children }: { children: React.ReactNode }) {
   return (
-    <div className="rounded-[var(--radius-lg)] border border-[var(--color-border)] bg-[var(--color-surface)] divide-y divide-[var(--color-border-subtle)] overflow-hidden shadow-[var(--shadow-card)]">
+    <div className="feature-panel job-list-panel divide-y divide-[var(--color-border-subtle)] overflow-hidden" data-surface="plain">
       {children}
     </div>
   )

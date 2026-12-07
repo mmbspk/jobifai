@@ -68,7 +68,7 @@ beforeEach(() => {
 
 test('renders all navigation items', () => {
   render(<Sidebar {...defaultProps} />, { wrapper: Wrapper })
-  expect(screen.getByText('Home')).toBeInTheDocument()
+  expect(screen.getByText('Dashboard')).toBeInTheDocument()
   expect(screen.getByText('Applied')).toBeInTheDocument()
   expect(screen.getByText('Skipped')).toBeInTheDocument()
   expect(screen.getByText('Cannot Apply')).toBeInTheDocument()
