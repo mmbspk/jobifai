@@ -178,6 +178,13 @@ class CIPlanTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             ci_plan.local_go_patterns(['example.test/app-other/internal/handler'], module)
 
+    def test_go_lint_subcommand_passes_relative_paths_to_the_linter(self):
+        module = 'example.test/app'
+        packages = [module, module + '/internal/bot', module + '/internal/handler']
+        with patch('sys.argv', ['ci_plan.py', 'go-lint']), patch.dict(os.environ, {'CI_GO_PACKAGES': json.dumps(packages)}), patch.object(ci_plan.subprocess, 'check_output', return_value=module.encode()), patch.object(ci_plan, 'check') as run:
+            ci_plan.main()
+        run.assert_called_once_with(['golangci-lint', 'run', '.', './internal/bot', './internal/handler'], cwd=ci_plan.ROOT)
+
 
 if __name__ == '__main__':
     unittest.main()

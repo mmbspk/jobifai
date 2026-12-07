@@ -86,6 +86,7 @@ jobs:
         if: ${{ steps.go-cache.outputs.cache-hit != 'true' && needs.changes.outputs.browser == 'true' }}
         timeout-minutes: 10
         run: |
+          python3 -m unittest discover -s scripts -p test_configure_ci_apt_mirrors.py
           sudo python3 scripts/configure_ci_apt_mirrors.py
           cd web && npx playwright install --with-deps chromium
       - name: Configure Rod browser
@@ -178,6 +179,7 @@ jobs:
       - name: Install Playwright browser
         timeout-minutes: 10
         run: |
+          python3 -m unittest discover -s scripts -p test_configure_ci_apt_mirrors.py
           sudo python3 scripts/configure_ci_apt_mirrors.py
           cd web && npx playwright install --with-deps chromium
       - name: Expose Chromium to Rod
