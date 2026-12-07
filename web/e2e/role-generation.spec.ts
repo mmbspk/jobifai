@@ -36,7 +36,7 @@ async function fixtureGeneration(page: Page, request: APIRequestContext, headers
 }
 
 for (const kind of ['resume', 'cover letter'] as const) {
-  test('role ' + kind + ' generation uses final instructions and attaches the exact version on return', async ({ page, request }) => {
+  test('role ' + kind + ' generation uses final instructions and attaches the exact version on return', async ({ page, request }, testInfo) => {
     const headers = await setup(page, request)
     const generation = await fixtureGeneration(page, request, headers)
     await page.getByPlaceholder('Add company…').fill('Unsubmitted preference edit')
@@ -53,7 +53,7 @@ for (const kind of ['resume', 'cover letter'] as const) {
     if (await themeToggle.isVisible()) await themeToggle.click()
     await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBeTruthy()
     await expect.poll(() => instructions.evaluate(el => el.scrollHeight <= el.clientHeight + 3)).toBeTruthy()
-    await page.screenshot({ path: '/private/tmp/jobifai-role-generation-' + (kind === 'resume' ? 'desktop-dark' : 'mobile-light') + '.png', fullPage: true })
+    await page.screenshot({ path: testInfo.outputPath('role-generation-' + (kind === 'resume' ? 'desktop-dark' : 'mobile-light') + '.png'), fullPage: true })
     await instructions.fill('My edited instructions for product leadership.')
     await page.reload()
     await expect(instructions).toHaveValue('My edited instructions for product leadership.')
@@ -70,7 +70,7 @@ for (const kind of ['resume', 'cover letter'] as const) {
     const library = await (await request.get('/api/documents', { headers })).json()
     expect(library.defaults.resume_version_id).toBeUndefined(); expect(library.defaults.cover_letter_version_id).toBeUndefined()
     await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBeTruthy()
-    await page.locator('[id^="target-role-"]').screenshot({ path: '/private/tmp/jobifai-role-generation-preferences-' + (kind === 'resume' ? 'desktop' : 'mobile') + '.png' })
+    await page.locator('[id^="target-role-"]').screenshot({ path: testInfo.outputPath('role-generation-preferences-' + (kind === 'resume' ? 'desktop' : 'mobile') + '.png') })
   })
 }
 
