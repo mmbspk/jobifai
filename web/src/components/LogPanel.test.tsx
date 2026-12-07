@@ -151,13 +151,24 @@ test('Ctrl+F is scoped to Logs and does not replace browser search elsewhere', (
 
 test('auto-scroll exposes its state and highlighting keeps HTML inert', async () => {
   const user = userEvent.setup()
-  render(<LogPanel lines={[makeLine({ message: '<img src=x onerror=alert(1)> candidate' })]} connected onClear={vi.fn()} />)
+  const payload = `<img src=x onerror="alert('unsafe')"> & candidate <script>alert(1)</script> &lt;safe&gt;`
+  render(<LogPanel lines={[makeLine({ message: payload })]} connected onClear={vi.fn()} />)
+  const panel = screen.getByRole('region', { name: 'Automation logs' })
+  expect(panel).toHaveTextContent(payload)
+  expect(panel.querySelector('img, script')).toBeNull()
   const toggle = screen.getByRole('button', { name: 'auto-scroll' })
   expect(toggle).toHaveAttribute('aria-pressed', 'true')
   await user.click(toggle)
   expect(toggle).toHaveAttribute('aria-pressed', 'false')
   await user.click(screen.getByRole('button', { name: 'search' }))
   await user.type(screen.getByLabelText('Filter logs'), 'candidate')
-  expect(screen.getByRole('region', { name: 'Automation logs' }).querySelector('img')).toBeNull()
+  expect(panel.querySelector('img, script')).toBeNull()
+  expect(panel).toHaveTextContent(payload)
   expect(screen.getByText('candidate', { selector: 'mark' })).toBeInTheDocument()
+  // The highlighted substring must be escaped too, even when it contains markup.
+  await user.clear(screen.getByLabelText('Filter logs'))
+  await user.type(screen.getByLabelText('Filter logs'), `<img src=x onerror="alert('unsafe')"> &`)
+  expect(panel.querySelector('img, script')).toBeNull()
+  expect(panel).toHaveTextContent(payload)
+  expect(panel.querySelector('mark')).toHaveTextContent(`<img src=x onerror="alert('unsafe')"> &`)
 })

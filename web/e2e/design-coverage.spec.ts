@@ -28,8 +28,16 @@ test('the design audit covers every canonical route', () => {
     ['/admin/', source.slice(source.indexOf('function AdminLayout'), source.indexOf('// Protected URLs'))],
   ]
   const canonical = sections.flatMap(([prefix, section]) => section.split('\n')
-    .filter(line => line.includes('<Route path=') && !line.includes('<Navigate'))
-    .map(line => prefix + line.match(/path="([^"]+)"/)![1])
+    .filter(line => /<Route\b/.test(line) && /\bpath\s*=/.test(line) && !line.includes('<Navigate'))
+    .map(line => {
+      // Accept quoted JSX attributes and literal expressions, including templates.
+      const match = line.match(/\bpath\s*=\s*(["'])(.*?)\1/)
+        ?? line.match(/\bpath\s*=\s*\{\s*(["'`])(.*?)\1\s*\}/)
+      if (!match || (match[1] === '`' && match[2].includes('${'))) {
+        throw new Error('Design audit cannot resolve this route path; update the audit for dynamic paths: ' + line.trim())
+      }
+      return prefix + match[2]
+    })
     .filter(path => !path.includes('*')))
   expect(new Set([...publicRoutes, ...appRoutes.map(([path]) => path)])).toEqual(new Set(canonical))
 })

@@ -2,10 +2,14 @@
 
 /* Semantic tokens apply at the document so Radix portals inherit the same theme. */
 :root {
-  --radius-sm: 6px;
-  --radius-md: 12px;
-  --radius-lg: 10px;
-  --radius-xl: 14px;
+  /* Legacy aliases preserve the approved component geometry, not an ordered
+     size scale: medium controls use 12px; large panels have tighter 10px corners.
+     Prefer the role-named product tokens for new components. */
+  --radius-sm: var(--radius-input);
+  --radius-md: var(--radius-btn);
+  --radius-lg: var(--radius-panel);
+  --radius-xl: var(--radius-preview);
+  --app-topbar-height: 60px;
   --feature-lavender-ink: var(--color-accent);
   --feature-lavender-soft: var(--color-accent-soft);
   --feature-sky-ink: var(--color-info);
@@ -74,10 +78,10 @@ html[data-theme='light'] {
 .page-header p { font-size: 14px; line-height: 21px; }
 .page-header > :last-child { flex-wrap: wrap; }
 
-.app-topbar { height: 60px; padding: 0 24px; display: flex; align-items: center; justify-content: space-between; gap: 16px; position: sticky; top: 0; z-index: 40; background: var(--color-surface); }
+.app-topbar { height: var(--app-topbar-height); padding: 0 24px; display: flex; align-items: center; justify-content: space-between; gap: 16px; position: sticky; top: 0; z-index: 40; background: var(--color-surface); }
 .app-topbar::after { content: ''; position: absolute; bottom: 0; left: 0; right: 0; height: 3px; background: linear-gradient(90deg, var(--pastel-mint), var(--pastel-lavender), var(--pastel-pink), var(--pastel-peach)); }
 .app-topbar-actions { display: flex; gap: 12px; align-items: center; font-size: 12px; }
-.app-sidebar { top: 60px; }
+.app-sidebar { top: var(--app-topbar-height); }
 .app-sidebar-expanded { width: 195px; }
 .app-sidebar-collapsed { width: 80px; }
 .app-content { padding-left: 80px; transition: padding-left 200ms ease; }
@@ -99,7 +103,8 @@ html[data-theme='light'] {
 .dashboard-review { grid-area: review; }
 .dashboard-matches { grid-area: matches; }
 .dashboard-documents { grid-area: documents; }
-.dashboard-logs { grid-area: logs; height: min(680px, calc(100dvh - 100px)); min-height: 420px; position: sticky; top: 78px; scroll-margin-top: 80px; }
+/* Keep sticky clearance and available height aligned with the shared topbar. */
+.dashboard-logs { grid-area: logs; height: min(680px, calc(100dvh - var(--app-topbar-height) - 40px)); min-height: 420px; position: sticky; top: calc(var(--app-topbar-height) + 18px); scroll-margin-top: calc(var(--app-topbar-height) + 20px); }
 .stat-card { background: linear-gradient(120deg, var(--feature-soft), var(--color-surface) 80%); border-color: color-mix(in srgb, var(--feature-ink) 18%, var(--color-surface)); box-shadow: none; }
 .stat-card [data-stat-value] { color: var(--feature-ink); font-weight: 500; }
 .log-panel { background: linear-gradient(120deg, var(--feature-soft), var(--color-surface) 80%); border-color: color-mix(in srgb, var(--feature-ink) 18%, var(--color-surface)); }
