@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState, useEffect, useRef } from 'react'
+import { useLocation } from 'react-router-dom'
 import { Check } from 'lucide-react'
 import { settingsApi } from '../../api/settings'
 import { TagInput } from '../../components/TagInput'
@@ -11,6 +12,8 @@ import type { SearchTarget, WorkPreferences } from '../../types'
 import { cn } from '../../lib'
 import { TargetRoleList } from '../../components/settings/TargetRoleList'
 import { useGeneralSettings } from '../../hooks/useGeneralSettings'
+import { useAuth } from '../../contexts/AuthContext'
+import { clearPreferencesDraft, restorePreferencesDraft, savePreferencesDraft } from '../../state/preferencesDraft'
 
 function Radio({ label, checked, onChange }: { label: string; checked: boolean; onChange: () => void }) {
   return (
@@ -105,21 +108,43 @@ function formatLabel(key: string): string {
 
 export function Preferences() {
   const qc = useQueryClient()
-  const { data } = useQuery({ queryKey: ['settings-preferences'], queryFn: settingsApi.preferences.get })
+  const { user } = useAuth()
+  const { hash } = useLocation()
+  const { data, isFetching } = useQuery({ queryKey: ['settings-preferences'], queryFn: settingsApi.preferences.get })
   const [form, setForm] = useState<WorkPreferences>(DEFAULT)
   const [saved, setSaved] = useState(false)
   const [attachmentsBusy, setAttachmentsBusy] = useState(false)
+  const [preferencesReady, setPreferencesReady] = useState(false)
   const initialized = useRef(false)
+  const originalPreferences = useRef<WorkPreferences | undefined>(undefined)
+  const serverRoleStructure = useRef('')
   const { data: generalSettings } = useGeneralSettings()
 
   useEffect(() => {
     if (!data) return
-    if (!initialized.current) { initialized.current = true; setForm(normalizePrefs(data)) }
-    else setForm(f => ({ ...f, target_role_limit: data.target_role_limit, target_role_plan: data.target_role_plan }))
-  }, [data])
+    if (!initialized.current && isFetching) return
+    const structure = JSON.stringify(data.target_roles?.map(r => [r.id, r.title]))
+    const previousStructure = serverRoleStructure.current
+    if (!initialized.current) { initialized.current = true; originalPreferences.current = normalizePrefs(data); serverRoleStructure.current = structure; setForm(normalizePrefs(user ? restorePreferencesDraft(user.id, data) : data)); setPreferencesReady(true) }
+    else setForm(f => {
+      const localStructure = JSON.stringify(f.target_roles?.map(r => [r.id, r.title]))
+      if (structure === previousStructure) {
+        // Attachment completions may refresh while role titles or filters have
+        // unsaved edits. Merge only the authoritative document slots/revision.
+        const live = new Map(data.target_roles?.map(r => [r.id, r]))
+        return { ...f, target_role_limit: data.target_role_limit, target_role_plan: data.target_role_plan, target_roles_revision: data.target_roles_revision, target_roles: f.target_roles?.map(r => live.has(r.id) ? { ...r, resume_version_id: live.get(r.id)?.resume_version_id, cover_version_id: live.get(r.id)?.cover_version_id } : r) }
+      }
+      if (localStructure === previousStructure) {
+        serverRoleStructure.current = structure
+        return { ...f, target_roles: data.target_roles, positions: data.positions, target_roles_revision: data.target_roles_revision, target_role_limit: data.target_role_limit, target_role_plan: data.target_role_plan }
+      }
+      return { ...f, target_role_limit: data.target_role_limit, target_role_plan: data.target_role_plan }
+    })
+  }, [data, isFetching, user])
 
   async function refreshRoleDocuments() {
     const latest = await settingsApi.preferences.get()
+    serverRoleStructure.current = JSON.stringify(latest.target_roles?.map(r => [r.id, r.title]))
     setForm(f => ({ ...f, target_roles: latest.target_roles ?? [], positions: latest.positions ?? [], target_roles_revision: latest.target_roles_revision, target_role_limit: latest.target_role_limit, target_role_plan: latest.target_role_plan }))
     qc.setQueryData(['settings-preferences'], latest)
   }
@@ -127,10 +152,34 @@ export function Preferences() {
   async function persistPreferences() {
     await settingsApi.preferences.set(form)
     const latest = await settingsApi.preferences.get()
+    originalPreferences.current = normalizePrefs(latest)
+    serverRoleStructure.current = JSON.stringify(latest.target_roles?.map(r => [r.id, r.title]))
     setForm(f => ({ ...f, target_roles: latest.target_roles ?? [], positions: latest.positions ?? [], target_roles_revision: latest.target_roles_revision, target_role_limit: latest.target_role_limit, target_role_plan: latest.target_role_plan }))
     qc.setQueryData(['settings-preferences'], latest)
+    if (user) clearPreferencesDraft(user.id)
     return latest
   }
+
+  async function persistForGeneration() {
+    const latest = await settingsApi.preferences.get()
+    await settingsApi.preferences.set({ ...latest, target_roles: form.target_roles, positions: form.positions, target_roles_revision: form.target_roles_revision })
+    const savedRoles = await settingsApi.preferences.get()
+    serverRoleStructure.current = JSON.stringify(savedRoles.target_roles?.map(r => [r.id, r.title]))
+    const draft = { ...form, target_roles: savedRoles.target_roles, positions: savedRoles.positions, target_roles_revision: savedRoles.target_roles_revision, target_role_limit: savedRoles.target_role_limit, target_role_plan: savedRoles.target_role_plan }
+    if (user) savePreferencesDraft(user.id, draft, originalPreferences.current)
+    setForm(draft)
+    qc.setQueryData(['settings-preferences'], savedRoles)
+    return savedRoles
+  }
+
+  useEffect(() => {
+    if (!data || !preferencesReady || !hash.startsWith('#target-role-')) return
+    const element = document.getElementById(decodeURIComponent(hash.slice(1)))
+    if (!element) return
+    element.scrollIntoView?.({ block: 'center' })
+    const animation = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? undefined : element.animate?.([{ outline: '2px solid var(--color-accent)' }, { outline: '2px solid transparent' }], { duration: 1600 })
+    return () => animation?.cancel()
+  }, [data, hash, preferencesReady])
 
   const save = useMutation({
     mutationFn: persistPreferences,
@@ -156,9 +205,9 @@ export function Preferences() {
       />
 
       <SettingsSection title="Target roles">
-        <TargetRoleList preferences={form} policies={generalSettings?.document_policies} disabled={!data || save.isPending} onBusyChange={setAttachmentsBusy}
+        <TargetRoleList preferences={form} policies={generalSettings?.document_policies} disabled={!preferencesReady || save.isPending} onBusyChange={setAttachmentsBusy}
           onChange={roles => { setSaved(false); setForm(f => ({ ...f, target_roles: roles, positions: roles.map(r => r.title) })) }}
-          persist={persistPreferences} refresh={refreshRoleDocuments} />
+          persist={persistPreferences} persistForGeneration={persistForGeneration} refresh={refreshRoleDocuments} />
       </SettingsSection>
 
       <SettingsSection title="Search targets" description="Location searches and work arrangements per region.">
@@ -229,7 +278,7 @@ export function Preferences() {
       </SettingsSection>
 
       {save.isError && <p role="alert" className="text-sm text-[var(--color-danger)]">{save.error.message}</p>}
-      <Button variant="primary" fullWidth disabled={attachmentsBusy || !data} loading={save.isPending} leftIcon={saved ? <Check size={14} /> : undefined} onClick={() => save.mutate()}>
+      <Button variant="primary" fullWidth disabled={attachmentsBusy || !preferencesReady} loading={save.isPending} leftIcon={saved ? <Check size={14} /> : undefined} onClick={() => save.mutate()}>
         {saved ? 'Saved' : 'Save changes'}
       </Button>
     </div>

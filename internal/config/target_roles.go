@@ -161,7 +161,7 @@ func (s *Store) SetRoleAttachment(ctx context.Context, userID, roleID, kind, ver
 	if kind == "cover_letter" {
 		slot = &p.TargetRoles[index].CoverVersionID
 	}
-	if expected != nil && *slot != *expected {
+	if expected != nil && *slot != *expected && *slot != versionID {
 		return ErrTargetRoleConflict
 	}
 	if versionID != "" {
