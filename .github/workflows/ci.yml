@@ -4,61 +4,117 @@ on:
   push:
     branches: [main, master]
   pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  test:
+  changes:
     runs-on: ubuntu-24.04
+    outputs:
+      go_packages: ${{ steps.plan.outputs.go_packages }}
+      go_fingerprint: ${{ steps.plan.outputs.go_fingerprint }}
+      browser: ${{ steps.plan.outputs.browser }}
+      frontend: ${{ steps.plan.outputs.frontend }}
+      scripts: ${{ steps.plan.outputs.scripts }}
+      e2e: ${{ steps.plan.outputs.e2e }}
+      e2e_specs: ${{ steps.plan.outputs.e2e_specs }}
     steps:
       - uses: actions/checkout@v4
-
+        with:
+          fetch-depth: 0
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
           cache: true
+      - name: Verify CI selection rules
+        run: python3 -m unittest discover -s scripts -p test_ci_plan.py
+      - name: Select checks
+        id: plan
+        env:
+          CI_BASE: ${{ github.event.pull_request.base.sha }}
+          CI_EVENT: ${{ github.event_name }}
+        run: |
+          if [ "$CI_EVENT" = pull_request ]; then
+            python3 scripts/ci_plan.py plan --base "$CI_BASE"
+          else
+            python3 scripts/ci_plan.py plan --full
+          fi
 
+  go-tests:
+    needs: changes
+    if: ${{ needs.changes.outputs.go_packages != '[]' }}
+    runs-on: ubuntu-24.04
+    env:
+      CI: "1"
+      CI_GO_PACKAGES: ${{ needs.changes.outputs.go_packages }}
+      CI_GO_FINGERPRINT: ${{ needs.changes.outputs.go_fingerprint }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Identify the Go runner image
+        id: runtime
+        run: python3 -c 'import os; print("image=" + os.environ.get("ImageVersion", "unknown"))' >> "$GITHUB_OUTPUT"
+      - uses: actions/cache/restore@v4
+        id: go-cache
+        if: ${{ github.event_name == 'pull_request' && steps.runtime.outputs.image != 'unknown' }}
+        with:
+          path: /tmp/jobifai-verified-go
+          key: verified-go-${{ runner.os }}-${{ steps.runtime.outputs.image }}-${{ needs.changes.outputs.go_fingerprint }}
+      - name: Verify reused Go checks
+        if: ${{ steps.go-cache.outputs.cache-hit == 'true' }}
+        run: python3 scripts/ci_plan.py verify-go
+      - uses: actions/setup-go@v5
+        if: ${{ steps.go-cache.outputs.cache-hit != 'true' }}
+        with:
+          go-version-file: go.mod
+          cache: true
       - uses: actions/setup-node@v4
+        if: ${{ steps.go-cache.outputs.cache-hit != 'true' && needs.changes.outputs.browser == 'true' }}
         with:
           node-version: "22"
           cache: npm
           cache-dependency-path: web/package-lock.json
-
-      - name: Install frontend dependencies
+      - name: Install browser regression dependencies
+        if: ${{ steps.go-cache.outputs.cache-hit != 'true' && needs.changes.outputs.browser == 'true' }}
         run: cd web && npm ci
-
-      - name: Install Chromium for Go browser regressions
+      - name: Install Chromium for selected Go tests
+        if: ${{ steps.go-cache.outputs.cache-hit != 'true' && needs.changes.outputs.browser == 'true' }}
         timeout-minutes: 10
         run: |
           python3 -m unittest discover -s scripts -p test_configure_ci_apt_mirrors.py
           sudo python3 scripts/configure_ci_apt_mirrors.py
           cd web && npx playwright install --with-deps chromium
-
       - name: Configure Rod browser
+        if: ${{ steps.go-cache.outputs.cache-hit != 'true' && needs.changes.outputs.browser == 'true' }}
         run: echo "ROD_BROWSER_BIN=$(cd web && node -e "console.log(require('playwright').chromium.executablePath())")" >> "$GITHUB_ENV"
-
-      - name: LinkedIn resolver DOM regressions
-        run: cd web && node --test linkedin-resolver-check.cjs
-
-      - name: LinkedIn historical recovery tests
-        run: python3 -m unittest discover -s scripts -p test_recover_linkedin_identity.py
-
-      - name: LinkedIn captured-layout and approval regressions
-        run: go test ./internal/bot -run '^Test(NewManagerLazy_PreservesDeclaredJobIdentity|RunSubmit_PostApplyDriftNoAppliedRecord|LinkedInResolver_CapturedSDUIPages|SubmitEasyApply_CapturedSDUINative|ProcessJob_CapturedSDUIExternal_IsScored|EvaluationRetry_CapturedExternalRechecksAndScores|LinkedInURLListing_UsesRefreshedControl|ProcessJob_AlreadyAppliedAfterDescriptionExpansion)$' -count=1 -timeout=120s
-        env:
-          CI: "1"
-
-      - name: Build metadata regressions
-        run: python3 -m unittest discover -s scripts -p test_build_metadata.py
-
-      - name: Lint
-        run: |
-          go install github.com/golangci/golangci-lint/cmd/golangci-lint@latest
-          make lint
-
-      - name: Go + frontend tests with coverage
-        run: make test-coverage
-        env:
-          CI: "1"
-
+      - uses: actions/cache@v4
+        if: ${{ steps.go-cache.outputs.cache-hit != 'true' }}
+        id: lint-cache
+        with:
+          path: ~/go/bin/golangci-lint
+          key: golangci-lint-${{ runner.os }}-${{ runner.arch }}-v1.64.8-${{ hashFiles('go.mod') }}
+      - name: Install pinned Go linter
+        if: ${{ steps.go-cache.outputs.cache-hit != 'true' && steps.lint-cache.outputs.cache-hit != 'true' }}
+        run: go install github.com/golangci/golangci-lint/cmd/golangci-lint@v1.64.8
+      - name: Lint selected Go packages
+        if: ${{ steps.go-cache.outputs.cache-hit != 'true' }}
+        run: python3 scripts/ci_plan.py go-lint
+      - name: Test selected Go packages with race detection and coverage
+        if: ${{ steps.go-cache.outputs.cache-hit != 'true' }}
+        run: python3 scripts/ci_plan.py go
+      - name: Record successful Go verification
+        if: ${{ github.event_name == 'pull_request' && steps.go-cache.outputs.cache-hit != 'true' }}
+        run: python3 scripts/ci_plan.py record-go
+      - uses: actions/cache/save@v4
+        if: ${{ github.event_name == 'pull_request' && steps.go-cache.outputs.cache-hit != 'true' && steps.runtime.outputs.image != 'unknown' }}
+        with:
+          path: /tmp/jobifai-verified-go
+          key: verified-go-${{ runner.os }}-${{ steps.runtime.outputs.image }}-${{ needs.changes.outputs.go_fingerprint }}
       - name: Upload Go coverage artifact
         if: always()
         uses: actions/upload-artifact@v4
@@ -66,36 +122,82 @@ jobs:
           name: go-coverage
           path: coverage.out
 
-  e2e:
+  frontend:
+    needs: changes
+    if: ${{ needs.changes.outputs.frontend == 'true' }}
     runs-on: ubuntu-24.04
-    needs: test
     steps:
       - uses: actions/checkout@v4
-
-      - uses: actions/setup-go@v5
-        with:
-          go-version-file: go.mod
-          cache: true
-
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
           cache: npm
           cache-dependency-path: web/package-lock.json
+      - run: cd web && npm ci
+      - name: Frontend lint, build and coverage
+        run: |
+          cd web
+          npm run lint
+          npm run build
+          npm run test:coverage
+        env:
+          CI: "1"
 
-      - name: Install frontend dependencies
-        run: cd web && npm ci
+  scripts:
+    needs: changes
+    if: ${{ needs.changes.outputs.scripts == 'true' }}
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: cd web && npm ci
+      - name: Script and LinkedIn resolver regressions
+        run: |
+          python3 -m unittest discover -s scripts -p 'test_*.py'
+          cd web && node --test linkedin-resolver-check.cjs
 
+  e2e:
+    needs: changes
+    if: ${{ needs.changes.outputs.e2e == 'true' }}
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: cd web && npm ci
       - name: Install Playwright browser
         timeout-minutes: 10
         run: |
+          python3 -m unittest discover -s scripts -p test_configure_ci_apt_mirrors.py
           sudo python3 scripts/configure_ci_apt_mirrors.py
           cd web && npx playwright install --with-deps chromium
-
-      - name: Expose Playwright Chromium as ROD_BROWSER_BIN
+      - name: Expose Chromium to Rod
         run: echo "ROD_BROWSER_BIN=$(cd web && node -e "console.log(require('playwright').chromium.executablePath())")" >> "$GITHUB_ENV"
-
-      - name: Playwright e2e (includes seeded job fixtures)
-        run: make test-e2e
+      - name: Selected end-to-end tests
+        run: python3 scripts/ci_plan.py e2e
         env:
           CI: "1"
+          CI_E2E_SPECS: ${{ needs.changes.outputs.e2e_specs }}
+
+  # Preserve the existing required "test" check, including on docs-only PRs.
+  test:
+    needs: [changes, go-tests, frontend, scripts, e2e]
+    if: ${{ always() }}
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Require every selected check to succeed
+        run: python3 scripts/ci_plan.py gate
+        env:
+          CI_NEEDS: ${{ toJSON(needs) }}
