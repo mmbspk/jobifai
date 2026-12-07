@@ -59,9 +59,10 @@ export function Button({
 
   return (
     <button
+      data-variant={variant}
       disabled={disabled || loading}
       className={cn(
-        'inline-flex items-center justify-center transition-all',
+        'ui-button inline-flex items-center justify-center transition-all',
         sizeClass,
         variantClass,
         fullWidth && 'w-full',

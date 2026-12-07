@@ -4,6 +4,7 @@ import { LayoutDashboard, Briefcase, ClipboardCheck, Sparkles, Settings } from '
 import { cn } from '../../lib'
 import { useManualReview, usePendingReviews } from '../../hooks/useManualReview'
 import { DialogRoot, DialogTrigger, DialogContent } from '../ui/dialog'
+import { featureToneForPath } from '../../lib/featureTheme'
 
 const TABS = [
   { to: '/', icon: LayoutDashboard, label: 'Home', end: true },
@@ -19,6 +20,7 @@ const JOB_LINKS = [
   { to: '/jobs/skipped', label: 'Skipped' },
   { to: '/jobs/cannot-apply', label: 'Cannot Apply' },
   { to: '/documents', label: 'Documents' },
+  { to: '/#logs', label: 'Logs' },
 ] as const
 
 export function AppBottomNav() {
@@ -33,7 +35,7 @@ export function AppBottomNav() {
 
   return (
     <nav
-      className="fixed bottom-0 left-0 right-0 z-40 border-t border-[var(--color-border)] bg-[var(--color-surface)]/96 backdrop-blur-xl md:hidden"
+      className="app-bottom-nav fixed bottom-0 left-0 right-0 z-40 border-t border-[var(--color-border)] bg-[var(--color-surface)]/96 backdrop-blur-xl md:hidden"
       style={{ paddingBottom: 'max(10px, env(safe-area-inset-bottom))' }}
     >
       <div className="flex max-w-lg mx-auto">
@@ -89,6 +91,7 @@ export function AppBottomNav() {
             <NavLink
               key={to}
               to={to}
+              data-tone={featureToneForPath(to)}
               end={end}
               className={({ isActive }) =>
                 cn(

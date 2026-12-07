@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
 import { useEffect, useRef, useState } from 'react'
 import { ChevronRight, CircleSlash2, ClipboardCheck, FileText, Send, Settings, Star } from 'lucide-react'
-import { Link, useNavigate } from 'react-router-dom'
+import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { useBot } from '../hooks/useBot'
 import { useLogs } from '../hooks/useLogs'
 import { LogPanel } from '../components/LogPanel'
@@ -20,8 +20,18 @@ import { useSetupReadiness } from '../hooks/useSetupReadiness'
 import { useQuota } from '../hooks/useQuota'
 import { quotaBlockMessage } from '../lib/quotaMessages'
 
+function focusLogs() {
+  const panel = document.getElementById('logs')
+  panel?.scrollIntoView({ block: 'nearest' })
+  panel?.querySelector<HTMLElement>('[role="region"]')?.focus({ preventScroll: true })
+}
+
 export function Dashboard() {
   const navigate = useNavigate()
+  const location = useLocation()
+  useEffect(() => {
+    if (location.hash === '#logs') focusLogs()
+  }, [location.hash])
   const { user } = useAuth()
   const review = useManualReview()
   const { status, start, stop, pause, resume, startError } = useBot()
@@ -84,14 +94,15 @@ export function Dashboard() {
       : review.enabled ? 'Your search, applications, and review controls are ready.' : 'Your search and application controls are ready.'
 
   return (
-    <div className="space-y-8">
+    <div className="dashboard-page">
       <PageHeader
         title={greeting}
         description={description}
         actions={
-          <Button variant="secondary" size="sm" leftIcon={<Settings size={14} />} onClick={() => navigate('/settings/application')}>
-            Settings
-          </Button>
+          <>
+            <Button variant="ghost" size="sm" onClick={focusLogs}>View logs</Button>
+            <Button variant="secondary" size="sm" leftIcon={<Settings size={14} />} onClick={() => navigate('/settings/application')}>Settings</Button>
+          </>
         }
       />
 
@@ -104,8 +115,8 @@ export function Dashboard() {
         onRefresh={setup.refresh}
       />
 
-      <div className="xl:grid xl:grid-cols-[minmax(0,1fr)_360px] xl:gap-6 xl:items-start space-y-8 xl:space-y-0">
-        <div className="space-y-8 min-w-0">
+      <div className="dashboard-grid">
+        <div className="dashboard-primary">
           <BotStatusCard
             status={status}
             state={state}
@@ -133,7 +144,8 @@ export function Dashboard() {
 
           <Link
             to="/documents"
-            className="flex items-center gap-3 rounded-[var(--radius-lg)] border border-[var(--color-border)] bg-[var(--color-surface)] px-4 py-3 text-sm hover:border-[var(--color-accent)]/40 transition-colors"
+            data-tone="rose"
+            className="feature-panel dashboard-documents flex items-center gap-3 px-4 py-3 text-sm hover:border-[var(--color-accent)]/40 transition-colors"
           >
             <FileText size={18} className="text-[var(--color-accent)]" />
             <span className="flex-1">
@@ -143,7 +155,7 @@ export function Dashboard() {
             <ChevronRight size={16} className="text-[var(--color-text-dim)]" />
           </Link>
 
-          <div className={review.enabled ? 'grid grid-cols-1 sm:grid-cols-2 gap-3' : 'grid grid-cols-1 sm:grid-cols-3 gap-3'}>
+          <div className={'dashboard-stats ' + (review.enabled ? 'grid grid-cols-1 sm:grid-cols-2 gap-3' : 'grid grid-cols-1 sm:grid-cols-3 gap-3')}>
             <StatCard
               label="Applied today"
               value={stats?.applied_today ?? 0}
@@ -157,7 +169,7 @@ export function Dashboard() {
               value={pendingCount}
               sub={pendingCount > 0 ? 'Ready for your decision' : 'Nothing waiting'}
               icon={<ClipboardCheck size={18} />}
-              tone="accent"
+              tone="peach"
               accent={pendingCount > 0}
               onClick={() => navigate('/review')}
             />}
@@ -166,7 +178,7 @@ export function Dashboard() {
               value={stats?.top_matches_count ?? 0}
               sub="Strong roles to consider"
               icon={<Star size={18} />}
-              tone="info"
+              tone="accent"
               onClick={() => navigate('/jobs/top-matches')}
             />
             <StatCard
@@ -182,7 +194,8 @@ export function Dashboard() {
           {pendingCount > 0 && (
             <Link
               to="/review"
-              className="flex items-center gap-3 rounded-[var(--radius-lg)] border border-[var(--color-warn)]/30 bg-[var(--color-warn-soft)] px-4 py-3 hover:border-[var(--color-warn)]/45 transition-colors shadow-[var(--shadow-sm)]"
+              data-tone="peach"
+              className="feature-panel dashboard-review flex items-center gap-3 px-4 py-3 hover:border-[var(--color-warn)]/45 transition-colors"
             >
               <ClipboardCheck size={18} className="text-[var(--color-warn)] shrink-0" />
               <span className="text-sm text-[var(--color-text)]">
@@ -192,8 +205,8 @@ export function Dashboard() {
             </Link>
           )}
 
-          <section className="overflow-hidden rounded-[var(--radius-xl)] border border-[var(--color-border)] bg-[var(--color-surface)] shadow-[var(--shadow-card)]">
-            <div className="flex items-center justify-between gap-4 px-5 py-4">
+          <section data-tone="lavender" className="feature-panel dashboard-matches overflow-hidden">
+            <div className="feature-panel-heading flex items-center justify-between gap-4 px-5 py-4">
               <div>
                 <h2 className="text-base font-semibold text-[var(--color-text)]">Top matches</h2>
                 <p className="mt-1 text-xs text-[var(--color-text-dim)]">The strongest roles from your latest search.</p>
@@ -225,12 +238,9 @@ export function Dashboard() {
             </div>
           </section>
 
-          <div className="xl:hidden h-[clamp(16rem,45dvh,28rem)] min-h-[16rem]">
-            <ActivitySection lines={lines} connected={connected} hasHistory={hasHistory} onClear={wipe} currentJob={status?.current_job} />
-          </div>
         </div>
 
-        <div className="hidden xl:flex xl:sticky xl:top-6 xl:h-[min(calc(100dvh-7rem),40rem)] xl:min-h-[18rem] xl:w-full xl:self-start">
+        <div className="dashboard-logs" data-tone="sky" id="logs">
           <ActivitySection lines={lines} connected={connected} hasHistory={hasHistory} onClear={wipe} currentJob={status?.current_job} />
         </div>
       </div>
@@ -250,7 +260,7 @@ function ActivitySection({
   return (
     <div className="flex h-full min-h-0 flex-col">
       <div className="mb-2 flex shrink-0 items-center justify-between">
-        <h2 className="text-sm font-semibold text-[var(--color-text)]">Activity</h2>
+        <h2 className="text-sm font-semibold text-[var(--feature-ink)]">Logs</h2>
         {hasHistory && (
           <span className="text-xs text-[var(--color-text-dim)]">Showing last run</span>
         )}

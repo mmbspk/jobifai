@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react'
-import { NavLink, useNavigate } from 'react-router-dom'
+import { NavLink, useLocation, useNavigate } from 'react-router-dom'
 import {
   LayoutDashboard, ClipboardCheck, Send, CircleSlash2, Hand, Star, Sparkles, Settings,
-  Sun, Moon, LogOut, Zap, ChevronLeft, ChevronRight, Shield, FileText,
+  Sun, Moon, LogOut, Zap, ChevronLeft, ChevronRight, Shield, FileText, Logs,
 } from 'lucide-react'
 import * as Tooltip from '@radix-ui/react-tooltip'
 import { cn } from '../../lib'
@@ -13,6 +13,7 @@ import { useTheme } from '../../hooks/useTheme'
 import { useAuth } from '../../contexts/AuthContext'
 import { JobifaiLogo } from '../brand/JobifaiLogo'
 import { SidebarCreditsMeter } from '../quota/SidebarCreditsMeter'
+import { featureToneForPath } from '../../lib/featureTheme'
 
 const PRIMARY_NAV = [
   { to: '/', icon: LayoutDashboard, label: 'Home', end: true },
@@ -21,6 +22,7 @@ const PRIMARY_NAV = [
   { to: '/jobs/top-matches', icon: Star, label: 'Top Matches' },
   { to: '/documents', icon: FileText, label: 'Documents' },
   { to: '/generate', icon: Sparkles, label: 'Generate' },
+  { to: '/#logs', icon: Logs, label: 'Logs' },
 ] as const
 
 const JOBS_NAV = [
@@ -31,6 +33,7 @@ const JOBS_NAV = [
 interface AppSidebarProps {
   readonly collapsed: boolean
   readonly onToggle: () => void
+  readonly showBrand?: boolean
 }
 
 function NavItem({
@@ -44,16 +47,22 @@ function NavItem({
   collapsed: boolean
   pendingCount: number
 }) {
+  const location = useLocation()
+  const selected = (active: boolean) => active && (
+    to === '/#logs' ? location.hash === '#logs' : to !== '/' || location.hash !== '#logs'
+  )
   const link = (
     <NavLink
       to={to}
+      data-tone={featureToneForPath(to)}
+      aria-current={to === '/#logs' ? (location.pathname === '/' && location.hash === '#logs' ? 'page' : false) : to === '/' && location.hash === '#logs' ? false : undefined}
       end={end}
       title={collapsed ? label : undefined}
       className={({ isActive }) =>
         cn(
-          'flex min-h-[43px] items-center rounded-[var(--radius-md)] text-sm transition-colors',
+          'app-nav-link flex min-h-[43px] items-center rounded-[var(--radius-md)] text-sm transition-colors',
           collapsed ? 'justify-center px-0' : 'gap-3 px-3',
-          isActive
+          selected(isActive)
             ? 'bg-[var(--color-accent-soft)] text-[var(--color-accent)] font-semibold'
             : 'text-[var(--color-text-muted)] hover:bg-[var(--color-surface-2)] hover:text-[var(--color-text)]',
         )
@@ -61,7 +70,7 @@ function NavItem({
     >
       {({ isActive }) => (
         <>
-          <Icon size={16} strokeWidth={1.8} className={isActive ? 'text-[var(--color-accent)]' : ''} />
+          <Icon size={16} strokeWidth={1.8} className={selected(isActive) ? 'text-[var(--feature-ink)]' : ''} />
           {!collapsed && <span className="flex-1 truncate">{label}</span>}
           {!collapsed && badge && pendingCount > 0 && (
             <span className="text-[10px] bg-[var(--color-accent)] text-white rounded-full min-w-[1.125rem] h-[1.125rem] px-1 flex items-center justify-center font-semibold">
@@ -110,7 +119,7 @@ function useMinWidthLg() {
   return lg
 }
 
-export function AppSidebar({ collapsed, onToggle }: AppSidebarProps) {
+export function AppSidebar({ collapsed, onToggle, showBrand = true }: AppSidebarProps) {
   const isLg = useMinWidthLg()
   const expanded = isLg && !collapsed
   const { user, logout } = useAuth()
@@ -131,16 +140,16 @@ export function AppSidebar({ collapsed, onToggle }: AppSidebarProps) {
     <Tooltip.Provider>
       <aside
         className={cn(
-          'hidden md:flex flex-col fixed left-0 top-0 bottom-0 z-40',
+          'app-sidebar hidden md:flex flex-col fixed left-0 bottom-0 z-40',
           'border-r border-[var(--color-border-subtle)] bg-[var(--color-surface)]/96 backdrop-blur-xl',
-          expanded ? 'md:w-20 lg:w-64' : 'md:w-20',
+          expanded ? 'app-sidebar-expanded' : 'app-sidebar-collapsed',
         )}
         style={{ transition: 'width 200ms' }}
       >
-        <div className="flex h-[76px] items-center px-5 gap-1">
-          <NavLink to="/" className="flex items-center flex-1 min-w-0 overflow-hidden">
+        <div className={cn('flex items-center px-3 gap-1', showBrand ? 'h-[76px]' : 'h-10 justify-end')}>
+          {showBrand && <NavLink to="/" className="flex items-center flex-1 min-w-0 overflow-hidden">
             <JobifaiLogo markSize={28} showWordmark={expanded} className="text-sm" />
-          </NavLink>
+          </NavLink>}
           <button
             type="button"
             onClick={onToggle}
@@ -248,14 +257,14 @@ export function AppSidebar({ collapsed, onToggle }: AppSidebarProps) {
             </div>
           )}
           <div className={cn('flex items-center', !expanded ? 'flex-col gap-2' : 'justify-between')}>
-            <button
+            {showBrand && <button
               type="button"
               onClick={toggle}
               title={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
               className="p-2 rounded-md hover:bg-[var(--color-surface-2)] text-[var(--color-text-dim)] hover:text-[var(--color-text)] transition-colors min-w-[44px] min-h-[44px] lg:min-h-0 lg:min-w-0 lg:p-1 flex items-center justify-center"
             >
               {theme === 'dark' ? <Sun size={16} /> : <Moon size={16} />}
-            </button>
+            </button>}
             {user && (
               <button
                 type="button"

@@ -300,8 +300,8 @@ export function notifyLogout(): void {
   }
 }
 
-// Start the singleton connection immediately when this module is first imported.
-store.connect()
+// The authenticated hook binds the connection below. Public-page imports must
+// not open a socket without a user session.
 
 // ── Hook ──────────────────────────────────────────────────────────────────────
 

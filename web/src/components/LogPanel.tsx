@@ -4,11 +4,11 @@ import type { LogLine, LogLevel } from '../hooks/useLogs'
 
 const LEVEL_STYLE: Record<LogLevel, string> = {
   debug:    'text-[var(--color-text-dim)]',
-  info:     'text-sky-400',
-  success:  'text-emerald-400',
-  warning:  'text-amber-400',
-  error:    'text-red-400',
-  critical: 'text-red-300 font-bold',
+  info:     'text-[var(--color-info)]',
+  success:  'text-[var(--color-success)]',
+  warning:  'text-[var(--color-warn)]',
+  error:    'text-[var(--color-danger)]',
+  critical: 'text-[var(--color-danger)] font-bold',
 }
 
 const LEVEL_PREFIX: Record<LogLevel, string> = {
@@ -27,14 +27,14 @@ function isSuccessMessage(msg: string): boolean {
 }
 
 function getBadgeClass(line: LogLine): string {
-  if (line.llmCall) return line.message.includes('call failed') ? 'text-red-400' : 'text-[var(--color-accent)]'
-  if (isSuccessMessage(line.message)) return 'text-emerald-400'
+  if (line.llmCall) return line.message.includes('call failed') ? 'text-[var(--color-danger)]' : 'text-[var(--color-accent)]'
+  if (isSuccessMessage(line.message)) return 'text-[var(--color-success)]'
   return LEVEL_STYLE[line.level]
 }
 
 function getMessageClass(line: LogLine): string {
-  if (line.llmCall) return line.message.includes('call failed') ? 'text-red-400' : 'text-[var(--color-accent)]'
-  if (isSuccessMessage(line.message)) return 'text-emerald-400'
+  if (line.llmCall) return line.message.includes('call failed') ? 'text-[var(--color-danger)]' : 'text-[var(--color-accent)]'
+  if (isSuccessMessage(line.message)) return 'text-[var(--color-success)]'
   if (line.level === 'error' || line.level === 'critical') return LEVEL_STYLE[line.level]
   return 'text-[var(--color-text-muted)]'
 }
@@ -59,7 +59,7 @@ function buildHighlightedHtml(text: string, query: string): string {
     const idx = lower.indexOf(lowerQ, i)
     if (idx === -1) { result += escapeHtml(text.slice(i)); break }
     result += escapeHtml(text.slice(i, idx))
-    result += `<mark class="bg-amber-400/30 text-amber-200 rounded-sm">${escapeHtml(text.slice(idx, idx + query.length))}</mark>`
+    result += `<mark class="log-highlight">${escapeHtml(text.slice(idx, idx + query.length))}</mark>`
     i = idx + query.length
   }
   return result
@@ -77,7 +77,6 @@ export function LogPanel({ lines, connected, onClear, className, currentJob }: P
   const [autoScroll, setAutoScroll] = useState(true)
   const [showSearch, setShowSearch] = useState(false)
   const [searchQuery, setSearchQuery] = useState('')
-  const bottomRef = useRef<HTMLDivElement>(null)
   const containerRef = useRef<HTMLDivElement>(null)
   const searchRef = useRef<HTMLInputElement>(null)
 
@@ -86,26 +85,21 @@ export function LogPanel({ lines, connected, onClear, className, currentJob }: P
     : lines
 
   useEffect(() => {
-    if (autoScroll && !searchQuery) bottomRef.current?.scrollIntoView({ behavior: 'instant' })
+    const area = containerRef.current
+    if (autoScroll && !searchQuery && area) area.scrollTop = area.scrollHeight
   }, [lines, autoScroll, searchQuery])
 
   useEffect(() => {
     if (showSearch) searchRef.current?.focus()
   }, [showSearch])
 
-  useEffect(() => {
-    function onKeyDown(e: KeyboardEvent) {
-      if ((e.ctrlKey || e.metaKey) && e.key === 'f') {
-        e.preventDefault()
-        setShowSearch(v => {
-          if (v) setSearchQuery('')
-          return !v
-        })
-      }
+  function handlePanelKeyDown(e: React.KeyboardEvent) {
+    if ((e.ctrlKey || e.metaKey) && e.key === 'f') {
+      e.preventDefault()
+      setShowSearch(true)
+      searchRef.current?.focus()
     }
-    globalThis.addEventListener('keydown', onKeyDown)
-    return () => globalThis.removeEventListener('keydown', onKeyDown)
-  }, [])
+  }
 
   function handleSearchKeyDown(e: React.KeyboardEvent) {
     if (e.key === 'Escape') { setShowSearch(false); setSearchQuery('') }
@@ -121,14 +115,14 @@ export function LogPanel({ lines, connected, onClear, className, currentJob }: P
   }
 
   return (
-    <div className={cn(
-      'flex min-h-0 flex-col overflow-hidden rounded-xl border',
+    <div role="region" aria-label="Automation logs" tabIndex={0} onKeyDown={handlePanelKeyDown} className={cn(
+      'log-panel flex min-h-0 flex-col overflow-hidden rounded-xl border',
       'bg-[var(--color-background)] border-[var(--color-border)] shadow-[var(--shadow-sm)]',
       className,
     )}>
       {/* Toolbar */}
-      <div className="flex shrink-0 items-center justify-between border-b border-[var(--color-border)] bg-[var(--color-surface)] px-3 py-1.5">
-        <div className="flex items-center gap-2 text-xs text-[var(--color-text-muted)]">
+      <div className="log-toolbar flex shrink-0 items-center justify-between border-b border-[var(--color-border)] bg-[var(--color-surface)] px-3 py-1.5">
+        <div className="log-toolbar-summary flex items-center gap-2 text-xs text-[var(--color-text-muted)]">
           <span
             className={cn(
               'inline-block w-1.5 h-1.5 rounded-full',
@@ -138,14 +132,14 @@ export function LogPanel({ lines, connected, onClear, className, currentJob }: P
           <span className="font-terminal">{connected ? 'live' : 'disconnected'}</span>
           <span className="text-[var(--color-text-dim)]">·</span>
           {searchQuery ? (
-            <span className="text-amber-400 tabular-nums">{filteredLines.length} of {lines.length} lines</span>
+            <span className="text-[var(--color-warn)] tabular-nums">{filteredLines.length} of {lines.length} lines</span>
           ) : (
             <span className="text-[var(--color-text-dim)]">{lines.length} lines</span>
           )}
           {currentJob && (
             <>
               <span className="text-[var(--color-text-dim)]">·</span>
-              <span className="text-[var(--color-accent)] truncate max-w-[260px]">
+              <span className="log-current-role text-[var(--color-accent)] truncate max-w-[260px]">
                 {currentJob.company}, {currentJob.role}
               </span>
             </>
@@ -157,14 +151,16 @@ export function LogPanel({ lines, connected, onClear, className, currentJob }: P
             className={cn(
               'text-xs px-2 py-0.5 rounded',
               showSearch
-                ? 'bg-amber-500/15 text-amber-400'
+                ? 'bg-amber-500/15 text-[var(--color-warn)]'
                 : 'text-[var(--color-text-dim)] hover:text-[var(--color-text-muted)]',
             )}
+            aria-expanded={showSearch}
             title="Search logs (Ctrl+F)"
           >
             search
           </button>
           <button
+            aria-pressed={autoScroll}
             onClick={() => setAutoScroll(v => !v)}
             className={cn(
               'text-xs px-2 py-0.5 rounded',
@@ -196,11 +192,12 @@ export function LogPanel({ lines, connected, onClear, className, currentJob }: P
             value={searchQuery}
             onChange={e => setSearchQuery(e.target.value)}
             onKeyDown={handleSearchKeyDown}
+            aria-label="Filter logs"
             placeholder="filter logs…"
             className="flex-1 bg-transparent text-xs font-terminal text-[var(--color-text-muted)] placeholder:text-[var(--color-text-dim)] outline-none"
           />
           {searchQuery && (
-            <span className="text-xs text-amber-400 tabular-nums shrink-0">
+            <span className="text-xs text-[var(--color-warn)] tabular-nums shrink-0">
               {filteredLines.length} {filteredLines.length === 1 ? 'match' : 'matches'}
             </span>
           )}
@@ -230,7 +227,7 @@ export function LogPanel({ lines, connected, onClear, className, currentJob }: P
           {idx > 0 && line.message.includes(': processing,') && (
             <div className="my-1.5 border-t border-[var(--color-border)] opacity-40" />
           )}
-          <div className="flex gap-2 leading-relaxed">
+          <div className="log-line flex gap-2 leading-relaxed">
             <span className="shrink-0 text-[var(--color-text-dim)] tabular-nums text-[0.7rem]">
               {new Date(line.time).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
             </span>
@@ -238,13 +235,12 @@ export function LogPanel({ lines, connected, onClear, className, currentJob }: P
               {getBadgeLabel(line)}
             </span>
             <span
-              className={cn('break-all', getMessageClass(line))}
+              className={cn('log-message break-all', getMessageClass(line))}
               dangerouslySetInnerHTML={{ __html: buildHighlightedHtml(line.message, searchQuery) }}
             />
           </div>
           </div>
         ))}
-        <div ref={bottomRef} />
       </div>
     </div>
   )

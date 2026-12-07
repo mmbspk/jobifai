@@ -1,5 +1,5 @@
 /* Approved product palette; independent of the account theme. */
-.product-theme {
+:root, .product-theme {
   --bg-page: #ffffff;
   --bg-band: #faf9fc;
   --bg-dash: #fafbfc;
@@ -45,6 +45,9 @@
   --peach-soft: #ffe6db;
   --mint-ink: #06745d;
   --mint-soft: #d8f6ec;
+}
+
+.product-theme {
   --color-text: var(--ink-primary);
   color-scheme: light;
 }

@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { ChevronDown } from 'lucide-react'
 import { cn } from '../../lib'
+import { FeaturePanel } from '../ui/feature-panel'
 
 export function SettingsSection({ title, description, children }: {
   title: string
@@ -8,13 +9,13 @@ export function SettingsSection({ title, description, children }: {
   children: React.ReactNode
 }) {
   return (
-    <section className="rounded-[var(--radius-lg)] border border-[var(--color-border)] bg-[var(--color-surface)] overflow-hidden shadow-[var(--shadow-card)]">
-      <div className="px-5 py-4 border-b border-[var(--color-border-subtle)]">
+    <FeaturePanel surface="plain" className="overflow-hidden">
+      <div className="feature-panel-heading px-5 py-4 border-b border-[var(--color-border-subtle)]">
         <h2 className="text-base font-semibold text-[var(--color-text)]">{title}</h2>
         {description && <p className="text-sm text-[var(--color-text-dim)] mt-1">{description}</p>}
       </div>
       <div className="p-5 space-y-5">{children}</div>
-    </section>
+    </FeaturePanel>
   )
 }
 
