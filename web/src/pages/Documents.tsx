@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { AlertTriangle, FileText, Loader2, Star, Trash2 } from 'lucide-react'
 import {
   documentsApi,
@@ -43,16 +43,10 @@ export function Documents() {
   const market = general?.default_resume_market ?? ''
   const [style, setStyle] = useState('')
   const [coverBody, setCoverBody] = useState('')
-  const [previewUrl, setPreviewUrl] = useState<string | null>(null)
-  const [previewVersion, setPreviewVersion] = useState<string | null>(null)
   const [actionErr, setActionErr] = useState<string | null>(null)
   const [deletingDocument, setDeletingDocument] = useState<UserDocument | null>(null)
   const [editingCover, setEditingCover] = useState<{ docId: string; body: string } | null>(null)
   const [editingResume, setEditingResume] = useState<{ docId: string; versionId: string; profile: ResumeProfile } | null>(null)
-
-  useEffect(() => () => {
-    if (previewUrl) URL.revokeObjectURL(previewUrl)
-  }, [previewUrl])
 
   const invalidate = () => qc.invalidateQueries({ queryKey: ['documents'] })
 
@@ -120,10 +114,6 @@ export function Documents() {
       setDeletingDocument(null)
       if (editingResume?.docId === document.id) setEditingResume(null)
       if (editingCover?.docId === document.id) setEditingCover(null)
-      if (document.versions?.some(version => version.id === previewVersion)) {
-        setPreviewUrl(null)
-        setPreviewVersion(null)
-      }
       void invalidate()
       void qc.invalidateQueries({ queryKey: ['review-documents'] })
     },
@@ -131,12 +121,34 @@ export function Documents() {
 
   async function openPreview(versionId: string) {
     setActionErr(null)
+    // Reserve the tab during the click; awaiting the authenticated fetch first
+    // loses the user gesture and can make browsers block the preview.
+    const tab = window.open('about:blank', '_blank')
+    if (!tab) {
+      setActionErr('Your browser blocked the preview tab. Allow pop-ups for Jobifai and try again.')
+      return
+    }
+    let url: string | null = null
     try {
+      tab.opener = null
+      tab.document.title = 'Document preview'
+      tab.document.body.textContent = 'Loading PDF…'
       const blob = await fetchDocumentPdf(versionId)
-      if (previewUrl) URL.revokeObjectURL(previewUrl)
-      setPreviewUrl(URL.createObjectURL(blob))
-      setPreviewVersion(versionId)
+      if (tab.closed) return
+      url = URL.createObjectURL(blob)
+      tab.location.replace(url)
+      const previewUrl = url
+      // Keep the PDF available when navigating away from Documents, and
+      // release it once its separate tab closes.
+      const cleanup = window.setInterval(() => {
+        if (tab.closed) {
+          window.clearInterval(cleanup)
+          URL.revokeObjectURL(previewUrl)
+        }
+      }, 1000)
     } catch (e: unknown) {
+      if (url) URL.revokeObjectURL(url)
+      tab.close()
       setActionErr(actionError(e))
     }
   }
@@ -322,16 +334,6 @@ export function Documents() {
         </DialogContent>
       </DialogRoot>
 
-      {previewUrl && (
-        <section className="space-y-2">
-          <div className="flex gap-2">
-            <Button variant="secondary" onClick={() => previewVersion && fetchDocumentPdf(previewVersion).then(b => downloadBlob(b, 'document.pdf'))}>
-              Download PDF
-            </Button>
-          </div>
-          <iframe title="PDF preview" src={previewUrl} className="w-full h-[70vh] rounded-xl border border-[var(--color-border)] bg-white" />
-        </section>
-      )}
     </div>
   )
 }

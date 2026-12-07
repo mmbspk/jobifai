@@ -1,6 +1,9 @@
 import { test, expect } from '@playwright/test'
 import { registerAndInjectTokens } from './helpers/auth'
 
+// The headless shell downloads PDFs; full Chromium has the native viewer.
+test.use({ channel: 'chromium' })
+
 test.describe('Documents page', () => {
   test.beforeEach(async ({ page, request }) => {
     await registerAndInjectTokens(page, request)
@@ -11,6 +14,33 @@ test.describe('Documents page', () => {
     await expect(page.getByRole('heading', { name: 'Documents', level: 1, exact: true })).toBeVisible()
     await expect(page.getByRole('heading', { name: 'Saved documents (0)', level: 2, exact: true })).toBeVisible()
     await expect(page.getByText('Saved resume and cover letter versions')).toBeVisible()
+  })
+
+  test('opens the authenticated PDF in a separate tab and leaves Documents in place', async ({ page, request }) => {
+    const token = await page.evaluate(() => localStorage.getItem('access_token'))
+    const headers = { Authorization: 'Bearer ' + token }
+    const profile = await request.post('/api/settings/resume', { headers, data: { summary: 'Isolated document preview fixture' } })
+    expect(profile.ok()).toBe(true)
+    const created = await request.post('/api/documents/resume/from-profile', { headers, data: { title: 'Preview fixture' } })
+    expect(created.ok()).toBe(true)
+    expect((await created.json()).render_status).toBe('ok')
+    await page.reload()
+    const popupPromise = page.waitForEvent('popup')
+    const pdfResponse = page.waitForResponse(response => response.url().includes('/pdf?inline=1'))
+    await page.getByRole('button', { name: 'Preview PDF', exact: true }).click()
+    const popup = await popupPromise
+    const response = await pdfResponse
+    expect(response.ok()).toBe(true)
+    expect(response.headers()['content-type']).toContain('application/pdf')
+    expect(response.request().headers()['authorization']).toBe('Bearer ' + token)
+    await expect(popup).toHaveURL(/^blob:/)
+    await expect(page).toHaveURL('/documents')
+    await expect(page.getByRole('heading', { name: 'Documents', exact: true })).toBeVisible()
+    await expect(page.getByTitle('PDF preview')).toHaveCount(0)
+    expect(await popup.evaluate(() => window.opener === null)).toBe(true)
+    await page.goto('/')
+    await expect(popup).toHaveURL(/^blob:/)
+    await popup.close()
   })
 
   test('shows empty state message for a fresh account', async ({ page }) => {
