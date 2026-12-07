@@ -702,8 +702,8 @@
 a:focus-visible,button:focus-visible { outline:2px solid var(--brand-indigo); outline-offset:4px; }
 .preview-top-strip { gap:12px; color:var(--ink-body); }
 .preview-card { height:auto; }
-.preview-viewport { position:relative; height:608px; overflow:hidden; }
-.dashboard-embed { position:absolute; left:0; top:0; width:1128px; height:760px; border:0; transform-origin:top left; pointer-events:none; }
+.preview-viewport { position:relative; aspect-ratio:1280 / 1148; overflow:hidden; }
+.dashboard-embed { position:absolute; left:0; top:0; width:1280px; height:1148px; border:0; transform-origin:top left; pointer-events:none; }
 .plan-desc strong { color:var(--ink-primary); font-weight:500; }
 [data-tone="sky"] { --feature-ink:var(--sky-ink); --feature-soft:var(--sky-soft); }
 [data-tone="rose"] { --feature-ink:var(--rose-ink); --feature-soft:var(--rose-soft); }

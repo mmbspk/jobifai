@@ -26,6 +26,13 @@ test('welcome preserves the approved layout, live plans and accessible navigatio
 
   const frame = page.frameLocator('iframe')
   await expect(frame.getByRole('heading', { name: 'Logs', exact: true })).toBeVisible()
+  // A narrow iframe previously selected the stacked layout and cropped out Logs.
+  const previewLayout = await frame.locator('body').evaluate(() => {
+    const logs = document.querySelector('.logs-panel')!.getBoundingClientRect()
+    const search = document.querySelector('.search-panel')!.getBoundingClientRect()
+    return { beside: logs.left >= search.right, fits: logs.bottom <= innerHeight }
+  })
+  expect(previewLayout).toEqual({ beside: true, fits: true })
   await expect(page.locator('iframe')).toHaveAttribute('sandbox', 'allow-scripts allow-same-origin')
   await expect(page.getByRole('link', { name: 'Start your trial' })).toHaveCSS('color', 'rgb(255, 255, 255)')
   await page.getByRole('link', { name: 'Start your trial' }).click()
