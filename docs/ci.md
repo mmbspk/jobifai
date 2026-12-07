@@ -51,3 +51,14 @@ Local planner verification:
     python3 scripts/ci_plan.py plan --full
 
 The planner is conservative for unknown paths and removed packages/specs.
+
+## Verification timings
+
+The first full verification of PR #187 used the existing unmodified Go suite.
+Its Go job took 31m18s; frontend checks finished in 1m38s, end-to-end checks in
+3m56s, and script checks in 1m3s. Planning took 23 seconds. These jobs ran in
+parallel. The successful Go result and its coverage were saved for exact-match
+reuse. A documentation-only follow-up is used to verify that a later push reuses
+that result rather than executing the same Go inputs again.
+
+Fresh verification: https://github.com/mmbspk/jobifai/actions/runs/47742435479
