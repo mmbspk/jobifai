@@ -1,8 +1,8 @@
 # Product design rollout and feature parity
 
-Audited against main at 9f0a6d7, the route tree, page components, API clients and
+Audited against main at c539996, the route tree, page components, API clients and
 existing frontend/e2e tests on 2026-12-07. The approved colourful dashboard is
-the design reference. The welcome is a separate PR (#185).
+the design reference. The welcome is merged in PR #185; this app PR targets main.
 
 ## What this first app pass changes
 
@@ -37,6 +37,7 @@ exhaustively qualified. Deeper changes must follow the inventory below.
 | Top Matches | Matching/ethics reasoning, filtering/sorting/pagination, application/job links, mark applied, dismiss, company blacklist, document preparation | jobs-populated; TopMatches/score visibility tests |
 | Documents | Original uploads, resume/letter versions, create/edit, defaults, regional market/style, manual and AI actions, previews/downloads, quota gates, deletion confirmation | documents; Documents/ResumeVersionEditor consumers |
 | Generate | URL or description input, job fit, resume, letter, application answers, context, regenerate/copy/download/PDF, regional choices, progress/errors and quota handling | generate; Generate/generationStore tests |
+| Target Role generation | Role-specific resume/letter instructions, persisted drafts, PDF preview/download, exact-version attachment, newer-selection conflict recovery and unsaved Preferences edits | role-generation; GenerateRole/roleGenerationStore/resumeRole tests |
 | Settings → Account | Display name, email change and verification, Google/password account distinctions, deletion confirmations | Account tests |
 | Settings → Application | Daily limit, review toggle, score threshold, max jobs per keyword, optional Halal filter, resume/letter policies, market/style/tone, attachment fallback options | settings, manual-review, target-roles |
 | Application answers | Common facts, sources/evidence, topic catalog, privacy/sensitive facts, explicit confirmation, unread vs unresolved, load more, stale revisions and conflict recovery | application-answers, application-answers-import; related unit tests |
@@ -55,10 +56,9 @@ exhaustively qualified. Deeper changes must follow the inventory below.
 
 ## Concurrent feature work
 
-PR #184 adds Target Role generation, preview/recovery and automatic attachment.
-It remains in its own branch. This pass does not replace its forms, stores or
-generation components. Before merging the app design, rebase on main after
-#184 lands and run its role-generation unit and e2e coverage alongside this suite.
+PR #184's Target Role generation, preview/recovery and automatic attachment are
+now included from main. This pass retains its forms, stores and generation
+components; its unit and e2e tests are part of the integrated validation below.
 PR #172's automation recovery work also remains separate; bot state handlers
 and API contracts are retained here.
 
@@ -101,23 +101,21 @@ future changes will never regress.
 
 - Production build, TypeScript and ESLint pass. Vite retains the existing large
   bundle advisory; this change does not introduce a code-splitting migration.
-- The full frontend unit suite passed: 454 tests in 56 files. The final sidebar
-  and mobile-navigation edits also passed their 13 targeted unit tests.
-- The full then-current Playwright suite passed: 108 tests against an isolated
-  Go server and temporary database. After strengthening loaded-state and member
-  account checks, adding a public-page sweep and fixing Logs selection, all
-  eight dashboard/design tests passed again. This includes the new public test;
-  it is not a claim of a separate full 109-test run.
-  The final Logs focus correction passed all four dashboard tests, including
-  opening search from the shortcut with Ctrl+F.
+- The full frontend suite passed with V8 coverage, matching CI: 478 tests in
+  59 files, including Profile rebase and Target Role generation regressions.
+- The full integrated Playwright suite passed: 112 tests against a rebuilt Go
+  server and a fresh temporary database. This includes dashboard keyboard/Logs
+  checks, the public-page sweep and the Target Role generation, exact-version
+  attachment and conflict-recovery flows.
 - The route sweep covers 28 authenticated routes and nine public paths at 1280px
   and 390px in both themes. It checks loaded headings, browser errors on app
   routes and horizontal overflow. Dashboard checks also cover 320px and ensure
   a single Logs panel survives viewport changes.
 - Full-page captures were reviewed for app routes, with focused checks of the
   loaded Profile and member Plan screens, public pricing/authentication screens
-  and mobile/dark layouts. The corrected welcome preview was also checked in
-  the browser: Logs stays beside search and documents remain inside the embed.
+  and mobile/dark layouts, plus the integrated Target Role screens. The corrected
+  welcome preview was also checked in the browser: Logs stays beside search and
+  documents remain inside the embed.
 
 These checks exercise the existing local feature flows and layout. Live payment
 checkout, third-party authentication and real job-board submissions were not
