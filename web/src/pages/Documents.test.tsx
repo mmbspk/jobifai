@@ -1,15 +1,16 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { MemoryRouter } from 'react-router-dom'
 import { Documents } from './Documents'
 vi.mock('../contexts/AuthContext', () => ({ useAuth: () => ({ user: { id: 'test-user' }, loading: false }) }))
 import { settingsApi } from '../api/settings'
-import { documentsApi } from '../api/documents'
+import { documentsApi, fetchDocumentPdf } from '../api/documents'
 import type { DocumentsListResponse } from '../api/documents'
 import type { ResumeProfile, ResumeStyle } from '../types'
 
 beforeEach(() => vi.clearAllMocks())
+afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals() })
 
 vi.mock('../hooks/useQuota', () => ({
   useQuota: () => ({ aiDisabled: false, data: null }),
@@ -152,4 +153,55 @@ it('keeps the document and shows deletion failures', async () => {
   await waitFor(() => expect(screen.getAllByRole('alert').some(el => el.textContent === 'Could not delete document')).toBe(true))
   expect(screen.getByText('Saved documents (1)')).toBeInTheDocument()
   expect(screen.getByRole('dialog')).toBeInTheDocument()
+})
+
+it('reserves a separate tab before fetching and keeps the PDF alive after leaving Documents', async () => {
+  mockSavedDocument('resume')
+  let resolvePdf!: (blob: Blob) => void
+  vi.mocked(fetchDocumentPdf).mockReturnValueOnce(new Promise(resolve => { resolvePdf = resolve }))
+  const tab = { closed: false, opener: window, document: document.implementation.createHTMLDocument(''), location: { replace: vi.fn() }, close: vi.fn() }
+  const open = vi.spyOn(window, 'open').mockReturnValue(tab as unknown as Window)
+  const create = vi.fn(() => 'blob:document-preview')
+  const revoke = vi.fn()
+  vi.stubGlobal('URL', Object.assign(class extends URL {}, { createObjectURL: create, revokeObjectURL: revoke }))
+  const intervals = vi.spyOn(window, 'setInterval')
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  const view = render(<QueryClientProvider client={qc}><MemoryRouter><Documents /></MemoryRouter></QueryClientProvider>)
+  fireEvent.click(await screen.findByRole('button', { name: 'Preview PDF' }))
+  expect(open).toHaveBeenCalledWith('about:blank', '_blank')
+  expect(tab.opener).toBeNull()
+  expect(tab.document.body.textContent).toBe('Loading PDF…')
+  expect(fetchDocumentPdf).toHaveBeenCalledWith('v1')
+  expect(tab.location.replace).not.toHaveBeenCalled()
+  await act(async () => resolvePdf(new Blob(['PDF fixture'], { type: 'application/pdf' })))
+  expect(tab.location.replace).toHaveBeenCalledWith('blob:document-preview')
+  expect(screen.queryByTitle('PDF preview')).not.toBeInTheDocument()
+  view.unmount()
+  expect(revoke).not.toHaveBeenCalled()
+  tab.closed = true
+  const cleanup = intervals.mock.calls.find(([, delay]) => delay === 1000)![0] as () => void
+  cleanup()
+  expect(revoke).toHaveBeenCalledWith('blob:document-preview')
+})
+
+it('does not fetch or render a PDF when the browser blocks the new tab', async () => {
+  mockSavedDocument('resume')
+  vi.spyOn(window, 'open').mockReturnValue(null)
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  render(<QueryClientProvider client={qc}><MemoryRouter><Documents /></MemoryRouter></QueryClientProvider>)
+  fireEvent.click(await screen.findByRole('button', { name: 'Preview PDF' }))
+  expect(await screen.findByRole('alert')).toHaveTextContent('Your browser blocked the preview tab')
+  expect(fetchDocumentPdf).not.toHaveBeenCalled()
+})
+
+it('closes the empty preview tab and shows PDF fetch failures on Documents', async () => {
+  mockSavedDocument('resume')
+  const tab = { closed: false, opener: window, document: document.implementation.createHTMLDocument(''), close: vi.fn() }
+  vi.spyOn(window, 'open').mockReturnValue(tab as unknown as Window)
+  vi.mocked(fetchDocumentPdf).mockRejectedValueOnce(new Error('PDF unavailable'))
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  render(<QueryClientProvider client={qc}><MemoryRouter><Documents /></MemoryRouter></QueryClientProvider>)
+  fireEvent.click(await screen.findByRole('button', { name: 'Preview PDF' }))
+  expect(await screen.findByRole('alert')).toHaveTextContent('PDF unavailable')
+  expect(tab.close).toHaveBeenCalledOnce()
 })
