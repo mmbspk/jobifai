@@ -17,6 +17,5 @@ const featureRoutes: ReadonlyArray<readonly [string, FeatureTone]> = [
 
 /** New features inherit the base palette until they choose a semantic tone. */
 export function featureToneForPath(path: string): FeatureTone {
-  if (path === '/#logs') return 'sky'
   return featureRoutes.find(([prefix]) => path === prefix || path.startsWith(prefix + '/'))?.[1] ?? 'lavender'
 }

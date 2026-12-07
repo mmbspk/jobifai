@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react'
-import { NavLink, useLocation, useNavigate } from 'react-router-dom'
+import { NavLink, useNavigate } from 'react-router-dom'
 import {
   LayoutDashboard, ClipboardCheck, Send, CircleSlash2, Hand, Star, Sparkles, Settings,
-  Sun, Moon, LogOut, Zap, ChevronLeft, ChevronRight, Shield, FileText, Logs,
+  Sun, Moon, LogOut, Zap, ChevronLeft, ChevronRight, Shield, FileText,
 } from 'lucide-react'
 import * as Tooltip from '@radix-ui/react-tooltip'
 import { cn } from '../../lib'
@@ -25,7 +25,6 @@ const PRIMARY_NAV = [
 
   { to: '/jobs/skipped', icon: CircleSlash2, label: 'Skipped' },
   { to: '/jobs/cannot-apply', icon: Hand, label: 'Cannot Apply' },
-  { to: '/#logs', icon: Logs, label: 'Logs' },
 ] as const
 
 interface AppSidebarProps {
@@ -45,22 +44,17 @@ function NavItem({
   collapsed: boolean
   pendingCount: number
 }) {
-  const location = useLocation()
-  const selected = (active: boolean) => active && (
-    to === '/#logs' ? location.hash === '#logs' : to !== '/' || location.hash !== '#logs'
-  )
   const link = (
     <NavLink
       to={to}
       data-tone={featureToneForPath(to)}
-      aria-current={to === '/#logs' ? (location.pathname === '/' && location.hash === '#logs' ? 'page' : false) : to === '/' && location.hash === '#logs' ? false : undefined}
       end={end}
       title={collapsed ? label : undefined}
       className={({ isActive }) =>
         cn(
           'app-nav-link flex items-center transition-colors',
           collapsed ? 'justify-center px-0' : 'gap-2.5 px-[18px]',
-          selected(isActive)
+          isActive
             ? 'bg-[var(--color-accent-soft)] text-[var(--color-accent)] font-semibold'
             : 'text-[var(--color-text-muted)] hover:bg-[var(--color-surface-2)] hover:text-[var(--color-text)]',
         )
@@ -68,7 +62,7 @@ function NavItem({
     >
       {({ isActive }) => (
         <>
-          <Icon size={15} strokeWidth={1.8} className={selected(isActive) ? 'text-[var(--feature-ink)]' : ''} />
+          <Icon size={15} strokeWidth={1.8} className={isActive ? 'text-[var(--feature-ink)]' : ''} />
           {!collapsed && <span className="flex-1 truncate">{label}</span>}
           {!collapsed && badge && pendingCount > 0 && (
             <span className="text-[10px] bg-[var(--feature-ink)] text-[var(--feature-on-solid)] rounded-[var(--radius-tag)] min-w-[1.125rem] h-[1.125rem] px-1 flex items-center justify-center font-semibold">
