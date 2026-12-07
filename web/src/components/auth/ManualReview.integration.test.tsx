@@ -31,6 +31,8 @@ vi.mock('../review/ReviewDocumentsPanel', () => ({ ReviewDocumentsPanel: () => <
 
 const queue: PendingReview[] = [{ job_id: 'saved-job', role: 'Engineer', company: 'Existing Queue', platform: 'seek', easy_apply: true, link: 'https://example.com/job', created_at: '', document_refs_json: '{"prepared":true}' }]
 const savedSettings = (enabled: boolean): GeneralSettings => ({ require_review_before_submit: enabled, default_resume_market: '', job_suitability_score: 7, max_jobs_per_keyword: 25, halal_job_filter: true, human_behavior: { daily_application_limit: 5 } })
+// Desktop and mobile place the optional queue count on different sides of the label.
+const reviewLinkName = /^\d*\s*Review\s*\d*$/
 
 function deferred<T>() {
   let resolve!: (value: T) => void
@@ -67,7 +69,7 @@ it('hides Review while loading and redirects a disabled direct route without fet
   vi.mocked(settingsApi.general.get).mockReturnValue(get.promise)
   mount('/review')
   expect(screen.getByRole('status')).toHaveTextContent('Loading application settings')
-  expect(screen.queryByRole('link', { name: /^Review$/ })).not.toBeInTheDocument()
+  expect(screen.queryByRole('link', { name: reviewLinkName })).not.toBeInTheDocument()
   expect(botApi.reviewPending).not.toHaveBeenCalled()
   await act(async () => get.resolve(savedSettings(false)))
   expect(await screen.findByText('Automation is waiting')).toBeInTheDocument()
@@ -99,24 +101,24 @@ it('applies only effective saved settings, and restores the preserved queue afte
   const user = userEvent.setup()
   const toggle = await screen.findByRole('switch', { name: 'Review before submission' })
   await waitFor(() => expect(toggle).toBeEnabled())
-  await screen.findAllByRole('link', { name: /^Review/ })
+  await screen.findAllByRole('link', { name: reviewLinkName })
   await user.click(toggle)
-  expect(screen.getAllByRole('link', { name: /^\d*\s*Review\s*\d*$/ })).toHaveLength(2)
+  expect(screen.getAllByRole('link', { name: reviewLinkName })).toHaveLength(2)
   expect(settingsApi.general.set).not.toHaveBeenCalled()
   // POST can succeed before the effective settings GET arrives.
   const effective = deferred<GeneralSettings>()
   vi.mocked(settingsApi.general.get).mockReturnValueOnce(effective.promise)
   await user.click(screen.getByRole('button', { name: 'Save changes' }))
   await waitFor(() => expect(settingsApi.general.set).toHaveBeenCalledWith(expect.objectContaining({ require_review_before_submit: false })))
-  expect(screen.getAllByRole('link', { name: /^\d*\s*Review\s*\d*$/ })).toHaveLength(2)
+  expect(screen.getAllByRole('link', { name: reviewLinkName })).toHaveLength(2)
   await act(async () => effective.resolve(savedSettings(false)))
-  await waitFor(() => expect(screen.queryByRole('link', { name: /^Review$/ })).not.toBeInTheDocument())
+  await waitFor(() => expect(screen.queryByRole('link', { name: reviewLinkName })).not.toBeInTheDocument())
   expect(client.getQueryData(reviewPendingQueryKey('account-a'))).toEqual(queue)
   // Re-enable and use an actual queue action only after an explicit click.
   vi.mocked(settingsApi.general.get).mockResolvedValue(savedSettings(true))
   await user.click(toggle)
   await user.click(screen.getByRole('button', { name: /Saved|Save changes/ }))
-  await user.click((await screen.findAllByRole('link', { name: /^\d*\s*Review\s*\d*$/ }))[0])
+  await user.click((await screen.findAllByRole('link', { name: reviewLinkName }))[0])
   expect(await screen.findByText('Existing Queue')).toBeInTheDocument()
   expect(screen.getByText('Document editor')).toBeInTheDocument()
   expect(botApi.reviewApprove).not.toHaveBeenCalled()
@@ -147,7 +149,7 @@ it('reports an effective-settings reload failure instead of publishing the unsav
   await user.click(screen.getByRole('button', { name: 'Save changes' }))
   expect(await screen.findByText('Settings reload failed')).toBeInTheDocument()
   expect(screen.queryByRole('button', { name: 'Saved' })).not.toBeInTheDocument()
-  expect(screen.getAllByRole('link', { name: /^\d*\s*Review\s*\d*$/ })).toHaveLength(2)
+  expect(screen.getAllByRole('link', { name: reviewLinkName })).toHaveLength(2)
   expect(botApi.reviewApprove).not.toHaveBeenCalled()
 })
 
@@ -159,13 +161,14 @@ it('never publishes late settings from another account or during authentication'
   view.rerenderAuth()
   await waitFor(() => expect(view.client.getQueryData(generalSettingsQueryKey('account-b'))).toEqual(savedSettings(false)))
   await act(async () => oldGet.resolve(savedSettings(true)))
-  expect(screen.queryByRole('link', { name: /^Review$/ })).not.toBeInTheDocument()
+  expect(screen.queryByRole('link', { name: reviewLinkName })).not.toBeInTheDocument()
   expect(botApi.reviewPending).not.toHaveBeenCalled()
   await act(async () => view.client.setQueryData(generalSettingsQueryKey('account-b'), savedSettings(true)))
-  await screen.findAllByRole('link', { name: /^Review$/ })
+  await waitFor(() => expect(view.client.getQueryData(reviewPendingQueryKey('account-b'))).toEqual(queue))
+  expect(screen.getAllByRole('link', { name: reviewLinkName })).toHaveLength(2)
   auth.loading = true
   view.rerenderAuth()
-  expect(screen.queryByRole('link', { name: /^Review$/ })).not.toBeInTheDocument()
+  expect(screen.queryByRole('link', { name: reviewLinkName })).not.toBeInTheDocument()
 })
 
 it('masks late queue responses and stops polling when review is disabled', async () => {

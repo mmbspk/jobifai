@@ -5,6 +5,7 @@ const WS_BASE = (import.meta.env.VITE_WS_BASE ?? (location.protocol === 'https:'
 export class ApiError extends Error {
   status: number
   code: string
+  contentVersionId?: string
   constructor(status: number, message: string, code = '') {
     super(message)
     this.status = status
@@ -97,7 +98,7 @@ export async function apiDeleteWithBody<T>(path: string, body?: unknown): Promis
   return apiFetch<T>(path, { method: 'DELETE', body: JSON.stringify(body) })
 }
 
-export async function apiPostForm<T>(path: string, form: FormData, opts?: ApiRequestOpts): Promise<T> {
+async function postFormResponse(path: string, form: FormData, opts?: ApiRequestOpts): Promise<Response> {
   const token = getToken()
   const authHeader: Record<string, string> = token ? { Authorization: `Bearer ${token}` } : {}
   const idempotencyHeader: Record<string, string> = opts?.idempotencyKey
@@ -113,9 +114,23 @@ export async function apiPostForm<T>(path: string, form: FormData, opts?: ApiReq
   if (!res.ok) {
     let msg = res.statusText
     let code = ''
-    try { const j = await res.json(); msg = j.error ?? j.message ?? msg; code = j.code ?? '' } catch { /* ignore */ }
-    throw new ApiError(res.status, msg, code)
+    let versionId: string | undefined
+    try { const j = await res.json(); msg = j.error ?? j.message ?? msg; code = j.code ?? ''; versionId = j.content_version_id } catch { /* ignore */ }
+    const error = new ApiError(res.status, msg, code)
+    error.contentVersionId = versionId
+    throw error
   }
+  return res
+}
+
+export async function apiPostPdfForm(path: string, form: FormData, opts?: ApiRequestOpts): Promise<{ blob: Blob; versionId: string }> {
+  const res = await postFormResponse(path, form, opts)
+  if (!(res.headers.get('Content-Type') ?? '').includes('application/pdf')) throw new ApiError(502, 'Generation did not return a PDF')
+  return { blob: await res.blob(), versionId: res.headers.get('X-Jobifai-Document-Version') ?? '' }
+}
+
+export async function apiPostForm<T>(path: string, form: FormData, opts?: ApiRequestOpts): Promise<T> {
+  const res = await postFormResponse(path, form, opts)
   // PDF responses
   const ct = res.headers.get('Content-Type') ?? ''
   if (ct.includes('application/pdf')) return res.blob() as unknown as T

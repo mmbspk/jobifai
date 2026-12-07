@@ -1,7 +1,7 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useState } from 'react'
-import { ArrowDown, ArrowUp, FileText, Loader2, MoreHorizontal, Pencil, Plus, Trash2, Upload } from 'lucide-react'
-import { Link } from 'react-router-dom'
+import { ArrowDown, ArrowUp, FileText, Loader2, MoreHorizontal, Pencil, Plus, Trash2, Upload, WandSparkles } from 'lucide-react'
+import { Link, useNavigate } from 'react-router-dom'
 import { documentsApi, fetchDocumentOriginal, fetchDocumentPdf } from '../../api/documents'
 import { settingsApi } from '../../api/settings'
 import type { DocumentPolicies, TargetRole, WorkPreferences } from '../../types'
@@ -14,16 +14,18 @@ type Kind = 'resume' | 'cover_letter'
 const keyOf = (title: string) => title.trim().replace(/\s+/g, ' ').toLowerCase()
 const kindLabel = (kind: Kind) => kind === 'resume' ? 'resume' : 'cover letter'
 
-export function TargetRoleList({ preferences, policies, disabled, onChange, persist, refresh, onBusyChange }: {
+export function TargetRoleList({ preferences, policies, disabled, onChange, persist, persistForGeneration, refresh, onBusyChange }: {
   preferences: WorkPreferences
   policies?: DocumentPolicies
   disabled?: boolean
   onChange: (roles: TargetRole[]) => void
   persist: () => Promise<WorkPreferences>
+  persistForGeneration?: () => Promise<WorkPreferences>
   refresh: () => Promise<void>
   onBusyChange: (busy: boolean) => void
 }) {
   const qc = useQueryClient()
+  const navigate = useNavigate()
   const { data: library } = useQuery({ queryKey: ['documents'], queryFn: documentsApi.list })
   const [title, setTitle] = useState('')
   const [editing, setEditing] = useState<string | null>(null)
@@ -77,6 +79,18 @@ export function TargetRoleList({ preferences, policies, disabled, onChange, pers
       else if (blob.type.startsWith('text/')) setPreview({ url: '', title: name, text: await blob.text() })
       else downloadBlob(blob, name)
     } catch (e) { setError(e instanceof Error ? e.message : 'Could not preview document.') }
+    finally { setBusy(null) }
+  }
+
+  async function generateDocument(role: TargetRole, kind: Kind) {
+    setBusy(role.id + ':' + kind); setError(null)
+    try {
+      const saved = await (persistForGeneration ?? persist)()
+      const current = saved.target_roles?.find(r => r.id === role.id)
+      if (!current) throw new Error('Save this Target Role before generating its document.')
+      if (kind === 'resume' ? current.resume_version_id : current.cover_version_id) throw new Error('This document slot changed. Refresh before generating a replacement.')
+      navigate('/generate?' + new URLSearchParams({ tab: kind === 'resume' ? 'resume' : 'cover', role: current.id, flow: crypto.randomUUID() }))
+    } catch (e) { setError(e instanceof Error ? e.message : 'Could not open role generation.') }
     finally { setBusy(null) }
   }
 
@@ -136,6 +150,7 @@ export function TargetRoleList({ preferences, policies, disabled, onChange, pers
                   {versionId ? 'Replace' : `Upload ${label}`}
                   <input type="file" accept=".pdf,.docx,.txt" aria-label={`Upload ${label} for ${role.title}`} disabled={locked} className="absolute inset-0 w-full cursor-pointer opacity-0" onChange={e => { const file = e.target.files?.[0]; e.target.value = ''; if (file) void changeDocument(role, kind, undefined, file) }} />
                 </label>
+                {!versionId && <Button size="sm" className="min-h-11" variant="ghost" disabled={locked} aria-label={'Generate ' + label + ' for ' + role.title} leftIcon={<WandSparkles size={13} />} onClick={() => void generateDocument(role, kind)}>Generate {label}</Button>}
                 <Button size="sm" className="min-h-11" variant="ghost" disabled={locked} aria-label={versionId ? `Manage ${label} for ${role.title}` : `Choose saved ${label} for ${role.title}`} onClick={() => setPicker({ role, kind })}>{versionId ? <MoreHorizontal size={16} /> : 'Choose saved'}</Button>
               </div>
             </div>

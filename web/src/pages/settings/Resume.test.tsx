@@ -106,6 +106,10 @@ describe('Profile drafts', () => {
     await user.click(screen.getByRole('button', { name: 'Extract with AI' }))
     await screen.findByText(/Profile extracted, review/)
     await act(async () => { client.setQueryData(['application-answers'], { application_defaults: { ...profile.application_defaults, notice_period: '6 weeks' }, revision: 'r2', profile_revision: 'after-answer-save', sources: {}, catalog: [], profile }) })
+    // Query notifications are asynchronous; wait for the rebased draft before saving.
+    await user.click(screen.getByRole('tab', { name: 'Application answers' }))
+    await screen.findByRole('button', { name: /Notice period.*6 weeks/ })
+    await user.click(screen.getByRole('tab', { name: 'CV & profile' }))
     await user.click(screen.getByRole('button', { name: 'Save changes' }))
     await waitFor(() => expect(settingsApi.resume.set).toHaveBeenCalledWith(expect.objectContaining({ summary: 'Imported summary', personal_information: { ...profile.personal_information, zip_code: '7000' }, application_defaults: { ...profile.application_defaults, notice_period: '6 weeks', availability: 'Weekdays' }, profile_revision: 'after-answer-save', import_id: 'owned-import' })))
   })
