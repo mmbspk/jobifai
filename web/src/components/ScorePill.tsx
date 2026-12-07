@@ -5,6 +5,7 @@ interface Props {
   /** Show band label (e.g. Strong) beside the number. */
   showLabel?: boolean
   compact?: boolean
+  outOfTen?: boolean
   className?: string
 }
 
@@ -15,7 +16,7 @@ const BAND_CLASS = {
   excellent: 'bg-[var(--color-success-soft)] text-[var(--color-success)] border-[var(--color-success)]/25',
 } as const
 
-export function ScorePill({ score, showLabel = false, compact = false, className }: Props) {
+export function ScorePill({ score, showLabel = false, compact = false, outOfTen = false, className }: Props) {
   const band = scoreBand(score)
   const label = scoreBandLabel(band)
   const display = formatScore(score)
@@ -31,7 +32,7 @@ export function ScorePill({ score, showLabel = false, compact = false, className
           className,
         )}
       >
-        {display}
+        {display}{outOfTen && ' / 10'}
       </span>
     )
   }

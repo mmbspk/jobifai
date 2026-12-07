@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { MemoryRouter } from 'react-router-dom'
 import { Documents } from './Documents'
 vi.mock('../contexts/AuthContext', () => ({ useAuth: () => ({ user: { id: 'test-user' }, loading: false }) }))
 import { settingsApi } from '../api/settings'
@@ -46,7 +47,7 @@ describe('Documents page', () => {
       { name: 'My Design', css_file: 'style_my_design.css' },
     ])
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-    render(<QueryClientProvider client={qc}><Documents /></QueryClientProvider>)
+    render(<QueryClientProvider client={qc}><MemoryRouter><Documents /></MemoryRouter></QueryClientProvider>)
     expect(await screen.findByRole('option', { name: 'Australia' })).toHaveValue('Au')
     expect(screen.getByRole('option', { name: 'My Design' })).toHaveValue('My Design')
     fireEvent.change(screen.getByRole('combobox'), { target: { value: 'Au' } })
@@ -60,7 +61,7 @@ describe('Documents page', () => {
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
     render(
       <QueryClientProvider client={qc}>
-        <Documents />
+        <MemoryRouter><Documents /></MemoryRouter>
       </QueryClientProvider>,
     )
 
@@ -93,7 +94,7 @@ function mockSavedDocument(kind: 'resume' | 'cover_letter', isDefault = false) {
 it('edits skills and role content in a new version, preserving untouched fields', async () => {
   mockSavedDocument('resume')
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  render(<QueryClientProvider client={qc}><Documents /></QueryClientProvider>)
+  render(<QueryClientProvider client={qc}><MemoryRouter><Documents /></MemoryRouter></QueryClientProvider>)
   fireEvent.click(await screen.findByRole('button', { name: 'Edit → new version' }))
   expect(await screen.findByText('Edit content — saves as a new version')).toBeInTheDocument()
   expect(screen.getByLabelText('Summary')).toHaveValue('Original summary')
@@ -113,7 +114,7 @@ it('edits skills and role content in a new version, preserving untouched fields'
 it('keeps the full cover body editor and saves a new cover version', async () => {
   mockSavedDocument('cover_letter')
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  render(<QueryClientProvider client={qc}><Documents /></QueryClientProvider>)
+  render(<QueryClientProvider client={qc}><MemoryRouter><Documents /></MemoryRouter></QueryClientProvider>)
   fireEvent.click(await screen.findByRole('button', { name: 'Edit → new version' }))
   const body = await screen.findByDisplayValue('Complete original cover body')
   fireEvent.change(body, { target: { value: 'Updated full cover body' } })
@@ -125,7 +126,7 @@ it('keeps the full cover body editor and saves a new cover version', async () =>
 it('confirms deletion, warns about a default, and refreshes the saved count', async () => {
   mockSavedDocument('resume', true)
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  render(<QueryClientProvider client={qc}><Documents /></QueryClientProvider>)
+  render(<QueryClientProvider client={qc}><MemoryRouter><Documents /></MemoryRouter></QueryClientProvider>)
   expect(await screen.findByText('Saved documents (1)')).toBeInTheDocument()
   fireEvent.click(screen.getByRole('button', { name: 'Delete Saved document' }))
   expect(await screen.findByRole('dialog', { name: 'Delete document?' })).toBeInTheDocument()
@@ -145,7 +146,7 @@ it('keeps the document and shows deletion failures', async () => {
   mockSavedDocument('cover_letter')
   vi.mocked(documentsApi.deleteDocument).mockRejectedValueOnce(new Error('Could not delete document'))
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  render(<QueryClientProvider client={qc}><Documents /></QueryClientProvider>)
+  render(<QueryClientProvider client={qc}><MemoryRouter><Documents /></MemoryRouter></QueryClientProvider>)
   fireEvent.click(await screen.findByRole('button', { name: 'Delete Saved document' }))
   fireEvent.click(screen.getByRole('button', { name: 'Delete document' }))
   await waitFor(() => expect(screen.getAllByRole('alert').some(el => el.textContent === 'Could not delete document')).toBe(true))

@@ -20,7 +20,7 @@ export function SkippedJobItem({ job, halalEnabled, onDelete, deletePending }: P
   const expandable = !!(job.suitability_reasoning || (halalEnabled && job.halal_verdict))
 
   return (
-    <div className="border-b border-[var(--color-border-subtle)] last:border-0">
+    <div className="workspace-job-row border-b border-[var(--color-border-subtle)] last:border-0">
       <button
         type="button"
         onClick={() => expandable && setOpen(v => !v)}
@@ -29,8 +29,8 @@ export function SkippedJobItem({ job, halalEnabled, onDelete, deletePending }: P
           expandable ? 'hover:bg-[var(--color-surface-2)]/80 cursor-pointer' : '',
         )}
       >
-        <div className="grid grid-cols-[2.5rem_minmax(0,1fr)_auto] items-start gap-3">
-          <span aria-hidden="true" className="flex h-10 w-10 items-center justify-center rounded-[var(--radius-md)] border border-[var(--color-border)] bg-[var(--color-surface-2)] text-sm font-bold text-[var(--color-text-muted)]">
+        <div className="workspace-job-summary grid grid-cols-[2.5rem_minmax(0,1fr)_auto] items-start gap-3">
+          <span aria-hidden="true" className="workspace-employer flex h-10 w-10 items-center justify-center rounded-[var(--radius-md)] border border-[var(--color-border)] bg-[var(--color-surface-2)] text-sm font-bold text-[var(--color-text-muted)]">
             {(job.company || '?').trim().charAt(0).toUpperCase()}
           </span>
           <div className="flex-1 min-w-0">

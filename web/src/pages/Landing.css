@@ -732,7 +732,7 @@ a:focus-visible,button:focus-visible { outline:2px solid var(--brand-indigo); ou
   .walk-step { padding-block:20px; }
 }
 @media(max-width:360px) {
-  .nav-right .nav-link { display:none; }
+  .nav-right .nav-hide-mobile { display:none; }
   .hero-headline { font-size:38px; line-height:43px; }
 }
 @media(prefers-reduced-motion:reduce) {

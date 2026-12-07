@@ -4,6 +4,7 @@ import { userApi } from '../../api/user'
 import { Button } from '../../components/Button'
 import { Input } from '../../components/ui/input'
 import { PageHeader } from '../../components/shell/PageHeader'
+import { SettingsSection } from '../../components/settings/settings-ui'
 
 export function SecuritySettingsPage() {
   const { user } = useAuth()
@@ -44,11 +45,12 @@ export function SecuritySettingsPage() {
   const isGoogleOnly = user?.has_google && !user?.has_password
 
   return (
-    <div className="space-y-6">
+    <div className="workspace-page">
       <PageHeader title="Security" description="Manage your account password." />
 
+      <SettingsSection title={isGoogleOnly ? 'Google sign-in' : 'Change password'}>
       {isGoogleOnly ? (
-        <div className="rounded-[var(--radius-md)] border border-[var(--color-border)] bg-[var(--color-surface)] p-6 text-sm text-[var(--color-text-muted)]">
+        <div className="text-sm text-[var(--color-text-muted)]">
           <p>This account uses Google sign-in and does not currently have a password. Continue signing in with Google.</p>
         </div>
       ) : (
@@ -94,6 +96,7 @@ export function SecuritySettingsPage() {
           </Button>
         </form>
       )}
+      </SettingsSection>
     </div>
   )
 }

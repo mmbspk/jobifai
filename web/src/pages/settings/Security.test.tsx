@@ -33,7 +33,7 @@ describe('Security settings page', () => {
   it('shows Google-only message and NOT a password form for Google accounts', () => {
     mockAuthState = { user: { has_password: false, has_google: true } }
     render(<SecuritySettingsPage />)
-    expect(screen.getByText(/google sign-in/i)).toBeInTheDocument()
+    expect(screen.getByText(/This account uses Google sign-in/i)).toBeInTheDocument()
     expect(screen.queryByLabelText(/current password/i)).not.toBeInTheDocument()
   })
 

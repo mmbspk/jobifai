@@ -115,7 +115,7 @@ export function ReviewCard({ review, halalEnabled, onPrepare, prepareLoading, on
       onTouchMove={onTouchMove}
       onTouchEnd={onTouchEnd}
       className={cn(
-        'rounded-[var(--radius-xl)] border p-5 sm:p-6 transition-all duration-200 shadow-[var(--shadow-card)] max-w-[1024px] mx-auto',
+        'feature-panel workspace-review-card p-5 transition-all duration-200',
         isDoubtful ? 'border-[var(--color-warn)]/35 bg-[var(--color-warn-soft)]/40' : 'bg-[var(--color-surface)] border-[var(--color-border)]',
         swipeDir === 'approve' && 'border-[var(--color-success)]/45 translate-x-2',
         swipeDir === 'reject' && 'border-[var(--color-danger)]/45 -translate-x-2',
@@ -125,10 +125,10 @@ export function ReviewCard({ review, halalEnabled, onPrepare, prepareLoading, on
     >
       <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_270px]">
       <div className="min-w-0">
-      <header className="grid grid-cols-[3rem_minmax(0,1fr)_auto] items-start gap-3 sm:grid-cols-[3.5rem_minmax(0,1fr)_auto] mb-5">
+      <header className="workspace-review-heading grid grid-cols-[28px_minmax(0,1fr)_auto] items-start gap-3 mb-5">
         <div
           aria-hidden="true"
-          className="flex h-12 w-12 items-center justify-center rounded-[var(--radius-md)] border border-[var(--color-border)] bg-[var(--color-surface-2)] text-base font-bold text-[var(--color-text-muted)] sm:h-14 sm:w-14"
+          className="employer-initial"
         >
           {(review.company || '?').trim().charAt(0).toUpperCase()}
         </div>
@@ -155,7 +155,7 @@ export function ReviewCard({ review, halalEnabled, onPrepare, prepareLoading, on
       )}
       </div>
 
-      <aside className="h-fit rounded-[var(--radius-lg)] border border-[var(--color-border)] bg-[var(--color-surface-2)]/55 p-4">
+      <aside data-tone="rose" className="feature-panel h-fit p-4">
         <h3 className="mb-3 text-sm font-semibold text-[var(--color-text)]">Application preview</h3>
       {(review.resume_path || review.cover_letter_path) ? (
         <div className="grid gap-2">

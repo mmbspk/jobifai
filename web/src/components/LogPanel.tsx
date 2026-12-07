@@ -70,10 +70,12 @@ interface Props {
   readonly connected: boolean
   readonly onClear: () => void
   readonly className?: string
+  readonly hasHistory?: boolean
+  readonly searchAlwaysVisible?: boolean
   readonly currentJob?: { company: string; role: string } | null
 }
 
-export function LogPanel({ lines, connected, onClear, className, currentJob }: Props) {
+export function LogPanel({ lines, connected, onClear, className, currentJob, hasHistory = false, searchAlwaysVisible = false }: Props) {
   const [autoScroll, setAutoScroll] = useState(true)
   const [showSearch, setShowSearch] = useState(false)
   const [searchQuery, setSearchQuery] = useState('')
@@ -116,37 +118,25 @@ export function LogPanel({ lines, connected, onClear, className, currentJob }: P
 
   return (
     <div role="region" aria-label="Automation logs" tabIndex={0} onKeyDown={handlePanelKeyDown} className={cn(
-      'log-panel flex min-h-0 flex-col overflow-hidden rounded-xl border',
-      'bg-[var(--color-background)] border-[var(--color-border)] shadow-[var(--shadow-sm)]',
+      'feature-panel log-panel flex min-h-0 flex-col overflow-hidden',
       className,
     )}>
-      {/* Toolbar */}
-      <div className="log-toolbar flex shrink-0 items-center justify-between border-b border-[var(--color-border)] bg-[var(--color-surface)] px-3 py-1.5">
-        <div className="log-toolbar-summary flex items-center gap-2 text-xs text-[var(--color-text-muted)]">
-          <span
-            className={cn(
-              'inline-block w-1.5 h-1.5 rounded-full',
-              connected ? 'bg-emerald-400 shadow-[0_0_6px_#34d399]' : 'bg-[var(--color-text-dim)]',
-            )}
-          />
-          <span className="font-terminal">{connected ? 'live' : 'disconnected'}</span>
-          <span className="text-[var(--color-text-dim)]">·</span>
+      <div className="workspace-panel-head log-heading">
+        <div><h2>Logs</h2><p>Your search, as it happens</p></div>
+        <span className="log-connection" data-connected={connected}>{connected ? 'live' : 'disconnected'}</span>
+      </div>
+      {currentJob && <div className="log-current-role"><span>Current role</span><strong>{currentJob.company}, {currentJob.role}</strong></div>}
+      <div className="log-toolbar">
+        <div className="log-toolbar-summary">
           {searchQuery ? (
             <span className="text-[var(--color-warn)] tabular-nums">{filteredLines.length} of {lines.length} lines</span>
           ) : (
             <span className="text-[var(--color-text-dim)]">{lines.length} lines</span>
           )}
-          {currentJob && (
-            <>
-              <span className="text-[var(--color-text-dim)]">·</span>
-              <span className="log-current-role text-[var(--color-accent)] truncate max-w-[260px]">
-                {currentJob.company}, {currentJob.role}
-              </span>
-            </>
-          )}
+
         </div>
         <div className="flex items-center gap-2">
-          <button
+          {!searchAlwaysVisible && <button
             onClick={() => { setShowSearch(v => !v); if (showSearch) setSearchQuery('') }}
             className={cn(
               'text-xs px-2 py-0.5 rounded',
@@ -158,7 +148,7 @@ export function LogPanel({ lines, connected, onClear, className, currentJob }: P
             title="Search logs (Ctrl+F)"
           >
             search
-          </button>
+          </button>}
           <button
             aria-pressed={autoScroll}
             onClick={() => setAutoScroll(v => !v)}
@@ -181,8 +171,8 @@ export function LogPanel({ lines, connected, onClear, className, currentJob }: P
       </div>
 
       {/* Search bar */}
-      {showSearch && (
-        <div className="flex shrink-0 items-center gap-2 border-b border-[var(--color-border)] bg-[var(--color-surface)] px-3 py-1.5">
+      {(showSearch || searchAlwaysVisible) && (
+        <div className="log-search flex shrink-0 items-center gap-2">
           <svg className="shrink-0 w-3 h-3 text-[var(--color-text-dim)]" viewBox="0 0 16 16" fill="currentColor">
             <path d="M6.5 0a6.5 6.5 0 1 1 0 13 6.5 6.5 0 0 1 0-13zm0 1a5.5 5.5 0 1 0 0 11 5.5 5.5 0 0 0 0-11zm4.78 9.72 3.5 3.5-.72.72-3.5-3.5.72-.72z"/>
           </svg>
@@ -194,20 +184,20 @@ export function LogPanel({ lines, connected, onClear, className, currentJob }: P
             onKeyDown={handleSearchKeyDown}
             aria-label="Filter logs"
             placeholder="filter logs…"
-            className="flex-1 bg-transparent text-xs font-terminal text-[var(--color-text-muted)] placeholder:text-[var(--color-text-dim)] outline-none"
+            className="min-w-0 flex-1 bg-transparent text-xs font-terminal text-[var(--color-text-muted)] placeholder:text-[var(--color-text-dim)] outline-none"
           />
           {searchQuery && (
             <span className="text-xs text-[var(--color-warn)] tabular-nums shrink-0">
               {filteredLines.length} {filteredLines.length === 1 ? 'match' : 'matches'}
             </span>
           )}
-          <button
+          {(!searchAlwaysVisible || searchQuery) && <button
             onClick={closeSearch}
             className="shrink-0 text-xs text-[var(--color-text-dim)] hover:text-[var(--color-text-muted)] leading-none"
             title="Close (Esc)"
           >
             ✕
-          </button>
+          </button>}
         </div>
       )}
 
@@ -215,7 +205,8 @@ export function LogPanel({ lines, connected, onClear, className, currentJob }: P
       <div
         ref={containerRef}
         onScroll={handleScroll}
-        className="min-h-0 flex-1 overflow-y-auto p-3 space-y-0.5 font-terminal"
+        className="log-entries min-h-0 flex-1 overflow-y-auto p-3 space-y-0.5 font-terminal"
+        role="log" aria-label="Application logs" aria-live="off" tabIndex={0}
       >
         {filteredLines.length === 0 && (
           <div className="text-[var(--color-text-dim)] text-xs">
@@ -231,7 +222,7 @@ export function LogPanel({ lines, connected, onClear, className, currentJob }: P
             <span className="shrink-0 text-[var(--color-text-dim)] tabular-nums text-[0.7rem]">
               {new Date(line.time).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
             </span>
-            <span className={cn('shrink-0 uppercase text-[0.7rem] font-semibold w-8', getBadgeClass(line))}>
+            <span className={cn('log-level shrink-0 uppercase text-[0.7rem] font-semibold', getBadgeClass(line))}>
               {getBadgeLabel(line)}
             </span>
             <span
@@ -242,6 +233,7 @@ export function LogPanel({ lines, connected, onClear, className, currentJob }: P
           </div>
         ))}
       </div>
+      <div className="log-footer">{hasHistory ? 'Showing last run' : 'Search, AI work and application events'}</div>
     </div>
   )
 }

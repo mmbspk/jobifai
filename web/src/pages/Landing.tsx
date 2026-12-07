@@ -6,6 +6,7 @@ import { DashboardPreview } from '../components/marketing/DashboardPreview'
 import { formatPlanPrice } from '../lib/planPresentation'
 import { usePublicPlans } from '../hooks/usePublicPlans'
 import type { PublicPlan } from '../api/plans'
+import { useAuth } from '../contexts/AuthContext'
 import './Landing.css'
 
 const faqs = [
@@ -42,7 +43,7 @@ function WelcomeFAQ() {
   ))}</div>
 }
 
-function WelcomePlan({ plan }: { readonly plan: PublicPlan }) {
+function WelcomePlan({ plan, signedIn }: { readonly plan: PublicPlan; readonly signedIn: boolean }) {
   const trial = plan.id === 'trial'
   return <article className="plan-card">
     <h3 className="plan-name">{plan.name}</h3>
@@ -53,11 +54,13 @@ function WelcomePlan({ plan }: { readonly plan: PublicPlan }) {
       {plan.target_role_limit != null ? plan.target_role_limit + ' target roles with individual documents. ' : 'Individual documents for your target roles. '}
       Core controls included.
     </p>
-    <Link to="/register" className="btn-plan">Get started<span className="sr-only"> with {plan.name}</span></Link>
+    <Link to={signedIn ? "/settings/plan" : "/register"} className="btn-plan">{signedIn ? "View plan" : "Get started"}<span className="sr-only"> with {plan.name}</span></Link>
   </article>
 }
 
 export function Landing() {
+  const { user } = useAuth()
+  const appHref = user ? "/" : "/login"
   const { data: plans = [] } = usePublicPlans()
   return <div className="welcome-page product-theme">
     <a className="skip-link" href="#welcome-content">Skip to content</a>
@@ -70,8 +73,9 @@ export function Landing() {
     <nav className="nav-right" aria-label="Primary navigation">
       <a href="#features" className="nav-link nav-hide-mobile">Features</a>
       <a href="#pricing" className="nav-link nav-hide-mobile">Pricing</a>
-      <a href="#faq" className="nav-link">FAQ</a>
-      <Link to="/register" className="btn-outline-nav">Register</Link>
+      <a href="#faq" className="nav-link nav-hide-mobile">FAQ</a>
+      {!user && <Link to="/login" className="nav-link">Sign in</Link>}
+      <Link to={user ? '/' : '/register'} className="btn-outline-nav">{user ? 'Open dashboard' : 'Register'}</Link>
     </nav>
   </header>
 
@@ -89,14 +93,14 @@ export function Landing() {
           Find roles in any profession, prepare tailored documents and manage supported applications, with review and submission controls in your hands.
         </p>
         <div className="hero-cta-wrap">
-          <Link to="/register" className="btn-primary">Start your trial</Link>
+          <Link to={user ? "/" : "/register"} className="btn-primary">{user ? "Open your dashboard" : "Start your trial"}</Link>
         </div>
       </div>
 
       <div className="pastel-stage">
 
 
-        <DashboardPreview />
+        <DashboardPreview appHref={appHref} />
       </div>
     </section>
 
@@ -115,7 +119,7 @@ export function Landing() {
         <h2 className="section-headline">Start Your Journey</h2>
         <p className="journey-subhead">Choose the plan that fits your job search needs</p>
 
-        <div className="plans-grid">{plans.map(plan => <WelcomePlan key={plan.id} plan={plan} />)}</div>
+        <div className="plans-grid">{plans.map(plan => <WelcomePlan key={plan.id} plan={plan} signedIn={!!user} />)}</div>
 <p className="journey-note">
           Credits are used for AI processing, browser automation, and PDF generation. Monthly allowances reset each billing cycle. Subscriber top-ups expire at the end of the billing period.
         </p>
@@ -205,7 +209,7 @@ export function Landing() {
       <Link to="/welcome" className="brand-link" aria-label="Jobifai home">
         <JobifaiLogo markSize={24} className="brand-wordmark" />
       </Link>
-      <Link to="/login" className="footer-contact">Sign in</Link>
+      <Link to={appHref} className="footer-contact">{user ? "Open dashboard" : "Sign in"}</Link>
     </div>
   </footer>
 

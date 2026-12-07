@@ -53,7 +53,7 @@ test.describe('Sidebar navigation', () => {
 
   test('Home link navigates back to /', async ({ page }) => {
     await page.goto('/jobs/applied')
-    await page.locator('aside').getByRole('link', { name: 'Home' }).click()
+    await page.locator('aside').getByRole('link', { name: 'Dashboard' }).click()
     await expect(page).toHaveURL('/')
     await expect(page.getByText('Automation is ready')).toBeVisible()
   })

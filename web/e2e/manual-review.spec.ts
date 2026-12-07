@@ -15,9 +15,9 @@ test('off hides desktop review, gates the route and preserves independent lists'
   await expect(page.getByText('Automation is waiting', { exact: true })).toBeVisible()
   await expect(page.getByRole('button', { name: 'Stop automation' })).toBeEnabled()
   await expect(page.getByRole('button', { name: 'Pause', exact: true })).toHaveCount(0)
-  await expect(page.getByText('Awaiting review')).toHaveCount(0)
+  await expect(page.getByRole('heading', { name: 'Ready for your review' })).toHaveCount(0)
   await expect(page.locator('a[href="/review"]')).toHaveCount(0)
-  await expect(page.getByRole('link', { name: /Saved documents/ })).toBeVisible()
+  await expect(page.getByRole('link', { name: 'View library →' })).toBeVisible()
   for (const name of ['Applied', 'Skipped', 'Cannot Apply', 'Top Matches']) {
     await expect(page.locator('aside').getByRole('link', { name, exact: true })).toBeVisible()
   }
@@ -35,7 +35,7 @@ test('saved off/on and refresh restore the same queue with its actions', async (
   await persistManualReview(request, user, true)
   expect((await request.post('/api/e2e/seed-jobs', { headers: { Authorization: 'Bearer ' + user.accessToken } })).ok()).toBeTruthy()
   await page.goto('/')
-  await expect(page.getByText('Awaiting review')).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Ready for your review' })).toBeVisible()
   await page.goto('/settings/application')
   const toggle = page.getByRole('switch', { name: 'Review before submission' })
   await expect(toggle).toBeChecked()

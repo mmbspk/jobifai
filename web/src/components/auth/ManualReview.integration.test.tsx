@@ -22,6 +22,7 @@ vi.mock('../../hooks/useSetupReadiness', () => ({ useSetupReadiness: () => ({ re
 vi.mock('../../hooks/useLogs', () => ({ useLogs: () => ({ lines: [], connected: false, displayedRunId: '', clear: vi.fn(), wipe: vi.fn() }) }))
 vi.mock('../../hooks/useApplicationAnswerReviews', () => ({ useApplicationAnswerReviews: () => ({ data: { pages: [{ unread_count: 1, unresolved_count: 1 }] } }) }))
 vi.mock('../../api/usage', () => ({ usageApi: { session: vi.fn(async () => null) } }))
+vi.mock('../../api/documents', () => ({ documentsApi: { list: vi.fn(async () => ({ documents: [], defaults: {} })) } }))
 vi.mock('../../api/jobs', () => ({ jobsApi: { stats: vi.fn(async () => ({ applied_today: 2, skipped_today: 3, top_matches_count: 1 })), topMatches: vi.fn(async () => []) } }))
 vi.mock('../../api/settings', () => ({ settingsApi: { general: { get: vi.fn(), set: vi.fn() }, markets: { list: vi.fn(async () => []) }, applicationAnswers: { markRead: vi.fn() } } }))
 vi.mock('../../api/bot', () => ({ botApi: { status: vi.fn(async () => ({ state: 'pending_review', today_count: 2, daily_limit: 5 })), reviewPending: vi.fn(), reviewPrepare: vi.fn(), reviewApprove: vi.fn(), reviewReject: vi.fn(), start: vi.fn(), stop: vi.fn(), pause: vi.fn(), resume: vi.fn() } }))
@@ -79,7 +80,7 @@ it('hides Review while loading and redirects a disabled direct route without fet
   expect(screen.queryByText(/need review/)).not.toBeInTheDocument()
   expect(screen.queryByRole('button', { name: 'Pause' })).not.toBeInTheDocument()
   expect(screen.getByRole('button', { name: 'Stop automation' })).toBeEnabled()
-  for (const name of ['Applied', 'Skipped', 'Cannot Apply', 'Top Matches', 'Saved documents', 'Review answers']) {
+  for (const name of ['Applied', 'Skipped', 'Cannot Apply', 'Top Matches', 'View library', 'Review answers']) {
     expect(screen.getAllByRole('link', { name: new RegExp(name) }).length).toBeGreaterThan(0)
   }
   expect(botApi.reviewPending).not.toHaveBeenCalled()
