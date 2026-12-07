@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"strings"
 
 	"github.com/user/jobifai/internal/auth"
 	"github.com/user/jobifai/internal/documents"
@@ -39,12 +40,15 @@ func (h *ResumeHandlers) generationDocuments(r *http.Request, operation string) 
 }
 
 func generatedRenderContext(r *http.Request) documents.RenderContext {
-	return documents.RenderContext{Market: r.FormValue("market"), StyleName: r.FormValue("style"), Language: "en"}
+	return documents.RenderContext{Market: r.FormValue("market"), StyleName: r.FormValue("style"), Language: "en", JobContext: documents.JobContext{JobTitle: r.FormValue("job_title"), Company: r.FormValue("company"), JobID: r.FormValue("job_id"), JobURL: r.FormValue("job_url")}}
 }
 
 func (h *ResumeHandlers) saveGeneratedResume(w http.ResponseWriter, r *http.Request, profile *domain.ResumeProfile, source, title, operation, filename string) {
 	svc := h.generationDocuments(r, operation)
 	userID := auth.UserIDFromCtx(r.Context())
+	if name := strings.TrimSpace(r.FormValue("document_title")); name != "" {
+		title = name
+	}
 	versionID, err := svc.SaveResumeVersion(r.Context(), userID, "", title, source, profile, generatedRenderContext(r))
 	h.writeGeneratedDocument(w, r, svc, versionID, filename, err)
 }
@@ -52,7 +56,11 @@ func (h *ResumeHandlers) saveGeneratedResume(w http.ResponseWriter, r *http.Requ
 func (h *ResumeHandlers) saveGeneratedCover(w http.ResponseWriter, r *http.Request, body string) {
 	svc := h.generationDocuments(r, "cover-generate")
 	userID := auth.UserIDFromCtx(r.Context())
-	versionID, err := svc.SaveCoverLetterWithSource(r.Context(), userID, "Generated cover letter", body, documents.SourceAIGeneral, generatedRenderContext(r))
+	title := strings.TrimSpace(r.FormValue("document_title"))
+	if title == "" {
+		title = "Generated cover letter"
+	}
+	versionID, err := svc.SaveCoverLetterWithSource(r.Context(), userID, title, body, documents.SourceAIGeneral, generatedRenderContext(r))
 	h.writeGeneratedDocument(w, r, svc, versionID, "cover_letter.pdf", err)
 }
 

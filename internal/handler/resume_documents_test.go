@@ -38,7 +38,7 @@ func TestGenerate_PersistsOutputAndBillsOnce(t *testing.T) {
 			token := registerAndLogin(t, router, endpoint+"-saved@example.com", "password123")
 			profile := sampleResumeProfile()
 			saveResumeProfile(t, router, token, profile)
-			fields := map[string]string{"market": "Australia"}
+			fields := map[string]string{"market": "Australia", "document_title": "Custom document", "job_title": "Engineer", "company": "Acme"}
 			if endpoint != "generate" {
 				fields["job_description"] = "Looking for an experienced candidate"
 			}
@@ -66,6 +66,14 @@ func TestGenerate_PersistsOutputAndBillsOnce(t *testing.T) {
 			var list documents.ListResponse
 			require.NoError(t, json.Unmarshal(listResp.Body.Bytes(), &list))
 			require.Len(t, list.Documents, 1)
+			require.Equal(t, "Custom document", list.Documents[0].Title)
+			pageResp := authGet(t, router, "/api/documents?limit=5&q=Acme", token)
+			require.Equal(t, http.StatusOK, pageResp.Code, pageResp.Body.String())
+			var page documents.DocumentPage
+			require.NoError(t, json.Unmarshal(pageResp.Body.Bytes(), &page))
+			require.Len(t, page.Documents, 1)
+			require.Equal(t, "Engineer", page.Documents[0].JobTitle)
+			require.Equal(t, "Acme", page.Documents[0].Company)
 			require.Equal(t, versionID, list.Documents[0].Versions[0].ID)
 			require.True(t, list.Documents[0].Versions[0].HasPDF)
 			require.True(t, list.Documents[0].Versions[0].Reconstructible)

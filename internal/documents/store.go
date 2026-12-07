@@ -20,11 +20,18 @@ type Store struct {
 
 func NewStore(db *sql.DB) *Store { return &Store{db: db} }
 
-func (s *Store) CreateDocument(ctx context.Context, userID, kind, title string) (string, error) {
+func (s *Store) CreateDocument(ctx context.Context, userID, kind, title string, contexts ...JobContext) (string, error) {
+	var job JobContext
+	if len(contexts) > 0 {
+		job = contexts[0].canonical()
+	}
+	if err := job.Validate(); err != nil {
+		return "", err
+	}
 	id := uuid.NewString()
 	_, err := s.db.ExecContext(ctx, `
-		INSERT INTO user_documents (id, user_id, kind, title) VALUES (?, ?, ?, ?)`,
-		id, userID, kind, title)
+		INSERT INTO user_documents (id, user_id, kind, title,job_title,company,job_id,job_url) VALUES (?, ?, ?, ?,?,?,?,?)`,
+		id, userID, kind, title, job.JobTitle, job.Company, job.JobID, job.JobURL)
 	return id, err
 }
 
@@ -264,21 +271,18 @@ func (s *Store) SetDefault(ctx context.Context, userID, kind, versionID, profile
 
 func (s *Store) ListDocuments(ctx context.Context, userID string) ([]Document, DefaultsView, error) {
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT id, kind, title, created_at, updated_at FROM user_documents WHERE user_id = ? AND deleted_at IS NULL ORDER BY updated_at DESC`, userID)
+		SELECT id, kind, title, created_at, updated_at, job_title, company, job_id, job_url FROM user_documents WHERE user_id = ? AND deleted_at IS NULL ORDER BY updated_at DESC, id DESC`, userID)
 	if err != nil {
 		return nil, DefaultsView{}, err
 	}
-	type docRow struct {
-		id, kind, title, createdAt, updatedAt string
-	}
-	var pending []docRow
+	var pending []Document
 	for rows.Next() {
-		var r docRow
-		if err := rows.Scan(&r.id, &r.kind, &r.title, &r.createdAt, &r.updatedAt); err != nil {
+		doc, err := scanDocument(rows)
+		if err != nil {
 			_ = rows.Close()
 			return nil, DefaultsView{}, err
 		}
-		pending = append(pending, r)
+		pending = append(pending, doc)
 	}
 	if err := rows.Close(); err != nil {
 		return nil, DefaultsView{}, err
@@ -288,15 +292,13 @@ func (s *Store) ListDocuments(ctx context.Context, userID string) ([]Document, D
 	}
 
 	var docs []Document
-	for _, r := range pending {
-		vers, err := s.listVersions(ctx, r.id, userID)
+	for _, doc := range pending {
+		vers, err := s.listVersions(ctx, doc.ID, userID)
 		if err != nil {
 			return nil, DefaultsView{}, err
 		}
-		docs = append(docs, Document{
-			ID: r.id, Kind: r.kind, Title: r.title,
-			CreatedAt: r.createdAt, UpdatedAt: r.updatedAt, Versions: vers,
-		})
+		doc.Versions = vers
+		docs = append(docs, doc)
 	}
 	def, err := s.loadDefaults(ctx, userID)
 	if docs == nil {
@@ -315,7 +317,13 @@ func (s *Store) GetDocument(ctx context.Context, userID, documentID string) (kin
 }
 
 func (s *Store) listVersions(ctx context.Context, docID, userID string) ([]VersionSummary, error) {
-	rows, err := s.db.QueryContext(ctx, `
+	return listVersionsFrom(ctx, docID, userID, s.db)
+}
+
+func listVersionsFrom(ctx context.Context, docID, userID string, db interface {
+	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+}) ([]VersionSummary, error) {
+	rows, err := db.QueryContext(ctx, `
 		SELECT v.id, v.version_number, v.source, v.content_kind, COALESCE(v.market,''), v.reconstructible, v.created_at,
 			COALESCE((SELECT 1 FROM document_version_artifact_refs r JOIN document_render_artifacts a ON a.id = r.artifact_id WHERE r.content_version_id = v.id AND a.evicted_at IS NULL AND a.state = 'ready' LIMIT 1), 0) AS has_pdf
 		FROM document_content_versions v

@@ -197,6 +197,9 @@ func (h *ResumeHandlers) GenerateTailored(w http.ResponseWriter, r *http.Request
 		writeJSON(w, http.StatusBadRequest, map[string]string{"message": msgBadMultipart})
 		return
 	}
+	if !validDocumentDetails(w, generatedRenderContext(r).JobContext, r.FormValue("prompt_hint")) {
+		return
+	}
 
 	jobURL := strings.TrimSpace(r.FormValue("job_url"))
 	jobDesc := strings.TrimSpace(r.FormValue("job_description"))
@@ -320,6 +323,9 @@ func (h *ResumeHandlers) GenerateCoverLetter(w http.ResponseWriter, r *http.Requ
 	}
 	if err := r.ParseMultipartForm(16 << 20); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"message": msgBadMultipart})
+		return
+	}
+	if !validDocumentDetails(w, generatedRenderContext(r).JobContext, r.FormValue("prompt_hint")) {
 		return
 	}
 

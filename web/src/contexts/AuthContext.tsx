@@ -1,9 +1,10 @@
-import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react'
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { userApi, type AuthTokens, type Me } from '../api/user'
 import { apiGet, apiPut } from '../api/client'
 import { notifyLogout } from '../hooks/useLogs'
 import { roleGenerationStore } from '../state/roleGenerationStore'
+import { documentCreationStore } from '../state/documentCreationStore'
 
 interface AuthState {
   user: Me | null
@@ -41,6 +42,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const queryClient = useQueryClient()
 
   useEffect(() => { roleGenerationStore.setUser(user?.id ?? null) }, [user?.id])
+  useLayoutEffect(() => { documentCreationStore.setUser(user?.id ?? null) }, [user?.id])
+  useEffect(() => documentCreationStore.onSaved(userId => {
+    if (userId !== user?.id) return
+    void queryClient.invalidateQueries({ queryKey: ['documents'] })
+    void queryClient.invalidateQueries({ queryKey: ['quota-status'] })
+  }), [queryClient, user?.id])
   useEffect(() => roleGenerationStore.onAttached(userId => {
     if (userId !== user?.id) return
     void queryClient.invalidateQueries({ queryKey: ['settings-preferences'] })

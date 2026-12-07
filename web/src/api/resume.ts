@@ -3,6 +3,10 @@ import { apiGet, apiPost, apiPostForm, apiPostPdfForm, type ApiRequestOpts } fro
 import type { HalalVerdict, QuestionAnswer } from '../types'
 
 export interface TailoredOptions {
+  documentTitle?: string
+  style?: string
+  jobTitle?: string
+  company?: string
   jobUrl?: string
   jobDescription?: string
   skipUrlFetch?: boolean
@@ -19,6 +23,10 @@ export interface TailoredOptions {
 
 function buildTailoredForm(opts: TailoredOptions): FormData {
   const form = new FormData()
+  if (opts.documentTitle) form.set('document_title', opts.documentTitle)
+  if (opts.style) form.set('style', opts.style)
+  if (opts.jobTitle) form.set('job_title', opts.jobTitle)
+  if (opts.company) form.set('company', opts.company)
   if (opts.jobUrl) form.set('job_url', opts.jobUrl)
   if (opts.jobDescription) form.set('job_description', opts.jobDescription)
   if (opts.skipUrlFetch) form.set('skip_url_fetch', 'true')
@@ -36,6 +44,8 @@ function formOpts(signal?: AbortSignal, idempotencyKey?: string): ApiRequestOpts
 }
 
 export const resumeApi = {
+  generateDocument: (kind: 'resume' | 'cover_letter', opts: TailoredOptions) =>
+    apiPostPdfForm(kind === 'resume' ? '/resume/generate-tailored' : '/resume/generate-cover-letter', buildTailoredForm(opts), formOpts(opts.signal, opts.idempotencyKey)),
   estimateRole: (kind: 'resume' | 'cover_letter') => apiGet<{ ai_credits: number | null; render_credits: number | null; credits_estimate: number | null }>('/resume/role-generation-estimate?kind=' + kind),
   generateRole: (roleId: string, kind: 'resume' | 'cover_letter', opts: TailoredOptions, recoverVersionId?: string) => {
     // Only saved-profile instructions/optional presentation fields belong here.

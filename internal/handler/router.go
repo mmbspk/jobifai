@@ -175,6 +175,7 @@ func NewRouter(svc *Services) *chi.Mux {
 			r.Put("/defaults", documentsH.SetDefault)
 			r.Put("/preferred-style", documentsH.SetPreferredStyle)
 			r.Delete("/{document_id}", documentsH.Delete)
+			r.Get("/{document_id}", documentsH.GetDocument)
 			r.Post("/{document_id}/resume-versions", documentsH.AppendResumeVersion)
 			r.Post("/{document_id}/cover-versions", documentsH.AppendCoverVersion)
 			r.Get("/versions/{version_id}/pdf", documentsH.DownloadPDF)

@@ -22,6 +22,7 @@ import { QuotaLimitNotice } from '../components/quota/QuotaLimitNotice'
 import { CopyProfileLinks } from '../components/profile/CopyProfileLinks'
 import { roleGenerationStore, useRoleGenerationState, type RoleDocumentKind } from '../state/roleGenerationStore'
 import { RoleAttachmentStatus, RoleGenerationContext } from '../components/generation/RoleGenerationContext'
+import { DocumentCreation } from '../components/documents/DocumentCreation'
 
 type Tab = GenTab | 'apply'
 
@@ -66,6 +67,12 @@ const LOADING_PANEL = 'rounded-[var(--radius-lg)] border border-[var(--color-acc
 const EMPTY_ROLE_FORM = { jobUrl: '', jobDesc: '', market: '', promptHint: '', linkedinUrl: '', githubUrl: '', resumeFile: null, questions: [] }
 
 export function Generate() {
+  const [params] = useSearchParams()
+  if (params.get('source') === 'documents') return <DocumentCreation flowId={params.get('flow') || ''} kind={params.get('tab') === 'cover' ? 'cover_letter' : 'resume'} />
+  return <GenerateTools />
+}
+
+function GenerateTools() {
   const [searchParams, setSearchParams] = useSearchParams()
   const { user } = useAuth()
   const roleId = searchParams.get('role')

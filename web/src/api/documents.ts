@@ -1,4 +1,4 @@
-import { ApiError, apiDelete, apiGet, apiPost, apiPut, getToken } from './client'
+import { ApiError, apiDelete, apiGet, apiPost, apiPut, getToken, type ApiRequestOpts } from './client'
 import type { ResumeProfile } from '../types'
 
 const API_BASE = (import.meta.env.VITE_API_BASE ?? '') + '/api'
@@ -15,6 +15,10 @@ export type DocumentVersion = {
 }
 
 export type UserDocument = {
+  job_title?: string
+  company?: string
+  job_id?: string
+  job_url?: string
   id: string
   kind: 'resume' | 'cover_letter' | 'original_upload'
   title: string
@@ -22,6 +26,9 @@ export type UserDocument = {
   updated_at: string
   versions?: DocumentVersion[]
 }
+
+export type DocumentPage = DocumentsListResponse & { total: number; matching_total: number; next_cursor?: string }
+export type DocumentJobContext = { job_title?: string; company?: string; job_id?: string; job_url?: string; prompt_hint?: string }
 
 export type DocumentDefaults = {
   resume_version_id?: string
@@ -52,28 +59,35 @@ export type VersionDetail = {
 
 export const documentsApi = {
   list: () => apiGet<DocumentsListResponse>('/documents'),
+  page: ({ limit, cursor, q }: { limit: number; cursor?: string; q?: string }) => {
+    const params = new URLSearchParams({ limit: String(limit) })
+    if (cursor) params.set('cursor', cursor)
+    if (q) params.set('q', q)
+    return apiGet<DocumentPage>('/documents?' + params.toString())
+  },
+  getDocument: (id: string) => apiGet<UserDocument>('/documents/' + encodeURIComponent(id)),
 
   deleteDocument: (documentId: string) => apiDelete<{ message: string }>(`/documents/${documentId}`),
 
   getVersion: (versionId: string) => apiGet<VersionDetail>(`/documents/versions/${versionId}`),
 
-  createResumeFromProfile: (body: { title?: string; market?: string; style?: string; document_id?: string }) =>
-    apiPost<DocumentVersionCreated>('/documents/resume/from-profile', body),
+  createResumeFromProfile: (body: { title?: string; market?: string; style?: string; document_id?: string } & DocumentJobContext, opts?: ApiRequestOpts) =>
+    apiPost<DocumentVersionCreated>('/documents/resume/from-profile', body, opts),
 
   appendResumeVersion: (documentId: string, body: { title?: string; market?: string; style?: string; profile: ResumeProfile }) =>
     apiPost<DocumentVersionCreated>(`/documents/${documentId}/resume-versions`, body),
 
-  saveCoverLetter: (body: { title?: string; body: string; market?: string; style?: string; document_id?: string }) =>
-    apiPost<DocumentVersionCreated>('/documents/cover-letter', body),
+  saveCoverLetter: (body: { title?: string; body: string; market?: string; style?: string; document_id?: string } & DocumentJobContext, opts?: ApiRequestOpts) =>
+    apiPost<DocumentVersionCreated>('/documents/cover-letter', body, opts),
 
   appendCoverVersion: (documentId: string, body: { title?: string; body: string; market?: string; style?: string }) =>
     apiPost<DocumentVersionCreated>(`/documents/${documentId}/cover-versions`, body),
 
-  aiImproveResume: (body: { title?: string; market?: string; style?: string; document_id?: string }) =>
-    apiPost<DocumentVersionCreated>('/documents/resume/ai-improve', body),
+  aiImproveResume: (body: { title?: string; market?: string; style?: string; document_id?: string } & DocumentJobContext, opts?: ApiRequestOpts) =>
+    apiPost<DocumentVersionCreated>('/documents/resume/ai-improve', body, opts),
 
-  aiGenerateCover: (body: { title?: string; market?: string; style?: string; document_id?: string }) =>
-    apiPost<DocumentVersionCreated>('/documents/cover-letter/ai-generate', body),
+  aiGenerateCover: (body: { title?: string; market?: string; style?: string; document_id?: string } & DocumentJobContext, opts?: ApiRequestOpts) =>
+    apiPost<DocumentVersionCreated>('/documents/cover-letter/ai-generate', body, opts),
 
   setDefault: (kind: 'resume' | 'cover_letter', content_version_id: string) =>
     apiPut<{ message: string }>('/documents/defaults', { kind, content_version_id }),
