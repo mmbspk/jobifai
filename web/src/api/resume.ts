@@ -37,11 +37,12 @@ function formOpts(signal?: AbortSignal, idempotencyKey?: string): ApiRequestOpts
 
 export const resumeApi = {
   estimateRole: (kind: 'resume' | 'cover_letter') => apiGet<{ ai_credits: number | null; render_credits: number | null; credits_estimate: number | null }>('/resume/role-generation-estimate?kind=' + kind),
-  generateRole: (roleId: string, kind: 'resume' | 'cover_letter', opts: TailoredOptions) => {
+  generateRole: (roleId: string, kind: 'resume' | 'cover_letter', opts: TailoredOptions, recoverVersionId?: string) => {
     // Only saved-profile instructions/optional presentation fields belong here.
     const form = buildTailoredForm({ promptHint: opts.promptHint, market: opts.market, linkedinUrl: opts.linkedinUrl, githubUrl: opts.githubUrl })
     form.set('target_role_id', roleId)
     form.set('kind', kind)
+    if (recoverVersionId) form.set('recover_version_id', recoverVersionId)
     return apiPostPdfForm('/resume/generate-role', form, formOpts(opts.signal, opts.idempotencyKey))
   },
   generate: (resumeFile?: File, promptHint?: string, linkedinUrl?: string, githubUrl?: string, market?: string, signal?: AbortSignal, idempotencyKey?: string) => {

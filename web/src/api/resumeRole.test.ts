@@ -17,3 +17,10 @@ it('preserves a saved content ID on PDF-generation failure for recovery without 
   try { await resumeApi.generateRole('pm', 'resume', { idempotencyKey: 'retry' }); throw new Error('expected failure') }
   catch (e) { expect(e).toBeInstanceOf(ApiError); expect((e as ApiError).contentVersionId).toBe('v-saved') }
 })
+
+it('marks preview recovery with its exact saved version so the server cannot restart AI', async () => {
+  vi.mocked(fetch).mockResolvedValue(new Response(new Blob(['%PDF']), { headers: { 'Content-Type': 'application/pdf', 'X-Jobifai-Document-Version': 'saved-v' } }))
+  await resumeApi.generateRole('pm', 'resume', { idempotencyKey: 'original-action' }, 'saved-v')
+  const form = vi.mocked(fetch).mock.calls[0][1]!.body as FormData
+  expect(form.get('recover_version_id')).toBe('saved-v')
+})

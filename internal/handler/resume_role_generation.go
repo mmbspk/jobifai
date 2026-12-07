@@ -72,6 +72,15 @@ func (h *ResumeHandlers) GenerateRole(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 409, map[string]string{"message": "this generation request was already used with different instructions", "code": "generation_conflict"})
 		return
 	}
+	// Preview recovery must only render the already saved version. A missing
+	// mapping must never turn a page restore into a new billable AI request.
+	if r.Form.Has("recover_version_id") {
+		recoveryID := strings.TrimSpace(r.FormValue("recover_version_id"))
+		if recoveryID == "" || recoveryID != versionID {
+			writeJSON(w, http.StatusConflict, map[string]string{"message": "the saved generation cannot be restored from this request; open the version in Documents", "code": "generation_recovery_unavailable"})
+			return
+		}
+	}
 	svc := h.generationDocuments(r, "role-"+kind+"-generate")
 	filename := "resume.pdf"
 	if kind == "cover_letter" {
@@ -150,7 +159,7 @@ func (h *ResumeHandlers) GenerateRole(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	profile := &confirmed
-	if profile == nil || domain.ValidateResumeContent(profile) != nil {
+	if domain.ValidateResumeContent(profile) != nil {
 		unprocessable(w, msgNoProfile)
 		return
 	}

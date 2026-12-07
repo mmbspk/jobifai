@@ -91,6 +91,7 @@ describe('role generation flow isolation and recovery', () => {
     const key = store.getSnapshot().pendingKey?.key
     store.setForm({ promptHint: 'later draft' }); await store.restorePreview()
     expect(vi.mocked(resumeApi.generateRole).mock.calls[1][2]).toMatchObject({ promptHint: 'original instructions', idempotencyKey: key })
+    expect(vi.mocked(resumeApi.generateRole).mock.calls[1][3]).toBe('exact-version')
     expect(store.getSnapshot().versionId).toBe('exact-version'); expect(store.getSnapshot().attachment).toBe('attached')
   })
   it.each([404, 409])('preserves generated content and never overwrites a changed/deleted slot (%s)', async status => {

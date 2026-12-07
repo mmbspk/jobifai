@@ -180,12 +180,33 @@ func TestGenerateRole_RenderRetryUsesSavedContentWithoutAI(t *testing.T) {
 	require.Equal(t, 500, failed.Code)
 	id := failed.Header().Get("X-Jobifai-Document-Version")
 	require.NotEmpty(t, id)
+	fields["recover_version_id"] = id
 	svc.Documents.Renderer = renderer
 	recovered := authPostMultipartWithIdempotencyKey(t, router, "/api/resume/generate-role", token, "retry-render", fields)
 	require.Equal(t, 200, recovered.Code, recovered.Body.String())
 	require.Equal(t, id, recovered.Header().Get("X-Jobifai-Document-Version"))
 	require.Equal(t, int32(1), tailor.tailorCalls.Load())
 	require.Equal(t, int32(1), biller.recordN.Load())
+}
+
+func TestGenerateRole_PreviewRecoveryCannotRestartAIWithMissingMapping(t *testing.T) {
+	router, svc, token, tailor, renderer, biller := newRoleGenerationFixture(t)
+	fields := map[string]string{"kind": "resume", "target_role_id": "pm", "prompt_hint": "final wording"}
+	w := authPostMultipartWithIdempotencyKey(t, router, "/api/resume/generate-role", token, "lost-mapping", fields)
+	require.Equal(t, 200, w.Code, w.Body.String())
+	fields["recover_version_id"] = w.Header().Get("X-Jobifai-Document-Version")
+	_, err := svc.DB.Exec("UPDATE role_document_generation_requests SET version_id='' WHERE user_id=? AND request_key='lost-mapping'", userIDFromToken(t, router, token))
+	require.NoError(t, err)
+	recovery := authPostMultipartWithIdempotencyKey(t, router, "/api/resume/generate-role", token, "lost-mapping", fields)
+	require.Equal(t, 409, recovery.Code, recovery.Body.String())
+	require.Contains(t, recovery.Body.String(), "generation_recovery_unavailable")
+	fields["recover_version_id"] = " "
+	invalidRecovery := authPostMultipartWithIdempotencyKey(t, router, "/api/resume/generate-role", token, "lost-mapping", fields)
+	require.Equal(t, 409, invalidRecovery.Code)
+	require.Equal(t, int32(1), tailor.tailorCalls.Load())
+	require.Equal(t, int32(1), renderer.resumeCalls.Load())
+	require.Equal(t, int32(1), biller.recordN.Load())
+	require.Equal(t, 200, authGet(t, router, "/api/documents/versions/"+w.Header().Get("X-Jobifai-Document-Version"), token).Code)
 }
 
 func TestGenerateRole_NewerChoiceAndOwnershipRemainProtected(t *testing.T) {

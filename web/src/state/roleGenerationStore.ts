@@ -109,7 +109,7 @@ export const roleGenerationStore = {
     try {
       const pending = session.state.pendingKey
       const c = session.state.context!
-      const result = pending ? await resumeApi.generateRole(c.roleId, c.kind, { ...pending.form, idempotencyKey: pending.key }) : null
+      const result = pending ? await resumeApi.generateRole(c.roleId, c.kind, { ...pending.form, idempotencyKey: pending.key }, versionId) : null
       if (result && result.versionId !== versionId) throw new Error('The server returned a different saved version')
       const blob = result?.blob ?? await fetchDocumentPdf(versionId)
       if (owner !== userId || session.state.versionId !== versionId) return

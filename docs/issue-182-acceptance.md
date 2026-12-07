@@ -10,6 +10,7 @@ Role-specific resume and cover generation follows merged PR #183 / story #181.
 - The dedicated role request requires confirmed profile facts and real AI rewriting/writing. Failure never falls back to a render-only resume. Reusable covers pass the existing safeguards; the confirmed profile remains unchanged.
 - The exact response version is attached through a conditional server update. Independent slots, global defaults, membership caps, saved policies and approved application versions retain #181 semantics.
 - A changed/deleted role preserves generated content and preview, with explicit recovery through Preferences/Documents. Temporary attachment failures retry only attachment. Lost responses reuse the same request key/version; failed first PDF renders retry saved content/provenance without another AI call.
+- Preview-render recovery names the known saved version explicitly. Missing or mismatched request mappings fail before AI work, including restoration after refresh.
 - Successful attachment refreshes Preferences, Documents and credits, keeps PDF preview, and links back to the highlighted originating role. Known model/render prices provide estimates; unknown pricing is not represented as free AI work.
 
 ## Verification

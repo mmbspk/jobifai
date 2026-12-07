@@ -332,6 +332,7 @@ paths:
               required: [target_role_id, kind]
               properties:
                 target_role_id: { type: string }
+                recover_version_id: { type: string, description: Recovery only; must match the request's saved version and cannot start AI generation. }
                 kind: { type: string, enum: [resume, cover_letter] }
                 prompt_hint: { type: string, description: Final edited Additional Instructions; empty text is not replaced by a hidden role prompt. }
                 market: { type: string }

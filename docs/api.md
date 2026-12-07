@@ -474,6 +474,8 @@ Generate a reusable resume or cover letter for an owned, saved Target Role. This
 - **Errors**: `400` invalid inputs/key; `404` missing role; `409` the same request is running or its key was reused with different inputs; `422` missing confirmed profile/AI configuration or invalid reusable cover; `402` insufficient credits. If content was saved before PDF failure, the response includes `content_version_id` and the version header for recovery.
 - **Attachment**: after generation, conditionally PUT that exact version to the existing role document endpoint with the original `expected_version_id`. Repeating an already successful attachment is idempotent. A newer choice/deleted role returns `409`/`404`; generated content remains in Documents. Retrying attachment does not generate or charge for AI again. Global defaults, the other role slot, approved applications and saved policies are unchanged.
 
+Preview-render retries include `recover_version_id` with the known saved version. If the request-to-version mapping is missing or differs, the server returns `409 generation_recovery_unavailable` before any AI work; the saved document remains accessible through Documents.
+
 ### GET /api/resume/role-generation-estimate?kind=resume
 
 Returns `ai_credits`, `render_credits` and `credits_estimate` using the current configured model and existing document-review token estimates. Unknown pricing is `null`, not a claim of free generation. Actual AI cost varies with profile/instruction length. The existing quota status supplies available credits; server-side quota checks remain authoritative.
