@@ -4,7 +4,7 @@ import { ApiError } from './client'
 
 beforeEach(() => { localStorage.clear(); vi.stubGlobal('fetch', vi.fn()) })
 it('keeps the exact response version and excludes unrelated job/upload inputs', async () => {
-  vi.mocked(fetch).mockResolvedValue(new Response(new Blob(['%PDF']), { headers: { 'Content-Type': 'application/pdf', 'X-Jobifai-Document-Version': 'v-exact' } }))
+  vi.mocked(fetch).mockResolvedValue(new Response('%PDF', { headers: { 'Content-Type': 'application/pdf', 'X-Jobifai-Document-Version': 'v-exact' } }))
   const result = await resumeApi.generateRole('pm', 'resume', { promptHint: '', jobUrl: 'https://stale.test', resumeFile: new File(['stale'], 'old.pdf'), idempotencyKey: 'same-action' })
   expect(result.versionId).toBe('v-exact')
   const init = vi.mocked(fetch).mock.calls[0][1]!
@@ -19,7 +19,7 @@ it('preserves a saved content ID on PDF-generation failure for recovery without 
 })
 
 it('marks preview recovery with its exact saved version so the server cannot restart AI', async () => {
-  vi.mocked(fetch).mockResolvedValue(new Response(new Blob(['%PDF']), { headers: { 'Content-Type': 'application/pdf', 'X-Jobifai-Document-Version': 'saved-v' } }))
+  vi.mocked(fetch).mockResolvedValue(new Response('%PDF', { headers: { 'Content-Type': 'application/pdf', 'X-Jobifai-Document-Version': 'saved-v' } }))
   await resumeApi.generateRole('pm', 'resume', { idempotencyKey: 'original-action' }, 'saved-v')
   const form = vi.mocked(fetch).mock.calls[0][1]!.body as FormData
   expect(form.get('recover_version_id')).toBe('saved-v')
