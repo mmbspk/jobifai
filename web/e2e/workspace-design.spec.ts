@@ -16,7 +16,15 @@ test('the real workspace retains the approved preview geometry with review on an
     { id: 'doc1', kind: 'resume', title: 'Operations resume', updated_at: '2026-12-01', versions: [{ id: 'v1', version_number: 3, source: 'user_edit', has_pdf: true }] },
     { id: 'doc2', kind: 'cover_letter', title: 'General cover letter', updated_at: '2026-12-02', versions: [{ id: 'v2', version_number: 2, source: 'user_edit', has_pdf: true }] },
   ] }
-  await page.route('**/api/documents', route => route.fulfill({ json: documents }))
+  await page.route(url => url.pathname === '/api/documents', route => route.fulfill({
+    json: new URL(route.request().url()).searchParams.has('limit')
+      ? { ...documents, total: documents.documents.length, matching_total: documents.documents.length }
+      : documents,
+  }))
+  // Deep-link resolution can run before the library page finishes loading.
+  for (const document of documents.documents) {
+    await page.route('**/api/documents/' + document.id, route => route.fulfill({ json: document }))
+  }
 
   const reference = await context.newPage()
   await reference.setViewportSize({ width: 1280, height: 1148 })

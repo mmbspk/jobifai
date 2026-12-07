@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"github.com/go-chi/chi/v5"
@@ -41,6 +42,29 @@ func (h *DocumentHandlers) List(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"message": "documents service unavailable"})
 		return
 	}
+	q := r.URL.Query()
+	if q.Has("limit") || q.Has("cursor") || q.Has("q") {
+		limit := 5
+		if q.Has("limit") {
+			value, err := strconv.Atoi(q.Get("limit"))
+			if err != nil {
+				writeJSON(w, 400, map[string]string{"message": "invalid document page size"})
+				return
+			}
+			limit = value
+		}
+		out, err := h.svc.Documents.Page(r.Context(), userID, documents.LibraryQuery{Limit: limit, Cursor: q.Get("cursor"), Search: q.Get("q")})
+		if err != nil {
+			if errors.Is(err, documents.ErrInvalidLibraryQuery) {
+				writeJSON(w, 400, map[string]string{"message": "invalid document library query"})
+			} else {
+				writeJSON(w, 500, map[string]string{"message": "could not load document library"})
+			}
+			return
+		}
+		writeJSON(w, 200, out)
+		return
+	}
 	out, err := h.svc.Documents.List(r.Context(), userID)
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"message": err.Error()})
@@ -49,7 +73,26 @@ func (h *DocumentHandlers) List(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, out)
 }
 
+func (h *DocumentHandlers) GetDocument(w http.ResponseWriter, r *http.Request) {
+	if h.svc.Documents == nil {
+		writeJSON(w, 503, map[string]string{"message": "documents unavailable"})
+		return
+	}
+	out, err := h.svc.Documents.Store.Document(r.Context(), auth.UserIDFromCtx(r.Context()), chi.URLParam(r, "document_id"))
+	if err != nil {
+		if errors.Is(err, documents.ErrNotFound) {
+			notFound(w, "document not found")
+		} else {
+			writeJSON(w, 500, map[string]string{"message": "could not load document"})
+		}
+		return
+	}
+	writeJSON(w, 200, out)
+}
+
 type createResumeFromProfileReq struct {
+	documents.JobContext
+	PromptHint string `json:"prompt_hint,omitempty"`
 	Title      string `json:"title"`
 	Market     string `json:"market"`
 	Style      string `json:"style"`
@@ -64,13 +107,18 @@ func (h *DocumentHandlers) CreateResumeFromProfile(w http.ResponseWriter, r *htt
 		writeJSON(w, http.StatusBadRequest, map[string]string{"message": "invalid json"})
 		return
 	}
+	if !validDocumentDetails(w, req.JobContext, req.PromptHint) {
+		return
+	}
 	versionID, err := h.svc.Documents.CreateResumeFromProfile(r.Context(), userID, req.Title, documents.RenderContext{
-		Market: req.Market, StyleName: req.Style, Language: "en",
+		Market: req.Market, StyleName: req.Style, Language: "en", JobContext: req.JobContext,
 	})
 	writeDocumentVersionCreated(w, versionID, err)
 }
 
 type saveCoverReq struct {
+	documents.JobContext
+	PromptHint string `json:"prompt_hint,omitempty"`
 	Title      string `json:"title"`
 	Body       string `json:"body"`
 	Market     string `json:"market"`
@@ -86,15 +134,18 @@ func (h *DocumentHandlers) SaveCoverLetter(w http.ResponseWriter, r *http.Reques
 		writeJSON(w, http.StatusBadRequest, map[string]string{"message": "invalid json"})
 		return
 	}
+	if !validDocumentDetails(w, req.JobContext, req.PromptHint) {
+		return
+	}
 	var versionID string
 	var err error
 	if req.DocumentID != "" {
 		versionID, err = h.svc.Documents.SaveCoverLetterWithSourceOnDocument(r.Context(), userID, req.DocumentID, req.Title, req.Body, documents.SourceUserEdit, documents.RenderContext{
-			Market: req.Market, StyleName: req.Style, Language: "en",
+			Market: req.Market, StyleName: req.Style, Language: "en", JobContext: req.JobContext,
 		})
 	} else {
 		versionID, err = h.svc.Documents.SaveCoverLetter(r.Context(), userID, req.Title, req.Body, documents.RenderContext{
-			Market: req.Market, StyleName: req.Style, Language: "en",
+			Market: req.Market, StyleName: req.Style, Language: "en", JobContext: req.JobContext,
 		})
 	}
 	writeDocumentVersionCreated(w, versionID, err)
@@ -113,6 +164,9 @@ func (h *DocumentHandlers) AIGenerateCoverLetter(w http.ResponseWriter, r *http.
 		writeJSON(w, http.StatusBadRequest, map[string]string{"message": "invalid json"})
 		return
 	}
+	if !validDocumentDetails(w, req.JobContext, req.PromptHint) {
+		return
+	}
 	profile, err := h.loadProfileForDocs(userID)
 	if err != nil || profile == nil {
 		unprocessable(w, msgNoProfile)
@@ -125,13 +179,13 @@ func (h *DocumentHandlers) AIGenerateCoverLetter(w http.ResponseWriter, r *http.
 		return
 	}
 	ctx := llm.WithCallContext(r.Context(), domain.LLMCallContext{BypassReuse: true})
-	body, err := tailor.WriteCoverLetter(ctx, profile, prefix+"Write a general cover letter suitable for open applications. No job description.\n", gs.CoverLetterTone)
+	body, err := tailor.WriteCoverLetter(ctx, profile, prefix+"Write a cover letter using the confirmed profile. No job description.\n"+documentPromptContext(req.JobContext, req.PromptHint), gs.CoverLetterTone)
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"message": err.Error()})
 		return
 	}
 	versionID, err := h.svc.Documents.SaveCoverLetterWithSource(r.Context(), userID, req.Title, body, documents.SourceAIGeneral, documents.RenderContext{
-		Market: req.Market, StyleName: req.Style, Language: "en",
+		Market: req.Market, StyleName: req.Style, Language: "en", JobContext: req.JobContext,
 	})
 	writeDocumentVersionCreated(w, versionID, err)
 }
@@ -149,26 +203,29 @@ func (h *DocumentHandlers) AIImproveResume(w http.ResponseWriter, r *http.Reques
 		writeJSON(w, http.StatusBadRequest, map[string]string{"message": "invalid json"})
 		return
 	}
+	if !validDocumentDetails(w, req.JobContext, req.PromptHint) {
+		return
+	}
 	profile, err := h.loadProfileForDocs(userID)
 	if err != nil || profile == nil {
 		unprocessable(w, msgNoProfile)
 		return
 	}
 	ctx := llm.WithCallContext(r.Context(), domain.LLMCallContext{BypassReuse: true})
-	improved, err := tailor.TailorProfile(ctx, profile, h.docMarketPrefix(req.Market, "tailored")+"Improve wording for clarity and impact. No specific job description.\n")
+	improved, err := tailor.TailorProfile(ctx, profile, h.docMarketPrefix(req.Market, "tailored")+"Improve wording for clarity and impact. No specific job description.\n"+documentPromptContext(req.JobContext, req.PromptHint))
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"message": err.Error()})
 		return
 	}
 	versionID, err := h.svc.Documents.SaveResumeVersion(r.Context(), userID, req.DocumentID, req.Title, documents.SourceAIImprove, improved, documents.RenderContext{
-		Market: req.Market, StyleName: req.Style, Language: "en",
+		Market: req.Market, StyleName: req.Style, Language: "en", JobContext: req.JobContext,
 	})
 	writeDocumentVersionCreated(w, versionID, err)
 }
 
 type setDefaultReq struct {
-	Kind              string `json:"kind"`
-	ContentVersionID  string `json:"content_version_id"`
+	Kind             string `json:"kind"`
+	ContentVersionID string `json:"content_version_id"`
 }
 
 type preferredStyleReq struct {
@@ -314,4 +371,28 @@ func (h *DocumentHandlers) docMarketPrefix(market, section string) string {
 		return ""
 	}
 	return strings.TrimSpace(raw) + "\n\n"
+}
+
+func validDocumentDetails(w http.ResponseWriter, job documents.JobContext, prompt string) bool {
+	if err := job.Validate(); err != nil {
+		writeJSON(w, 400, map[string]string{"message": err.Error()})
+		return false
+	}
+	if len(prompt) > 8000 {
+		writeJSON(w, 400, map[string]string{"message": "additional instructions are too long"})
+		return false
+	}
+	return true
+}
+
+func documentPromptContext(job documents.JobContext, instructions string) string {
+	var context strings.Builder
+	if title := strings.TrimSpace(job.JobTitle); title != "" {
+		context.WriteString("Target job title: " + title + "\n")
+	}
+	if company := strings.TrimSpace(job.Company); company != "" {
+		context.WriteString("Company: " + company + "\n")
+	}
+	context.WriteString(instructions)
+	return context.String()
 }

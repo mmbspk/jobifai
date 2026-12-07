@@ -28,12 +28,27 @@ const (
 const RendererVersion = resume.PDFRendererVersion
 
 type Document struct {
+	JobContext
 	ID        string           `json:"id"`
 	Kind      string           `json:"kind"`
 	Title     string           `json:"title"`
 	CreatedAt string           `json:"created_at"`
 	UpdatedAt string           `json:"updated_at"`
 	Versions  []VersionSummary `json:"versions,omitempty"`
+}
+
+type JobContext struct {
+	JobTitle string `json:"job_title,omitempty"`
+	Company  string `json:"company,omitempty"`
+	JobID    string `json:"job_id,omitempty"`
+	JobURL   string `json:"job_url,omitempty"`
+}
+
+type DocumentPage struct {
+	ListResponse
+	Total         int    `json:"total"`
+	MatchingTotal int    `json:"matching_total"`
+	NextCursor    string `json:"next_cursor,omitempty"`
 }
 
 type VersionSummary struct {

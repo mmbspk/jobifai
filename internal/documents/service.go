@@ -73,9 +73,10 @@ func (s *Service) E2ESetFailNextRender(userID string) {
 }
 
 type RenderContext struct {
-	Market    string
-	StyleName string
-	Language  string
+	JobContext JobContext
+	Market     string
+	StyleName  string
+	Language   string
 }
 
 func (s *Service) List(ctx context.Context, userID string) (ListResponse, error) {
@@ -135,6 +136,9 @@ func (s *Service) saveResumeVersion(ctx context.Context, userID, documentID, tit
 }
 
 func (s *Service) saveResumeVersionLocked(ctx context.Context, userID, documentID, title, source string, profile *domain.ResumeProfile, rc RenderContext) (string, error) {
+	if err := rc.JobContext.Validate(); err != nil {
+		return "", err
+	}
 	cssPath, cssSnap, renderSnap, err := s.prepareRenderSnapshot(rc.Market, rc.StyleName)
 	if err != nil {
 		return "", err
@@ -157,7 +161,7 @@ func (s *Service) saveResumeVersionLocked(ctx context.Context, userID, documentI
 		}
 	}
 
-	docID, err := s.ensureDocument(ctx, userID, documentID, KindResume, defaultTitle(title, "Default resume"))
+	docID, err := s.ensureDocument(ctx, userID, documentID, KindResume, defaultTitle(title, "Default resume"), rc.JobContext)
 	if err != nil {
 		return "", err
 	}
@@ -215,6 +219,9 @@ func (s *Service) SaveCoverLetterWithSourceOnDocument(ctx context.Context, userI
 }
 
 func (s *Service) saveCoverLetterLocked(ctx context.Context, userID, documentID, title, body, source string, rc RenderContext) (string, error) {
+	if err := rc.JobContext.Validate(); err != nil {
+		return "", err
+	}
 	body = strings.TrimSpace(body)
 	if body == "" {
 		return "", fmt.Errorf("cover letter body is required")
@@ -247,7 +254,7 @@ func (s *Service) saveCoverLetterLocked(ctx context.Context, userID, documentID,
 		}
 	}
 
-	docID, err := s.ensureDocument(ctx, userID, documentID, KindCoverLetter, defaultTitle(title, "General cover letter"))
+	docID, err := s.ensureDocument(ctx, userID, documentID, KindCoverLetter, defaultTitle(title, "General cover letter"), rc.JobContext)
 	if err != nil {
 		return "", err
 	}
@@ -556,9 +563,9 @@ func (s *Service) prepareRenderSnapshot(market, style string) (cssPath, cssSnap 
 	return cssPath, cssSnap, snap, err
 }
 
-func (s *Service) ensureDocument(ctx context.Context, userID, documentID, kind, title string) (string, error) {
+func (s *Service) ensureDocument(ctx context.Context, userID, documentID, kind, title string, job ...JobContext) (string, error) {
 	if strings.TrimSpace(documentID) == "" {
-		return s.Store.CreateDocument(ctx, userID, kind, title)
+		return s.Store.CreateDocument(ctx, userID, kind, title, job...)
 	}
 	gotKind, _, err := s.Store.GetDocument(ctx, userID, documentID)
 	if err != nil {

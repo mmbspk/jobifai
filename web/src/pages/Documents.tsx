@@ -1,6 +1,6 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useEffect, useState } from 'react'
-import { useLocation } from 'react-router-dom'
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useEffect, useRef, useState } from 'react'
+import { useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import { AlertTriangle, FileText, Loader2, Star, Trash2 } from 'lucide-react'
 import {
   documentsApi,
@@ -16,7 +16,7 @@ import { Button } from '../components/ui/button'
 import { DialogRoot, DialogContent } from '../components/ui/dialog'
 import { inputClassName } from '../components/ui/input'
 import { downloadBlob } from '../lib'
-import { useQuota } from '../hooks/useQuota'
+import { useAuth } from '../contexts/AuthContext'
 import { QuotaLimitNotice } from '../components/quota/QuotaLimitNotice'
 import { ApiError } from '../api/client'
 import type { ResumeProfile } from '../types'
@@ -31,10 +31,27 @@ function actionError(e: unknown): string {
 export function Documents() {
   const qc = useQueryClient()
   const { hash } = useLocation()
-  const { aiDisabled } = useQuota()
-  const { data, isLoading, error } = useQuery({
-    queryKey: ['documents'],
-    queryFn: documentsApi.list,
+  const { user } = useAuth()
+  const navigate = useNavigate()
+  const [params] = useSearchParams()
+  const [search, setSearch] = useState(params.get('q') || '')
+  const [query, setQuery] = useState(search)
+  useEffect(() => setSearch(params.get('q') || ''), [params])
+  useEffect(() => {
+    if (search === query) return
+    const timer = window.setTimeout(() => {
+      // Returning to a previous search also starts with five results.
+      qc.removeQueries({ queryKey: ['documents', 'library', user?.id, search], exact: true })
+      setQuery(search)
+    }, 250)
+    return () => window.clearTimeout(timer)
+  }, [search, query, qc, user?.id])
+  const { data, isLoading, error, hasNextPage, fetchNextPage, isFetchingNextPage } = useInfiniteQuery({
+    queryKey: ['documents', 'library', user?.id, query],
+    initialPageParam: '',
+    queryFn: ({ pageParam }) => documentsApi.page({ limit: pageParam ? 10 : 5, cursor: pageParam || undefined, q: query }),
+    getNextPageParam: page => page.next_cursor || undefined,
+    enabled: !!user,
   })
   const { data: general } = useGeneralSettings()
   const { data: styles = [] } = useQuery({
@@ -44,7 +61,6 @@ export function Documents() {
 
   const market = general?.default_resume_market ?? ''
   const [style, setStyle] = useState('')
-  const [coverBody, setCoverBody] = useState('')
   const [actionErr, setActionErr] = useState<string | null>(null)
   const [deletingDocument, setDeletingDocument] = useState<UserDocument | null>(null)
   const [editingCover, setEditingCover] = useState<{ docId: string; body: string } | null>(null)
@@ -70,22 +86,6 @@ export function Documents() {
       }
     }
 
-  const createResume = useMutation({
-    mutationFn: wrap(() => documentsApi.createResumeFromProfile({ market, style, title: 'Resume from profile' })),
-    onSuccess: afterCreate,
-  })
-  const aiImprove = useMutation({
-    mutationFn: wrap(() => documentsApi.aiImproveResume({ market, style, title: 'Improved resume' })),
-    onSuccess: afterCreate,
-  })
-  const saveCover = useMutation({
-    mutationFn: wrap(() => documentsApi.saveCoverLetter({ market, style, title: 'General cover letter', body: coverBody })),
-    onSuccess: (res: DocumentVersionCreated) => { setCoverBody(''); afterCreate(res) },
-  })
-  const aiCover = useMutation({
-    mutationFn: wrap(() => documentsApi.aiGenerateCover({ market, style, title: 'AI cover letter' })),
-    onSuccess: afterCreate,
-  })
   const saveResumeEdit = useMutation({
     mutationFn: wrap(() => {
       if (!editingResume) throw new Error('nothing to save')
@@ -155,133 +155,22 @@ export function Documents() {
     }
   }
 
-  const documents: UserDocument[] = data?.documents ?? []
+  const documents: UserDocument[] = Array.from(new Map((data?.pages.flatMap(page => page.documents) || []).map(doc => [doc.id, doc])).values())
+  const total = data?.pages[0]?.total ?? 0
+  const matchingTotal = data?.pages[0]?.matching_total ?? 0
+  const linkedId = hash.startsWith('#document-') ? hash.slice('#document-'.length) : ''
+  const { data: linkedDocument, error: linkedError } = useQuery({ queryKey: ['documents', 'linked', user?.id, linkedId], queryFn: () => documentsApi.getDocument(linkedId), enabled: !!user && !!linkedId && !documents.some(doc => doc.id === linkedId) })
+  const lastScroll = useRef('')
   useEffect(() => {
-    if (hash.startsWith('#document-') && data) document.getElementById(hash.slice(1))?.scrollIntoView({ block: 'start' })
-  }, [hash, data])
-  const defaults = data?.defaults
+    if (!hash) { lastScroll.current = ''; return }
+    const element = document.getElementById(hash.slice(1))
+    if (element && lastScroll.current !== hash) { element.scrollIntoView({ block: 'start' }); lastScroll.current = hash }
+  }, [hash, data, linkedDocument])
+  const defaults = data?.pages[0]?.defaults
   const outdated = defaults?.resume_outdated || defaults?.cover_outdated
 
-  return (
-    <div className="workspace-page documents-page">
-      <PageHeader
-        title="Documents"
-        description="Saved resume and cover letter versions. Choose defaults explicitly — uploaded originals can serve as your default resume until you generate a new one."
-      />
-
-      {outdated && (
-        <div className="rounded-[var(--radius-lg)] border border-[var(--color-warn)]/30 bg-[var(--color-warn)]/10 p-4 flex gap-3 text-sm">
-          <AlertTriangle className="shrink-0 text-[var(--color-warn)]" size={18} />
-          <div>
-            <p className="font-medium text-[var(--color-text)]">Defaults may need review</p>
-            <p className="text-[var(--color-text-muted)]">{defaults?.outdated_reason ?? 'Profile or market changed since you last confirmed defaults.'}</p>
-          </div>
-        </div>
-      )}
-
-      <QuotaLimitNotice />
-
-      {actionErr && (
-        <p className="text-sm text-[var(--color-danger)]" role="alert">{actionErr}</p>
-      )}
-
-      <div className="documents-workspace">
-      <section className="feature-panel document-create" data-tone="rose" aria-labelledby="create-documents-heading">
-        <div className="workspace-panel-head"><h2 id="create-documents-heading">Create a document</h2><FileText size={16} /></div>
-        {styles.length > 0 && (
-          <label className="block text-sm">
-            <span className="text-[var(--color-text-dim)]">Style</span>
-            <select
-              className={inputClassName + ' mt-1'}
-              value={style}
-              onChange={e => {
-                const next = e.target.value
-                setStyle(next)
-                void documentsApi
-                  .setPreferredStyle(next)
-                  .then(() => {
-                    setActionErr(null)
-                    return qc.invalidateQueries({ queryKey: ['documents'] })
-                  })
-                  .catch(err => setActionErr(actionError(err)))
-              }}
-            >
-              <option value="">Default style</option>
-              {styles.map(s => (
-                <option key={s.name} value={s.name}>{s.display_name ?? s.name}</option>
-              ))}
-            </select>
-          </label>
-        )}
-        <div className="flex flex-wrap gap-2">
-          <Button disabled={createResume.isPending} onClick={() => createResume.mutate()}>
-            {createResume.isPending ? <Loader2 className="animate-spin" size={16} /> : null}
-            Resume from profile (no AI)
-          </Button>
-          <Button variant="secondary" disabled={aiImprove.isPending || aiDisabled} onClick={() => aiImprove.mutate()}>
-            {aiImprove.isPending ? <Loader2 className="animate-spin" size={16} /> : null}
-            AI improve resume
-          </Button>
-        </div>
-        <textarea
-          className={inputClassName + ' min-h-[120px]'}
-          placeholder="General cover letter text…"
-          value={coverBody}
-          onChange={e => setCoverBody(e.target.value)}
-        />
-        <div className="flex flex-wrap gap-2">
-          <Button disabled={saveCover.isPending || !coverBody.trim()} onClick={() => saveCover.mutate()}>
-            Save cover letter
-          </Button>
-          <Button variant="secondary" disabled={aiCover.isPending || aiDisabled} onClick={() => aiCover.mutate()}>
-            {aiCover.isPending ? <Loader2 className="animate-spin" size={16} /> : null}
-            AI write cover letter
-          </Button>
-        </div>
-      </section>
-
-      <div className="documents-library">
-      {editingResume && (
-        <section className="feature-panel document-editor p-4 space-y-3">
-          <h3 className="font-medium">Edit content — saves as a new version</h3>
-          <ResumeVersionEditor
-            key={editingResume.versionId}
-            profile={editingResume.profile}
-            onChange={profile => setEditingResume({ ...editingResume, profile })}
-          />
-          <div className="flex gap-2">
-            <Button disabled={saveResumeEdit.isPending} onClick={() => saveResumeEdit.mutate()}>Save new version</Button>
-            <Button variant="ghost" onClick={() => setEditingResume(null)}>Cancel</Button>
-          </div>
-        </section>
-      )}
-
-      {editingCover && (
-        <section className="feature-panel document-editor p-4 space-y-3">
-          <h3 className="font-medium">New cover version</h3>
-          <textarea
-            className={inputClassName + ' min-h-[160px]'}
-            value={editingCover.body}
-            onChange={e => setEditingCover({ ...editingCover, body: e.target.value })}
-          />
-          <div className="flex gap-2">
-            <Button disabled={saveCoverEdit.isPending} onClick={() => saveCoverEdit.mutate()}>Save new version</Button>
-            <Button variant="ghost" onClick={() => setEditingCover(null)}>Cancel</Button>
-          </div>
-        </section>
-      )}
-
-      {isLoading && <p className="text-[var(--color-text-dim)]">Loading…</p>}
-      {error && <p className="text-[var(--color-danger)]">{actionError(error)}</p>}
-
-      {!isLoading && !error && documents.length === 0 && (
-        <p className="text-[var(--color-text-muted)] text-sm">No saved documents yet. Create a resume from your profile or upload an original under Settings → Profile.</p>
-      )}
-
-      {!isLoading && !error && <h2 className="font-semibold">Saved documents ({documents.length})</h2>}
-
-      {documents.map(doc => (
-        <DocumentCard
+  const renderDocument = (doc: UserDocument) => (
+    <DocumentCard
           key={doc.id}
           doc={doc}
           defaults={defaults}
@@ -321,7 +210,114 @@ export function Documents() {
           onDelete={() => { setActionErr(null); deleteDocument.reset(); setDeletingDocument(doc) }}
           deleting={deleteDocument.isPending}
         />
-      ))}
+  )
+
+  return (
+    <div className="workspace-page documents-page">
+      <PageHeader
+        title="Documents"
+        description="Saved resume and cover letter versions. Choose defaults explicitly — uploaded originals can serve as your default resume until you generate a new one."
+      />
+
+      {outdated && (
+        <div className="rounded-[var(--radius-lg)] border border-[var(--color-warn)]/30 bg-[var(--color-warn)]/10 p-4 flex gap-3 text-sm">
+          <AlertTriangle className="shrink-0 text-[var(--color-warn)]" size={18} />
+          <div>
+            <p className="font-medium text-[var(--color-text)]">Defaults may need review</p>
+            <p className="text-[var(--color-text-muted)]">{defaults?.outdated_reason ?? 'Profile or market changed since you last confirmed defaults.'}</p>
+          </div>
+        </div>
+      )}
+
+      <QuotaLimitNotice />
+
+      {actionErr && (
+        <p className="text-sm text-[var(--color-danger)]" role="alert">{actionErr}</p>
+      )}
+
+      <div className="documents-workspace">
+      <section className="feature-panel document-create" data-tone="rose" aria-labelledby="create-documents-heading">
+        <div className="workspace-panel-head"><h2 id="create-documents-heading">Create a document</h2><FileText size={16} /></div>
+        <p className="text-sm text-[var(--color-text-muted)]">Choose AI or no-AI creation in Generate. Your existing drafts stay available.</p>
+        <div className="flex flex-wrap gap-2 mt-4">
+          <Button onClick={() => navigate('/generate?source=documents&tab=resume&flow=' + crypto.randomUUID())}>Create resume</Button>
+          <Button variant="secondary" onClick={() => navigate('/generate?source=documents&tab=cover&flow=' + crypto.randomUUID())}>Create cover letter</Button>
+        </div>
+      </section>
+
+      <div className="documents-library">
+      <label className="block text-sm">Search documents<input type="search" maxLength={200} className={inputClassName + ' mt-1'} placeholder="Job title, company or document name" value={search} onChange={event => { const value = event.target.value; setSearch(value); const next = new URLSearchParams(); if (value) next.set('q', value); navigate({ pathname: '/documents', search: next.toString(), hash: '' }, { replace: true }) }} /></label>
+        {(editingResume || editingCover) && styles.length > 0 && (
+          <label className="block text-sm">
+            <span className="text-[var(--color-text-dim)]">Style</span>
+            <select
+              className={inputClassName + ' mt-1'}
+              value={style}
+              onChange={e => {
+                const next = e.target.value
+                setStyle(next)
+                void documentsApi
+                  .setPreferredStyle(next)
+                  .then(() => {
+                    setActionErr(null)
+                    return qc.invalidateQueries({ queryKey: ['documents'] })
+                  })
+                  .catch(err => setActionErr(actionError(err)))
+              }}
+            >
+              <option value="">Default style</option>
+              {styles.map(s => (
+                <option key={s.name} value={s.name}>{s.display_name ?? s.name}</option>
+              ))}
+            </select>
+          </label>
+        )}
+
+      {editingResume && (
+        <section className="feature-panel document-editor p-4 space-y-3">
+          <h3 className="font-medium">Edit content — saves as a new version</h3>
+          <ResumeVersionEditor
+            key={editingResume.versionId}
+            profile={editingResume.profile}
+            onChange={profile => setEditingResume({ ...editingResume, profile })}
+          />
+          <div className="flex gap-2">
+            <Button disabled={saveResumeEdit.isPending} onClick={() => saveResumeEdit.mutate()}>Save new version</Button>
+            <Button variant="ghost" onClick={() => setEditingResume(null)}>Cancel</Button>
+          </div>
+        </section>
+      )}
+
+      {editingCover && (
+        <section className="feature-panel document-editor p-4 space-y-3">
+          <h3 className="font-medium">New cover version</h3>
+          <textarea
+            className={inputClassName + ' min-h-[160px]'}
+            value={editingCover.body}
+            onChange={e => setEditingCover({ ...editingCover, body: e.target.value })}
+          />
+          <div className="flex gap-2">
+            <Button disabled={saveCoverEdit.isPending} onClick={() => saveCoverEdit.mutate()}>Save new version</Button>
+            <Button variant="ghost" onClick={() => setEditingCover(null)}>Cancel</Button>
+          </div>
+        </section>
+      )}
+
+      {isLoading && <p className="text-[var(--color-text-dim)]">Loading…</p>}
+      {error && <p className="text-[var(--color-danger)]">{actionError(error)}</p>}
+
+      {!isLoading && !error && total === 0 && (
+        <p className="text-[var(--color-text-muted)] text-sm">No saved documents yet. Create a resume from your profile or upload an original under Settings → Profile.</p>
+      )}
+
+      {!isLoading && !error && <h2 className="font-semibold">Saved documents ({total})</h2>}
+
+      {linkedDocument && !documents.some(doc => doc.id === linkedDocument.id) && <section className="space-y-2"><h2 className="font-medium">Linked document</h2>{renderDocument(linkedDocument)}</section>}
+      {linkedError && <p role="status" className="text-sm">The linked document is unavailable. You can still browse your library.</p>}
+      {!isLoading && !error && total > 0 && documents.length === 0 && <p>No documents match your search.</p>}
+      {documents.map(renderDocument)}
+      {!isLoading && !error && <p className="text-sm text-[var(--color-text-dim)]">Showing {documents.length} of {matchingTotal}{query ? ' matching documents' : ' documents'}</p>}
+      {hasNextPage && <Button variant="secondary" disabled={isFetchingNextPage} onClick={() => void fetchNextPage()}>{isFetchingNextPage ? 'Loading…' : 'Load more'}</Button>}
 
       <DialogRoot open={deletingDocument !== null} onOpenChange={open => {
         if (!open && !deleteDocument.isPending) setDeletingDocument(null)
@@ -370,9 +366,11 @@ function DocumentCard({
   onDelete: () => void
   deleting: boolean
 }) {
+  const [versionsOpen, setVersionsOpen] = useState(false)
   const defaultKind: 'resume' | 'cover_letter' | null =
     doc.kind === 'cover_letter' ? 'cover_letter' :
     doc.kind === 'resume' || doc.kind === 'original_upload' ? 'resume' : null
+  const defaultVersion = doc.versions?.find(version => version.id === (defaultKind === 'cover_letter' ? defaults?.cover_letter_version_id : defaults?.resume_version_id))
 
   return (
     <section id={"document-" + doc.id} className="feature-panel document-library-card" data-surface="plain">
@@ -382,8 +380,10 @@ function DocumentCard({
           <Trash2 size={16} />
         </Button>
       </div>
+      {(doc.job_title || doc.company) && <p className="text-sm text-[var(--color-text-muted)]">{[doc.job_title, doc.company].filter(Boolean).join(' · ')}</p>}
+      {defaultVersion && <p className="text-xs text-[var(--color-accent)]">Default {defaultKind === 'cover_letter' ? 'cover letter' : 'resume'} · v{defaultVersion.version_number}</p>}
       <ul className="space-y-2 text-sm">
-        {(doc.versions ?? []).map(v => {
+        {(versionsOpen ? doc.versions ?? [] : (doc.versions ?? []).slice(0, 1)).map(v => {
           const isDefault =
             (defaultKind === 'resume' && defaults?.resume_version_id === v.id) ||
             (defaultKind === 'cover_letter' && defaults?.cover_letter_version_id === v.id)
@@ -414,6 +414,7 @@ function DocumentCard({
           )
         })}
       </ul>
+      {(doc.versions?.length ?? 0) > 1 && <Button size="sm" variant="ghost" aria-expanded={versionsOpen} onClick={() => setVersionsOpen(value => !value)}>{versionsOpen ? 'Hide older versions' : 'Show ' + (doc.versions!.length - 1) + ' older versions'}</Button>}
     </section>
   )
 }
