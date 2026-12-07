@@ -1,3 +1,4 @@
+import { formatPlanPrice } from '../../lib/planPresentation'
 import { Check } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import type { PublicPlan } from '../../api/plans'
@@ -11,20 +12,6 @@ const featureCopy = [
   'Supported job platforms',
 ]
 
-function formatPrice(plan: PublicPlan): string {
-  if (plan.id === 'trial') return '$0'
-  if (plan.unit_amount == null || !plan.currency) return 'Price at checkout'
-
-  try {
-    return new Intl.NumberFormat(undefined, {
-      style: 'currency',
-      currency: plan.currency,
-      maximumFractionDigits: plan.unit_amount % 100 === 0 ? 0 : 2,
-    }).format(plan.unit_amount / 100)
-  } catch {
-    return `${plan.currency} ${(plan.unit_amount / 100).toFixed(2)}`
-  }
-}
 
 export function PlanCard({
   plan,
@@ -36,7 +23,7 @@ export function PlanCard({
   compact?: boolean
 }>) {
   const isTrial = plan.id === 'trial'
-  const price = formatPrice(plan)
+  const price = formatPlanPrice(plan)
 
   return (
     <article
