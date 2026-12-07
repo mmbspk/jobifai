@@ -185,6 +185,8 @@ func NewRouter(svc *Services) *chi.Mux {
 		r.Route("/api/resume", func(r chi.Router) {
 			r.Post("/generate", resume.Generate)
 			r.Post("/generate-tailored", resume.GenerateTailored)
+			r.Post("/generate-role", resume.GenerateRole)
+			r.Get("/role-generation-estimate", resume.RoleGenerationEstimate)
 			r.Post("/generate-cover-letter", resume.GenerateCoverLetter)
 			r.Post("/evaluate", resume.EvaluateJob)
 			r.Post("/check-halal", resume.CheckHalal)

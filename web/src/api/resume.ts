@@ -1,5 +1,5 @@
 export { apiPost } from './client'
-import { apiPost, apiPostForm, type ApiRequestOpts } from './client'
+import { apiGet, apiPost, apiPostForm, apiPostPdfForm, type ApiRequestOpts } from './client'
 import type { HalalVerdict, QuestionAnswer } from '../types'
 
 export interface TailoredOptions {
@@ -36,6 +36,14 @@ function formOpts(signal?: AbortSignal, idempotencyKey?: string): ApiRequestOpts
 }
 
 export const resumeApi = {
+  estimateRole: (kind: 'resume' | 'cover_letter') => apiGet<{ ai_credits: number | null; render_credits: number | null; credits_estimate: number | null }>('/resume/role-generation-estimate?kind=' + kind),
+  generateRole: (roleId: string, kind: 'resume' | 'cover_letter', opts: TailoredOptions) => {
+    // Only saved-profile instructions/optional presentation fields belong here.
+    const form = buildTailoredForm({ promptHint: opts.promptHint, market: opts.market, linkedinUrl: opts.linkedinUrl, githubUrl: opts.githubUrl })
+    form.set('target_role_id', roleId)
+    form.set('kind', kind)
+    return apiPostPdfForm('/resume/generate-role', form, formOpts(opts.signal, opts.idempotencyKey))
+  },
   generate: (resumeFile?: File, promptHint?: string, linkedinUrl?: string, githubUrl?: string, market?: string, signal?: AbortSignal, idempotencyKey?: string) => {
     const form = new FormData()
     if (resumeFile) form.set('resume_file', resumeFile)

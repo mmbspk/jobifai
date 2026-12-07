@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { useState, useRef, useEffect } from 'react'
+import { useState, useRef, useEffect, useLayoutEffect } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { FileText, Download, Loader2, Upload, X, AlertTriangle, ChevronDown, ArrowRight, Plus, Trash2, Copy, Check } from 'lucide-react'
 import { cn, downloadBlob } from '../lib'
@@ -7,6 +7,8 @@ import { useAuth } from '../contexts/AuthContext'
 import { settingsApi } from '../api/settings'
 import { useGeneralSettings } from '../hooks/useGeneralSettings'
 import { botApi } from '../api/bot'
+import { resumeApi } from '../api/resume'
+import { ApiError } from '../api/client'
 import type { ApplyURLResponse } from '../api/bot'
 import type { ResumeMarket } from '../types'
 import { ScorePill } from '../components/ScorePill'
@@ -18,6 +20,8 @@ import { generationStore, useGenerationState, STEPS, type GenTab } from '../stat
 import { useQuota } from '../hooks/useQuota'
 import { QuotaLimitNotice } from '../components/quota/QuotaLimitNotice'
 import { CopyProfileLinks } from '../components/profile/CopyProfileLinks'
+import { roleGenerationStore, useRoleGenerationState, type RoleDocumentKind } from '../state/roleGenerationStore'
+import { RoleAttachmentStatus, RoleGenerationContext } from '../components/generation/RoleGenerationContext'
 
 type Tab = GenTab | 'apply'
 
@@ -59,10 +63,15 @@ function marketsByRegion(markets: ResumeMarket[]): { group: string; label: strin
   return out
 }
 const LOADING_PANEL = 'rounded-[var(--radius-lg)] border border-[var(--color-accent)]/20 bg-[var(--color-accent-soft)]/50 p-6 text-center space-y-3'
+const EMPTY_ROLE_FORM = { jobUrl: '', jobDesc: '', market: '', promptHint: '', linkedinUrl: '', githubUrl: '', resumeFile: null, questions: [] }
 
 export function Generate() {
-  const [searchParams] = useSearchParams()
+  const [searchParams, setSearchParams] = useSearchParams()
   const { user } = useAuth()
+  const roleId = searchParams.get('role')
+  const flowId = searchParams.get('flow')
+  const roleKind: RoleDocumentKind | null = searchParams.get('tab') === 'resume' ? 'resume' : searchParams.get('tab') === 'cover' ? 'cover_letter' : null
+  const roleRequested = !!(roleId && flowId && roleKind)
   const applyStorageKey = 'jobifai:ai-apply:' + user?.id
   const [tab, setTab] = useState<Tab>(() => {
     const urlTab = searchParams.get('tab') as Tab | null
@@ -75,22 +84,43 @@ export function Generate() {
   })
 
   const state = useGenerationState()
-  const f = state.form
+  const roleState = useRoleGenerationState()
+  const roleReady = !!(roleRequested && roleState.context?.userId === user?.id && roleState.context?.flowId === flowId && roleState.context?.roleId === roleId && roleState.context?.kind === roleKind)
+  const f = roleRequested ? roleReady ? roleState.form : EMPTY_ROLE_FORM : state.form
+  const formStore = roleRequested ? roleGenerationStore : generationStore
+  const [roleEntryError, setRoleEntryError] = useState<string | null>(null)
   const genTab: GenTab | null = tab === 'apply' ? null : tab
-  const loading = genTab ? !!state.inFlight[genTab] : false
+  const loading = roleRequested ? roleReady && roleState.loading : genTab ? !!state.inFlight[genTab] : false
   let pdfUrl: string | null = null
   if (tab === 'resume') pdfUrl = state.outputs.resume?.pdfUrl ?? null
   else if (tab === 'cover') pdfUrl = state.outputs.cover?.pdfUrl ?? null
+  if (roleRequested) pdfUrl = roleReady ? roleState.pdfUrl ?? null : null
   const scoreResult = tab === 'evaluate' ? state.outputs.evaluate?.scoreResult ?? null : null
   const halalResult = tab === 'evaluate' ? state.outputs.evaluate?.halalResult ?? null : null
   const questionAnswers = tab === 'questions' ? state.outputs.questions?.answers ?? null : null
-  const error = genTab ? state.errors[genTab] ?? null : null
+  const error = roleRequested ? roleEntryError ?? (roleReady ? roleState.error ?? null : null) : genTab ? state.errors[genTab] ?? null : null
   const urlAlert = genTab ? !!state.urlAlerts[genTab] : false
 
   const [copiedIdx, setCopiedIdx] = useState<number | null>(null)
   const nextQuestionId = useRef(Math.max(0, ...f.questions.map(q => q.id)) + 1)
-  const [optionsOpen, setOptionsOpen] = useState(false)
+  const [optionsOpen, setOptionsOpen] = useState(roleRequested)
   const fileRef = useRef<HTMLInputElement>(null)
+  const instructionsRef = useRef<HTMLTextAreaElement>(null)
+  useLayoutEffect(() => {
+    const input = instructionsRef.current
+    if (!input) return
+    if (!roleRequested) { input.style.height = ''; return }
+    const grow = () => { input.style.height = 'auto'; input.style.height = Math.max(128, input.scrollHeight + 2) + 'px' }
+    grow()
+    let width = input.clientWidth
+    const observer = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(entries => {
+      const nextWidth = entries[0]?.contentRect.width
+      if (nextWidth !== undefined && Math.abs(nextWidth - width) > 0.5) { width = nextWidth; grow() }
+    })
+    observer?.observe(input)
+    window.addEventListener('resize', grow)
+    return () => { observer?.disconnect(); window.removeEventListener('resize', grow) }
+  }, [roleRequested, f.promptHint, optionsOpen, roleReady])
 
   // AI Apply tab state — persisted to localStorage so it survives tab switches and refreshes
   const qc = useQueryClient()
@@ -102,7 +132,26 @@ export function Generate() {
   const [applyStarting, setApplyStarting] = useState(false)
   const [applyRoleId, setApplyRoleId] = useState('')
   const restoredApplyRoleTask = useRef('')
-  const { data: applyPreferences } = useQuery({ queryKey: ['settings-preferences'], queryFn: settingsApi.preferences.get, enabled: tab === 'apply' })
+  const { data: applyPreferences, isError: rolesUnavailable } = useQuery({ queryKey: ['settings-preferences'], queryFn: settingsApi.preferences.get, enabled: tab === 'apply' || roleRequested })
+  useEffect(() => {
+    if (!roleRequested) { roleGenerationStore.leave(); setRoleEntryError(null); return }
+    if (!user || !roleId || !flowId || !roleKind) return
+    if (rolesUnavailable) { setRoleEntryError('Could not load the Target Role. Return to Preferences and try again.'); return }
+    if (!applyPreferences) return
+    const role = applyPreferences.target_roles?.find(r => r.id === roleId)
+    if (!role) { setRoleEntryError('This Target Role is no longer available. Your saved documents remain in Documents.'); return }
+    setRoleEntryError(roleGenerationStore.enter(user.id, flowId, role, roleKind) ? null : 'This generation link belongs to another role or document kind. Open a new flow from Preferences.')
+  }, [applyPreferences, flowId, roleId, roleKind, roleRequested, rolesUnavailable, user])
+  useEffect(() => {
+    if (roleRequested) { setOptionsOpen(true); window.scrollTo({ top: 0, left: 0, behavior: 'instant' }) }
+  }, [flowId, roleKind, roleRequested])
+  useEffect(() => {
+    if (roleReady && roleState.attachment === 'attached') {
+      void qc.invalidateQueries({ queryKey: ['settings-preferences'] })
+      void qc.invalidateQueries({ queryKey: ['documents'] })
+      void qc.invalidateQueries({ queryKey: ['quota-status'] })
+    }
+  }, [qc, roleReady, roleState.attachment, roleState.versionId])
   const [applyError, setApplyError] = useState<string | null>(null)
   const [applyUrl, setApplyUrl] = useState<string>(() => {
     if (searchParams.get('url')) return searchParams.get('url')!
@@ -161,15 +210,24 @@ export function Generate() {
 
   const { data: markets = [] } = useQuery({ queryKey: ['markets'], queryFn: settingsApi.markets.list })
   const { data: generalSettings } = useGeneralSettings()
-  const { data: profile } = useQuery({ queryKey: ['settings-resume'], queryFn: settingsApi.resume.get })
-  const { aiDisabled } = useQuota()
+  const { data: profile, isPending: profilePending, isError: profileUnavailable, error: profileError } = useQuery({ queryKey: ['settings-resume'], queryFn: settingsApi.resume.get })
+  const missingProfile = profileError instanceof ApiError && profileError.status === 404
+  const { aiDisabled, data: quotaData } = useQuota()
+  const { data: roleEstimate } = useQuery({ queryKey: ['role-generation-estimate', roleKind], queryFn: () => resumeApi.estimateRole(roleKind!), enabled: roleRequested })
+  const hasSavedProfile = !!(profile?.summary?.trim() || profile?.skills?.some(s => s.trim()) || profile?.experience_details?.length || profile?.education_details?.length || profile?.projects?.length)
 
   const [marketTouched, setMarketTouched] = useState(false)
   useEffect(() => {
-    if (!marketTouched && !f.market && generalSettings?.default_resume_market) {
-      generationStore.setForm({ market: generalSettings.default_resume_market })
+    if ((!roleRequested || roleReady) && (roleRequested ? !roleState.marketChosen : !marketTouched) && !f.market && generalSettings?.default_resume_market) {
+      formStore.setForm({ market: generalSettings.default_resume_market })
     }
-  }, [generalSettings?.default_resume_market, marketTouched, f.market])
+  }, [generalSettings?.default_resume_market, marketTouched, f.market, formStore, roleReady, roleRequested, roleState.marketChosen])
+
+  function changeTab(next: Tab) {
+    if (next === tab) return
+    setTab(next)
+    setSearchParams({ tab: next })
+  }
 
   function cancelApply() {
     if (applyTask?.state === 'running' && !applyStarting) {
@@ -216,6 +274,7 @@ export function Generate() {
 
   function generate(skipUrlFetch = false) {
     if (tab === 'apply') return
+    if (roleRequested) { if (roleReady) void roleGenerationStore.generate(); return }
     void generationStore.startGenerate(tab, skipUrlFetch, !!generalSettings?.halal_job_filter)
   }
 
@@ -228,11 +287,14 @@ export function Generate() {
     tab !== 'apply' &&
     (!needsUrl || hasJobInput) &&
     (tab !== 'questions' || hasQuestions)
+    && (!roleRequested || (roleReady && roleState.attachment !== 'attaching' && !roleEntryError && hasSavedProfile && !profilePending && !profileUnavailable))
   const canStartApply = !aiDisabled && !applyLoading && !applyTaskPending && !applyTaskUnavailable && applyUrl.trim().startsWith('http')
   const filename = tab === 'cover' ? 'cover-letter.pdf' : 'resume.pdf'
 
   let tabDesc: string
-  if (tab === 'resume') {
+  if (roleRequested) {
+    tabDesc = 'Create a reusable document from your confirmed profile for this Target Role.'
+  } else if (tab === 'resume') {
     tabDesc = hasJobInput
       ? 'AI-tailored to a job posting'
       : 'Generate from your saved profile — add a job URL or description to tailor it'
@@ -253,18 +315,18 @@ export function Generate() {
   const extraOptions = (
     <div className="space-y-4">
       {/* Resume File Override, not shown for evaluate tab */}
-      {tab !== 'evaluate' && (
+      {tab !== 'evaluate' && !roleRequested && (
         <div>
           <p className="text-xs text-[var(--color-text-dim)] mb-2">
             Resume File <span className="opacity-50">(optional, uses saved profile if omitted)</span>
           </p>
           <input ref={fileRef} type="file" accept=".pdf,.doc,.docx,.txt" className="hidden"
-            onChange={e => generationStore.setForm({ resumeFile: e.target.files?.[0] ?? null })} />
+            onChange={e => formStore.setForm({ resumeFile: e.target.files?.[0] ?? null })} />
           {f.resumeFile ? (
             <div className="flex items-center gap-3 px-3 py-2 rounded-lg bg-[var(--color-surface-2)] border border-[var(--color-border)]">
               <Upload size={14} className="text-[var(--color-accent)] shrink-0" />
               <span className="text-sm text-[var(--color-text)] truncate flex-1">{f.resumeFile.name}</span>
-              <button onClick={() => { generationStore.setForm({ resumeFile: null }); if (fileRef.current) fileRef.current.value = '' }}
+              <button onClick={() => { formStore.setForm({ resumeFile: null }); if (fileRef.current) fileRef.current.value = '' }}
                 className="text-[var(--color-text-dim)] hover:text-red-400 transition-colors shrink-0">
                 <X size={13} />
               </button>
@@ -279,16 +341,16 @@ export function Generate() {
       )}
 
       {/* LinkedIn + GitHub, not shown for evaluate tab */}
-      {tab !== 'evaluate' && (
+      {tab !== 'evaluate' && !roleRequested && (
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
             <p className="text-xs text-[var(--color-text-dim)] mb-2">LinkedIn URL <span className="opacity-50">(optional)</span></p>
-            <input value={f.linkedinUrl} onChange={e => generationStore.setForm({ linkedinUrl: e.target.value })}
+            <input value={f.linkedinUrl} onChange={e => formStore.setForm({ linkedinUrl: e.target.value })}
               placeholder="https://linkedin.com/in/yourname" className={inputClassName} />
           </div>
           <div>
             <p className="text-xs text-[var(--color-text-dim)] mb-2">GitHub URL <span className="opacity-50">(optional)</span></p>
-            <input value={f.githubUrl} onChange={e => generationStore.setForm({ githubUrl: e.target.value })}
+            <input value={f.githubUrl} onChange={e => formStore.setForm({ githubUrl: e.target.value })}
               placeholder="https://github.com/yourname" className={inputClassName} />
           </div>
         </div>
@@ -297,19 +359,20 @@ export function Generate() {
       {/* Additional Instructions, not shown for evaluate tab */}
       {tab !== 'evaluate' && (
         <div>
-          <p className="text-xs text-[var(--color-text-dim)] mb-2">Additional Instructions <span className="opacity-50">(optional)</span></p>
-          <textarea value={f.promptHint} onChange={e => generationStore.setForm({ promptHint: e.target.value })} rows={2}
+          <label htmlFor="generate-instructions" className="block text-xs text-[var(--color-text-dim)] mb-2">Additional Instructions <span className="opacity-50">(optional)</span></label>
+          <textarea ref={instructionsRef} id="generate-instructions" value={f.promptHint} onChange={e => formStore.setForm({ promptHint: e.target.value })} rows={roleRequested ? 5 : 2}
             placeholder={tab === 'cover'
               ? 'e.g. Emphasise leadership experience, keep it under 300 words'
               : 'e.g. Highlight project management experience, downplay administrative work'}
-            className={cn(inputClassName, 'resize-none')} />
+            className={roleRequested ? 'role-generation-instructions' : cn(inputClassName, 'resize-none')} />
+          {roleRequested && <p className="mt-2 text-xs text-[var(--color-text-dim)]">Edit or remove these instructions before generating.</p>}
         </div>
       )}
     </div>
   )
 
   const GENERATE_LABEL: Record<Tab, string> = { evaluate: 'Evaluate', questions: 'Answer Questions', resume: hasJobInput ? 'Generate' : 'Generate Base', cover: hasJobInput ? 'Generate' : 'Generate Base', apply: 'AI Apply' }
-  const generateLabel = GENERATE_LABEL[tab]
+  const generateLabel = roleRequested ? roleKind === 'resume' ? 'Generate resume' : 'Generate cover letter' : GENERATE_LABEL[tab]
 
   const inFlightHere = genTab ? state.inFlight[genTab] : undefined
   const activeStepKey = inFlightHere?.activeStepKey ?? tab
@@ -331,13 +394,19 @@ export function Generate() {
       <div className="overflow-x-auto -mx-1 px-1 pb-1">
         <div className="flex gap-1 p-1 min-w-min bg-[var(--color-surface-2)] rounded-[var(--radius-lg)] border border-[var(--color-border)]">
           {TABS.map(t => (
-            <button key={t.key} type="button" onClick={() => setTab(t.key)}
+            <button key={t.key} type="button" onClick={() => changeTab(t.key)}
               className={cn('py-2 px-3 rounded-[var(--radius-md)] text-sm font-medium transition-all whitespace-nowrap min-h-[44px] sm:min-h-0',
                 tab === t.key ? TAB_ACTIVE : TAB_IDLE)}
             >{t.label}</button>
           ))}
         </div>
       </div>
+
+      {roleReady && roleState.context && <RoleGenerationContext context={roleState.context} />}
+      {roleRequested && (!hasSavedProfile || profileUnavailable) && !profilePending && <div className="rounded-[var(--radius-md)] border border-[var(--color-border)] p-4 text-sm text-[var(--color-text-muted)]" role="status">
+        {profileUnavailable && !missingProfile ? 'Could not load your confirmed profile. Check it before generating.' : 'Save your confirmed profile before generating documents for this role.'}
+        <Link to="/settings/resume" className="role-generation-link">Set up profile</Link>
+      </div>}
 
       <div className="text-sm text-[var(--color-text-muted)]">{tabDesc}</div>
 
@@ -346,7 +415,7 @@ export function Generate() {
         <div>
           <p className="text-xs text-[var(--color-text-dim)] mb-2">Target Market</p>
           <div className="flex flex-wrap gap-2">
-            <button onClick={() => { generationStore.setForm({ market: '' }); setMarketTouched(true) }}
+            <button onClick={() => { formStore.setForm({ market: '' }); setMarketTouched(true) }}
               className={cn('px-3 py-1.5 rounded-lg text-xs border transition-all',
                 f.market === ''
                   ? CHIP_ACTIVE
@@ -356,7 +425,7 @@ export function Generate() {
               <div key={group} className="flex flex-wrap items-center gap-2">
                 <span className="text-[0.65rem] uppercase tracking-wide text-[var(--color-text-dim)] w-full sm:w-auto">{label}</span>
                 {items.map(m => (
-                  <button key={m.yaml_file} type="button" onClick={() => { generationStore.setForm({ market: m.name }); setMarketTouched(true) }}
+                  <button key={m.yaml_file} type="button" onClick={() => { formStore.setForm({ market: m.name }); setMarketTouched(true) }}
                     className={cn('px-3 py-1.5 rounded-lg text-xs border transition-all',
                       f.market === m.name
                         ? CHIP_ACTIVE
@@ -371,12 +440,13 @@ export function Generate() {
 
       {(tab === 'resume' || tab === 'cover') && (
         <>
+          {!roleRequested && <>
           {/* Job URL — optional for resume tab */}
           <div>
             <p className="text-xs text-[var(--color-text-dim)] mb-2">
               Job Posting URL <span className="opacity-50">(optional — add to tailor your resume)</span>
             </p>
-            <input value={f.jobUrl} onChange={e => { generationStore.setForm({ jobUrl: e.target.value }); generationStore.setUrlAlert(genTab ?? 'resume', false) }}
+            <input value={f.jobUrl} onChange={e => { formStore.setForm({ jobUrl: e.target.value }); generationStore.setUrlAlert(genTab ?? 'resume', false) }}
               placeholder="https://linkedin.com/jobs/view/…"
               className={inputClassName.replace('py-2', 'py-2.5')}
             />
@@ -404,15 +474,18 @@ export function Generate() {
             <p className="text-xs text-[var(--color-text-dim)] mb-2">
               Job Description <span className="opacity-50">(optional — paste if URL is inaccessible)</span>
             </p>
-            <textarea value={f.jobDesc} onChange={e => { generationStore.setForm({ jobDesc: e.target.value }); generationStore.setUrlAlert(genTab ?? 'resume', false) }} rows={5}
+            <textarea value={f.jobDesc} onChange={e => { formStore.setForm({ jobDesc: e.target.value }); generationStore.setUrlAlert(genTab ?? 'resume', false) }} rows={5}
               placeholder="Paste the full job description here…"
               className={cn(inputClassName, 'resize-none', urlAlert && 'border-amber-500/50 focus:border-amber-400')} />
           </div>
 
+          </>}
           {/* Collapsible extra options */}
           <div className="rounded-xl border border-[var(--color-border)] overflow-hidden">
             <button
               onClick={() => setOptionsOpen(o => !o)}
+              aria-expanded={optionsOpen}
+              aria-controls="generate-more-options"
               className="w-full flex items-center justify-between px-4 py-3 bg-[var(--color-surface)] hover:bg-[var(--color-surface-2)] transition-colors text-sm"
             >
               <span className="text-[var(--color-text-muted)] font-medium flex items-center gap-2">
@@ -426,7 +499,7 @@ export function Generate() {
               <ChevronDown size={15} className={cn('text-[var(--color-text-dim)] transition-transform', optionsOpen && 'rotate-180')} />
             </button>
             {optionsOpen && (
-              <div className="px-4 py-4 border-t border-[var(--color-border)] space-y-4">
+              <div id="generate-more-options" className="px-4 py-4 border-t border-[var(--color-border)] space-y-4">
                 {extraOptions}
               </div>
             )}
@@ -439,7 +512,7 @@ export function Generate() {
           {/* Job URL */}
           <div>
             <p className="text-xs text-[var(--color-text-dim)] mb-2">Job Posting URL</p>
-            <input value={f.jobUrl} onChange={e => { generationStore.setForm({ jobUrl: e.target.value }); generationStore.setUrlAlert(genTab ?? 'resume', false) }}
+            <input value={f.jobUrl} onChange={e => { formStore.setForm({ jobUrl: e.target.value }); generationStore.setUrlAlert(genTab ?? 'resume', false) }}
               placeholder="https://linkedin.com/jobs/view/…"
               className={inputClassName.replace('py-2', 'py-2.5')}
             />
@@ -467,7 +540,7 @@ export function Generate() {
             <p className="text-xs text-[var(--color-text-dim)] mb-2">
               Job Description <span className="opacity-50">(optional, paste if URL is inaccessible)</span>
             </p>
-            <textarea value={f.jobDesc} onChange={e => { generationStore.setForm({ jobDesc: e.target.value }); generationStore.setUrlAlert(genTab ?? 'resume', false) }} rows={5}
+            <textarea value={f.jobDesc} onChange={e => { formStore.setForm({ jobDesc: e.target.value }); generationStore.setUrlAlert(genTab ?? 'resume', false) }} rows={5}
               placeholder="Paste the full job description here…"
               className={cn(inputClassName, 'resize-none', urlAlert && 'border-amber-500/50 focus:border-amber-400')} />
           </div>
@@ -483,7 +556,7 @@ export function Generate() {
                     onChange={e => {
                       const next = [...f.questions]
                       next[i] = { ...next[i], value: e.target.value }
-                      generationStore.setForm({ questions: next })
+                      formStore.setForm({ questions: next })
                     }}
                     rows={2}
                     placeholder={`Question ${i + 1}…`}
@@ -491,7 +564,7 @@ export function Generate() {
                   />
                   {f.questions.length > 1 && (
                     <button
-                      onClick={() => generationStore.setForm({ questions: f.questions.filter((_, idx) => idx !== i) })}
+                      onClick={() => formStore.setForm({ questions: f.questions.filter((_, idx) => idx !== i) })}
                       className="mt-1 text-[var(--color-text-dim)] hover:text-red-400 transition-colors shrink-0"
                     >
                       <Trash2 size={14} />
@@ -500,7 +573,7 @@ export function Generate() {
                 </div>
               ))}
               <button
-                onClick={() => generationStore.setForm({ questions: [...f.questions, { id: nextQuestionId.current++, value: '' }] })}
+                onClick={() => formStore.setForm({ questions: [...f.questions, { id: nextQuestionId.current++, value: '' }] })}
                 className="flex items-center gap-1.5 text-xs text-[var(--color-accent)] hover:underline transition-colors mt-1"
               >
                 <Plus size={13} /> Add question
@@ -666,18 +739,19 @@ export function Generate() {
             {generateLabel}
           </Button>
           {loading && genTab && (
-            <Button type="button" variant="secondary" size="lg" onClick={() => generationStore.cancelGenerate(genTab)} className="shrink-0">
+            <Button type="button" variant="secondary" size="lg" disabled={roleRequested && roleState.attachment === 'attaching'} onClick={() => roleRequested ? roleGenerationStore.cancelGenerate() : generationStore.cancelGenerate(genTab)} className="shrink-0">
               Cancel
             </Button>
           )}
         </div>
       )}
+      {roleRequested && <p className="text-xs text-[var(--color-text-dim)]">{roleEstimate?.credits_estimate != null ? 'Estimated ' + roleEstimate.credits_estimate.toLocaleString() + ' credits for AI generation and PDF rendering; actual AI use varies with your instructions.' : 'Generation uses AI credits and PDF rendering credits.'} {quotaData?.unlimited ? 'Your account has unlimited credits.' : quotaData ? quotaData.remaining_credits.toLocaleString() + ' credits available.' : 'Check your credit balance in Plan settings.'}</p>}
 
       {/* Loading */}
       {loading && (
         <div className={LOADING_PANEL}>
           <Loader2 size={24} className="mx-auto text-[var(--color-accent)] animate-spin" />
-          <div className="text-sm text-[var(--color-text)]">{STEPS[activeStepKey]?.[stepIdx]}</div>
+          <div className="text-sm text-[var(--color-text)]">{roleRequested ? 'Creating your role document…' : STEPS[activeStepKey]?.[stepIdx]}</div>
           <div className="flex justify-center gap-1">
             {STEPS[activeStepKey]?.map((label, i) => (
               <div key={label} className={cn('h-1 rounded-full transition-all',
@@ -692,7 +766,7 @@ export function Generate() {
 
       {/* Generic error */}
       {error && tab !== 'apply' && (
-        <div className="rounded-xl border border-red-500/30 bg-red-500/5 px-4 py-3 text-sm text-red-400">
+        <div role="alert" className="rounded-xl border border-red-500/30 bg-red-500/5 px-4 py-3 text-sm text-red-400">
           {error}
         </div>
       )}
@@ -711,7 +785,7 @@ export function Generate() {
           <p className="text-sm text-[var(--color-text-muted)] leading-relaxed">{scoreResult.reasoning}</p>
           <button
             type="button"
-            onClick={() => { setTab('resume'); generationStore.clearOutput('evaluate') }}
+            onClick={() => { changeTab('resume'); generationStore.clearOutput('evaluate') }}
             className="flex items-center gap-2 text-sm text-[var(--color-accent)] hover:underline transition-colors"
           >
             Generate tailored resume <ArrowRight size={14} />
@@ -752,11 +826,12 @@ export function Generate() {
       )}
 
       {/* PDF result */}
+      {roleReady && !loading && <RoleAttachmentStatus state={roleState} />}
       {pdfUrl && !loading && (
         <div className="space-y-3">
           <div className="flex items-center justify-between">
             <div className="text-sm">
-              <span className="text-emerald-400 font-medium">Generated successfully</span>
+              <span className="text-emerald-400 font-medium">{roleRequested ? 'Role document preview' : 'Generated successfully'}</span>
               <Link to="/documents" className="block text-[var(--color-accent)] underline">Saved to Documents</Link>
             </div>
             <button

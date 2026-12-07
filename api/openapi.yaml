@@ -312,6 +312,72 @@ paths:
         "422":
           description: No resume profile found and no file uploaded
 
+  /api/resume/generate-role:
+    post:
+      operationId: resumeGenerateRole
+      summary: Generate a reusable document for a saved Target Role
+      description: Requires confirmed profile facts and AI writing. Returns the exact saved version; attachment is a separate conditional update. Same-key retries reuse saved content without another AI call. Job posting fields and file uploads are rejected.
+      tags: [resume]
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema: { type: string, minLength: 1, maxLength: 128 }
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [target_role_id, kind]
+              properties:
+                target_role_id: { type: string }
+                kind: { type: string, enum: [resume, cover_letter] }
+                prompt_hint: { type: string, description: Final edited Additional Instructions; empty text is not replaced by a hidden role prompt. }
+                market: { type: string }
+                style: { type: string }
+                linkedin_url: { type: string }
+                github_url: { type: string }
+      responses:
+        "200":
+          description: PDF of the exact saved immutable document version
+          headers:
+            X-Jobifai-Document-Version:
+              description: Exact saved content version ID to attach to the originating role
+              schema: { type: string }
+          content:
+            application/pdf:
+              schema: { type: string, format: binary }
+        "400": { description: Invalid request or missing/overlong idempotency key }
+        "402": { description: Insufficient credits }
+        "404": { description: Target Role no longer exists }
+        "409": { description: Request already running or reused with different instructions }
+        "422": { description: Missing confirmed profile or AI configuration, or invalid reusable content }
+        "500": { description: Generation/render failure; saved content_version_id is returned when available }
+
+  /api/resume/role-generation-estimate:
+    get:
+      operationId: resumeRoleGenerationEstimate
+      summary: Estimate AI and rendering credits for role generation
+      tags: [resume]
+      parameters:
+        - name: kind
+          in: query
+          required: true
+          schema: { type: string, enum: [resume, cover_letter] }
+      responses:
+        "200":
+          description: Approximate credits; unknown prices are null
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ai_credits: { type: [integer, "null"] }
+                  render_credits: { type: [integer, "null"] }
+                  credits_estimate: { type: [integer, "null"] }
+        "400": { description: Invalid document kind }
+
   /api/resume/generate-cover-letter:
     post:
       operationId: resumeGenerateCoverLetter

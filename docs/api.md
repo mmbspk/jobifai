@@ -441,7 +441,7 @@ Fetch a single job record by ID.
 
 ## Resume — Document Generation
 
-All resume endpoints accept an optional uploaded resume file to override the saved profile.
+Base and job-specific generation support the existing optional inputs. Role-specific generation uses the confirmed saved profile without a job posting or uploaded file.
 
 ### POST /api/resume/generate
 
@@ -460,6 +460,23 @@ Generate a job-tailored PDF resume using LLM.
 - **Auth required**: Yes
 - **Request**: `multipart/form-data` — `job_url` or `job_description`, optional `file`, `prompt_hint`, `linkedin_url`, `github_url`, `market`, `skip_url_fetch`
 - **Response**: `200` — PDF bytes
+
+---
+
+### POST /api/resume/generate-role
+
+Generate a reusable resume or cover letter for an owned, saved Target Role. This requires AI rewriting/writing; missing configuration or failed AI work never falls back to a render-only resume. The confirmed profile is unchanged.
+
+- **Auth required**: Yes
+- **Header**: `Idempotency-Key` is required (1–128 characters), stable for one logical generation action and its retries.
+- **Request**: `multipart/form-data` — required `target_role_id`, `kind` (`resume` or `cover_letter`); optional `prompt_hint`, `market`, `style`, `linkedin_url`, `github_url`. `prompt_hint` is the final edited Additional Instructions text. Empty/removed wording stays empty; no hidden Target Role prompt is appended. Job posting fields and file uploads are rejected.
+- **Response**: `200` PDF bytes with `X-Jobifai-Document-Version` identifying the exact saved immutable version. Repeating the same key/inputs returns that version without another AI call. A failed first render can retry from the saved content and rendering provenance.
+- **Errors**: `400` invalid inputs/key; `404` missing role; `409` the same request is running or its key was reused with different inputs; `422` missing confirmed profile/AI configuration or invalid reusable cover; `402` insufficient credits. If content was saved before PDF failure, the response includes `content_version_id` and the version header for recovery.
+- **Attachment**: after generation, conditionally PUT that exact version to the existing role document endpoint with the original `expected_version_id`. Repeating an already successful attachment is idempotent. A newer choice/deleted role returns `409`/`404`; generated content remains in Documents. Retrying attachment does not generate or charge for AI again. Global defaults, the other role slot, approved applications and saved policies are unchanged.
+
+### GET /api/resume/role-generation-estimate?kind=resume
+
+Returns `ai_credits`, `render_credits` and `credits_estimate` using the current configured model and existing document-review token estimates. Unknown pricing is `null`, not a claim of free generation. Actual AI cost varies with profile/instruction length. The existing quota status supplies available credits; server-side quota checks remain authoritative.
 
 ---
 

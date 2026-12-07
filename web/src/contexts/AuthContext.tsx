@@ -3,6 +3,7 @@ import { useQueryClient } from '@tanstack/react-query'
 import { userApi, type AuthTokens, type Me } from '../api/user'
 import { apiGet, apiPut } from '../api/client'
 import { notifyLogout } from '../hooks/useLogs'
+import { roleGenerationStore } from '../state/roleGenerationStore'
 
 interface AuthState {
   user: Me | null
@@ -38,6 +39,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [loading, setLoading] = useState(true)
   const refreshTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const queryClient = useQueryClient()
+
+  useEffect(() => { roleGenerationStore.setUser(user?.id ?? null) }, [user?.id])
+  useEffect(() => roleGenerationStore.onAttached(userId => {
+    if (userId !== user?.id) return
+    void queryClient.invalidateQueries({ queryKey: ['settings-preferences'] })
+    void queryClient.invalidateQueries({ queryKey: ['documents'] })
+    void queryClient.invalidateQueries({ queryKey: ['quota-status'] })
+  }), [queryClient, user?.id])
 
   const scheduleRefresh = useCallback(function scheduleRefresh(expiresIn: number) {
     if (refreshTimer.current) clearTimeout(refreshTimer.current)
