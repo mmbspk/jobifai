@@ -1,0 +1,176 @@
+import contextlib
+import io
+import json
+import os
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+
+import ci_plan
+
+
+class CIPlanTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        self.prefix = 'example.test/app/'
+        def pkg(name, imports=(), test_imports=()):
+            return {'ImportPath': self.prefix + name, 'Dir': str(self.root / name),
+                    'Imports': list(imports), 'TestImports': list(test_imports)}
+        self.packages = [pkg('internal/lib'), pkg('internal/mid', [self.prefix + 'internal/lib']),
+                         pkg('internal/handler', [self.prefix + 'internal/mid']),
+                         pkg('internal/testuser', test_imports=[self.prefix + 'internal/lib']),
+                         pkg('internal/bot', ['github.com/go-rod/rod']), pkg('internal/db')]
+
+    def plan(self, files, **kwargs):
+        return ci_plan.plan(files, self.packages, self.root, **kwargs)
+
+    def spec(self, name='role-generation.spec.ts'):
+        file = 'web/e2e/' + name
+        path = self.root / file
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.touch()
+        return file
+
+    def test_frontend_source_skips_go_and_runs_web_and_browser(self):
+        result = self.plan(['web/src/pages/Generate.tsx'])
+        self.assertEqual([], result['go_packages'])
+        self.assertTrue(result['frontend'])
+        self.assertTrue(result['e2e'])
+        self.assertFalse(result['scripts'])
+
+    def test_frontend_test_only_does_not_run_browser_or_go(self):
+        result = self.plan(['web/src/api/resumeRole.test.ts'])
+        self.assertTrue(result['frontend'])
+        self.assertFalse(result['e2e'])
+        self.assertEqual([], result['go_packages'])
+
+    def test_spec_only_uses_selected_specs_without_go_or_frontend(self):
+        result = self.plan([self.spec()])
+        self.assertEqual(['e2e/role-generation.spec.ts'], result['e2e_specs'])
+        self.assertTrue(result['e2e'])
+        self.assertFalse(result['frontend'])
+        self.assertEqual([], result['go_packages'])
+
+    def test_shared_browser_helper_and_mixed_source_use_all_specs_in_either_order(self):
+        spec = self.spec()
+        for files in ([spec, 'web/src/api/resume.ts'], ['web/src/api/resume.ts', spec],
+                      [spec, 'web/e2e/helpers/auth.ts']):
+            self.assertEqual([], self.plan(files)['e2e_specs'])
+
+    def test_deleted_spec_falls_back_to_full(self):
+        result = self.plan(['web/e2e/deleted.spec.ts'])
+        self.assertTrue(result['full'])
+        self.assertEqual(6, len(result['go_packages']))
+
+    def test_production_go_change_includes_transitive_and_test_dependents(self):
+        result = self.plan(['internal/lib/value.go'])
+        self.assertEqual([self.prefix + x for x in ['internal/handler', 'internal/lib', 'internal/mid', 'internal/testuser']], result['go_packages'])
+        self.assertTrue(result['e2e'])
+        self.assertFalse(result['frontend'])
+
+    def test_go_test_only_selects_own_package(self):
+        result = self.plan(['internal/lib/value_test.go'])
+        self.assertEqual([self.prefix + 'internal/lib'], result['go_packages'])
+        self.assertFalse(result['e2e'])
+
+    def test_embedded_assets_select_owner_and_dependents(self):
+        result = self.plan(['internal/db/migrations/068_role_document_generation.sql'])
+        self.assertEqual([self.prefix + 'internal/db'], result['go_packages'])
+        self.assertTrue(result['e2e'])
+
+    def test_browser_dependency_in_test_imports_installs_chromium(self):
+        self.packages[0]['TestImports'] = [self.prefix + 'internal/bot']
+        self.assertTrue(self.plan(['internal/lib/value_test.go'])['browser'])
+
+    def test_browser_runtime_dependency_through_external_wrapper(self):
+        self.packages[0]['Deps'] = ['github.com/go-rod/rod']
+        self.assertTrue(self.plan(['internal/lib/value_test.go'])['browser'])
+
+    def test_main_and_shared_or_unknown_changes_run_all_checks(self):
+        for files, kwargs in [([], {'force_full': True}), (['go.mod'], {}),
+                              (['.github/workflows/ci.yml'], {}), (['resume_markets/a.yaml'], {}),
+                              (['internal/removed/value.go'], {}), (['docs/fixture.json'], {}),
+                              (['prompts/resume.md'], {})]:
+            result = self.plan(files, **kwargs)
+            for key in ['full', 'frontend', 'e2e', 'browser', 'scripts']:
+                self.assertTrue(result[key])
+            self.assertEqual(6, len(result['go_packages']))
+
+    def test_docs_only_selects_no_expensive_jobs(self):
+        result = self.plan(['README.md', 'docs/api.md'])
+        self.assertEqual([], result['go_packages'])
+        for key in ['full', 'frontend', 'e2e', 'browser', 'scripts']:
+            self.assertFalse(result[key])
+
+    def test_multiple_json_objects_and_node_module_filter(self):
+        raw = '  ' + json.dumps(self.packages[0]) + '\n' + json.dumps({'ImportPath': 'vendor', 'Dir': str(self.root / 'web/node_modules/vendor')})
+        self.assertEqual([self.packages[0]], ci_plan.decode_packages(raw))
+
+    def test_go_result_identity_tracks_code_tests_dependencies_and_runner(self):
+        entries = ['100644 original 0' + chr(9) + 'internal/lib/value.go',
+                   '100644 tests 0' + chr(9) + 'internal/lib/value_test.go',
+                   '100644 lock 0' + chr(9) + 'web/package-lock.json',
+                   '100644 ui 0' + chr(9) + 'web/src/pages/Generate.tsx']
+        def fingerprint(values=entries, selected=['internal/lib'], compiler='go1.25', image='ubuntu-image-1'):
+            return ci_plan.go_fingerprint(values, selected, compiler, image)
+        base = fingerprint()
+        for index in range(len(entries)):
+            modified = entries.copy()
+            modified[index] = modified[index].replace('100644 ', '100644 changed-')
+            self.assertNotEqual(base, fingerprint(modified))
+        for optional in ['web/e2e/role-generation.spec.ts', 'web/src/api/resumeRole.test.ts', 'docs/api.md']:
+            self.assertEqual(base, fingerprint(entries + ['100644 updated 0' + chr(9) + optional]))
+        self.assertNotEqual(base, fingerprint(selected=['internal/lib', 'internal/handler']))
+        self.assertNotEqual(base, fingerprint(compiler='go1.26'))
+        self.assertNotEqual(base, fingerprint(image='ubuntu-image-2'))
+        self.assertNotEqual(base, fingerprint(entries + ['100644 updated 0' + chr(9) + 'docs/fixture.json']))
+        self.assertNotEqual(base, fingerprint(entries + ['100644 updated 0' + chr(9) + 'prompts/resume.md']))
+
+    def test_cached_go_provenance_and_coverage_must_match_current_plan(self):
+        (self.root / 'coverage.out').write_text('mode: atomic')
+        record = self.root / 'cache/success.json'
+        env = {'CI_GO_FINGERPRINT': 'exact-fingerprint', 'CI_GO_PACKAGES': '["internal/lib"]'}
+        with patch.object(ci_plan, 'ROOT', self.root), patch.object(ci_plan, 'CACHE_RECORD', record), patch.dict(os.environ, env), patch.object(ci_plan.subprocess, 'check_output', return_value=b'verified-commit'), contextlib.redirect_stdout(io.StringIO()):
+            with patch('sys.argv', ['ci_plan.py', 'record-go']):
+                ci_plan.main()
+            (self.root / 'coverage.out').unlink()
+            with patch('sys.argv', ['ci_plan.py', 'verify-go']):
+                ci_plan.main()
+                self.assertEqual('mode: atomic', (self.root / 'coverage.out').read_text())
+                with patch.dict(os.environ, {'CI_GO_FINGERPRINT': 'different-inputs'}), self.assertRaises(ValueError):
+                    ci_plan.main()
+                with patch.dict(os.environ, {'CI_GO_PACKAGES': '["internal/other"]'}), self.assertRaises(ValueError):
+                    ci_plan.main()
+                with patch.dict(os.environ, {'ImageVersion': 'different-runner'}), self.assertRaises(ValueError):
+                    ci_plan.main()
+
+    def test_gate_rejects_missing_selected_checks_and_failed_planner(self):
+        outputs = {'go_packages': '[]', 'frontend': 'false', 'scripts': 'false', 'e2e': 'true'}
+        needs = {'changes': {'result': 'success', 'outputs': outputs},
+                 **{name: {'result': 'skipped'} for name in ['go-tests', 'frontend', 'scripts', 'e2e']}}
+        def gate():
+            with patch('sys.argv', ['ci_plan.py', 'gate']), patch.dict(os.environ, {'CI_NEEDS': json.dumps(needs)}), contextlib.redirect_stdout(io.StringIO()):
+                ci_plan.main()
+        with self.assertRaises(ValueError):
+            gate()
+        needs['e2e']['result'] = 'success'
+        gate()
+        needs['frontend']['result'] = 'failure'
+        with self.assertRaises(ValueError):
+            gate()
+        needs['frontend']['result'] = 'skipped'
+        needs['changes']['result'] = 'failure'
+        with self.assertRaises(ValueError):
+            gate()
+
+    def test_browser_runner_passes_escaped_file_patterns_as_arguments(self):
+        with patch('sys.argv', ['ci_plan.py', 'e2e']), patch.dict(os.environ, {'CI_E2E_SPECS': '["e2e/role [draft].spec.ts"]'}), patch.object(ci_plan, 'check') as run:
+            ci_plan.main()
+        self.assertEqual(['npx', 'playwright', 'test', r'e2e/role\ \[draft\]\.spec\.ts$'], run.call_args_list[1].args[0])
+
+
+if __name__ == '__main__':
+    unittest.main()
