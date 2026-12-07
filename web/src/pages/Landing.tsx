@@ -1,125 +1,214 @@
+import { useState } from 'react'
 import { Link } from 'react-router-dom'
-import { ApplicationPreview } from '../components/marketing/ApplicationPreview'
-import { PublicLayout } from '../components/marketing/PublicLayout'
+import { ChevronDown } from 'lucide-react'
+import { JobifaiLogo } from '../components/brand/JobifaiLogo'
+import { DashboardPreview } from '../components/marketing/DashboardPreview'
+import { formatPlanPrice } from '../lib/planPresentation'
 import { usePublicPlans } from '../hooks/usePublicPlans'
+import type { PublicPlan } from '../api/plans'
 import './Landing.css'
+
+const faqs = [
+  {
+    "question": "What is Jobifai?",
+    "answer": "Jobifai is a job-search and application assistant for any profession. It helps you extract your profile from your resume, target roles and locations, score matches out of 10, tailor documents, and review applications before they are submitted."
+  },
+  {
+    "question": "How does Jobifai work?",
+    "answer": "Upload your resume, confirm your profile, set your target roles and locations, and connect LinkedIn or SEEK. Jobifai scores opportunities out of 10 and prepares tailored resumes, cover letters, and answers—with review-before-submit or configurable daily limits."
+  },
+  {
+    "question": "Can I control what gets submitted?",
+    "answer": "Enable review-before-submit, or configure automatic submission for supported flows with minimum match scores and daily limits. Pause or stop a search at any time. Applications needing a manual step remain available for you to complete."
+  },
+  {
+    "question": "What if I don't like the generated documents?",
+    "answer": "Edit saved resume and cover-letter versions, keep your originals, and choose default documents for each target role. Set regional resume styles and letter tone, then preview or download PDFs. With review-before-submit enabled, supported applications wait for your approval."
+  }
+]
+
+function WelcomeFAQ() {
+  const [open, setOpen] = useState<number | null>(null)
+  return <div className="faq-list">{faqs.map((faq, index) => (
+    <div key={faq.question} className={'faq-item' + (open === index ? ' is-open' : '')}>
+      <h3><button type="button" className="faq-trigger" id={'faq-trigger-' + index} aria-expanded={open === index}
+        aria-controls={'faq-answer-' + index} onClick={() => setOpen(open === index ? null : index)}>
+        <span>{faq.question}</span><ChevronDown className="faq-chevron" size={12} aria-hidden="true" />
+      </button></h3>
+      <div className="faq-answer" id={'faq-answer-' + index} role="region" aria-labelledby={'faq-trigger-' + index} hidden={open !== index}>
+        <div className="faq-answer-inner">{faq.answer}</div>
+      </div>
+    </div>
+  ))}</div>
+}
+
+function WelcomePlan({ plan }: { readonly plan: PublicPlan }) {
+  const trial = plan.id === 'trial'
+  return <article className="plan-card">
+    <h3 className="plan-name">{plan.name}</h3>
+    <div className="plan-price">{plan.credits.toLocaleString()} {trial ? 'trial credits' : 'credits / month'}</div>
+    <p className="plan-desc">
+      <strong>{formatPlanPrice(plan)}{!trial && plan.unit_amount != null && ' / ' + (plan.interval || 'month')}</strong><br />
+      {trial && 'Free for ' + (plan.trial_days ?? 7) + ' days. '}
+      {plan.target_role_limit != null ? plan.target_role_limit + ' target roles with individual documents. ' : 'Individual documents for your target roles. '}
+      Core controls included.
+    </p>
+    <Link to="/register" className="btn-plan">Get started<span className="sr-only"> with {plan.name}</span></Link>
+  </article>
+}
 
 export function Landing() {
   const { data: plans = [] } = usePublicPlans()
-  const trial = plans.find(plan => plan.id === 'trial')
+  return <div className="welcome-page product-theme">
+    <a className="skip-link" href="#welcome-content">Skip to content</a>
 
-  return (
-    <PublicLayout className="welcome-page">
-      <section className="welcome-hero welcome-container" aria-labelledby="welcome-heading">
-        <div className="welcome-intro">
-          <h1 id="welcome-heading">The job search<br />is a job in itself.</h1>
-          <p className="welcome-lead">
-            Let Jobifai help with the legwork. Find roles that fit your experience,
-            prepare your documents and decide what gets sent.
-          </p>
-          <div className="welcome-actions">
-            <Link to="/register" className="welcome-button">Start free</Link>
-            <a href="#how-it-works" className="welcome-text-link">See how it works</a>
-          </div>
-          <p className="welcome-platforms">Job search and applications for any profession.</p>
+  <header className="site-header container">
+    <Link to="/welcome" className="brand-link" aria-label="Jobifai home">
+      <JobifaiLogo markSize={24} className="brand-wordmark" />
+    </Link>
+
+    <nav className="nav-right" aria-label="Primary navigation">
+      <a href="#features" className="nav-link nav-hide-mobile">Features</a>
+      <a href="#pricing" className="nav-link nav-hide-mobile">Pricing</a>
+      <a href="#faq" className="nav-link">FAQ</a>
+      <Link to="/register" className="btn-outline-nav">Register</Link>
+    </nav>
+  </header>
+
+  <main id="welcome-content">
+    <section className="hero-section container">
+        <div className="pastel-field-wrap" id="pastelField" aria-hidden="true">
+          <div className="pastel-field"></div>
         </div>
-        <ApplicationPreview />
-      </section>
-
-      <div className="welcome-platform-bar welcome-container">
-        <p>Works with <strong>LinkedIn</strong> and <strong>SEEK</strong></p>
-        <p>Already found a role? Bring a job URL or description.</p>
+      <div className="hero-content">
+        <h1 className="hero-headline">
+          <span className="hero-line-wrap"><span className="hero-line">Your Job Search,</span></span>
+          <span className="hero-line-wrap"><span className="hero-line hero-line-2">Automated</span></span>
+        </h1>
+        <p className="hero-intro">
+          Find roles in any profession, prepare tailored documents and manage supported applications, with review and submission controls in your hands.
+        </p>
+        <div className="hero-cta-wrap">
+          <Link to="/register" className="btn-primary">Start your trial</Link>
+        </div>
       </div>
 
-      <section id="how-it-works" className="welcome-workflow welcome-container" aria-labelledby="workflow-heading">
-        <div className="welcome-section-intro">
-          <h2 id="workflow-heading">A little setup.<br />A lot less repetition.</h2>
-          <p>Start with your experience and what you want from your next role. Jobifai takes it from there.</p>
-        </div>
-        <ol className="welcome-steps">
-          <li>
-            <h3>Tell it what you’re looking for</h3>
-            <p>
-              Upload your resume, review your profile and choose your target roles and locations.
-              Connect your LinkedIn or SEEK account to start a search.
-            </p>
-          </li>
-          <li>
-            <h3>Get the fit, then the paperwork</h3>
-            <p>
-              AI scores each role against your profile and explains the match. Reuse your saved
-              resume and cover letter, or have them tailored to the job.
-            </p>
-          </li>
-          <li>
-            <h3>Review it. Make your move.</h3>
-            <p>
-              Prepare and preview the documents before you approve. Jobifai can submit supported
-              applications, including LinkedIn Easy Apply. Strong matches that need a manual
-              application stay in Top Matches.
-            </p>
-          </li>
-        </ol>
-      </section>
+      <div className="pastel-stage">
 
-      <section id="features" className="welcome-features" aria-labelledby="features-heading">
-        <div className="welcome-container">
-          <div className="welcome-features-heading">
-            <h2 id="features-heading">Your documents.<br />Ready for the next role.</h2>
-            <p>Your profile, your documents and the work you’ve already put in, together in one place.</p>
-          </div>
-          <div className="welcome-feature-grid">
-            <article>
-              <h3>A document library that keeps your work</h3>
-              <p>
-                Upload originals, edit saved resume and cover letter versions, and choose your defaults.
-                Use regional resume styles and set the tone of your cover letters. Preview and download
-                the PDFs when you need them.
-              </p>
-            </article>
-            <article>
-              <h3>Help with the role you found yourself</h3>
-              <p>
-                Add a job URL or paste a description in Generate. Check your fit, tailor a resume,
-                write a cover letter or prepare answers to application questions.
-              </p>
-            </article>
-            <article>
-              <h3>Your own rules for applying</h3>
-              <p>
-                Set a minimum match score and a daily application limit. Keep review-before-submit
-                enabled or choose automatic submission. An optional Halal job filter checks roles
-                against Islamic employment ethics.
-              </p>
-            </article>
-            <article>
-              <h3>A clear record of what happened</h3>
-              <p>
-                Track applied, skipped and manual-step jobs, with run activity that survives a refresh.
-                See credit usage broken down into AI, browser automation and document rendering.
-              </p>
-            </article>
-          </div>
-        </div>
-      </section>
 
-      <section className="welcome-start welcome-container" aria-labelledby="start-heading">
-        <div>
-          <h2 id="start-heading">Start with your resume.</h2>
-          <p>Create an account, add your profile and choose your first search.</p>
-          {trial && (
-            <p className="welcome-trial">
-              Your free trial includes {trial.credits.toLocaleString()} credits
-              {trial.trial_days ? ` to use over ${trial.trial_days} days` : ''}.
-              {' '}Credits cover AI work, browser automation and PDF rendering.
-            </p>
-          )}
+        <DashboardPreview />
+      </div>
+    </section>
+
+    <section className="walkthrough-section container" id="how-it-works" aria-labelledby="howTitle">
+      <div className="walkthrough-heading"><h2 className="walkthrough-headline" id="howTitle">How it works</h2><p className="walkthrough-intro">From your resume to your next application, with your experience and choices at the centre.</p></div>
+      <ol className="walkthrough-list"><li className="walk-step" data-tone="sky"><span className="walk-number" aria-hidden="true">01</span><div><h3 className="walk-title">Upload your resume</h3><p className="walk-copy">Start with your existing resume. Jobifai extracts your experience and skills.</p></div></li>
+<li className="walk-step" data-tone="rose"><span className="walk-number" aria-hidden="true">02</span><div><h3 className="walk-title">Confirm your profile</h3><p className="walk-copy">Check the extracted details and add anything missing before you search.</p></div></li>
+<li className="walk-step" data-tone="lavender"><span className="walk-number" aria-hidden="true">03</span><div><h3 className="walk-title">Choose your targets</h3><p className="walk-copy">Set the roles, locations and preferences that shape your search.</p></div></li>
+<li className="walk-step" data-tone="mint"><span className="walk-number" aria-hidden="true">04</span><div><h3 className="walk-title">Connect a job board</h3><p className="walk-copy">Connect LinkedIn or SEEK to search and prepare supported applications.</p></div></li>
+<li className="walk-step" data-tone="peach"><span className="walk-number" aria-hidden="true">05</span><div><h3 className="walk-title">Prepare your documents</h3><p className="walk-copy">Tailor a resume and cover letter, or reuse your saved versions and defaults.</p></div></li>
+<li className="walk-step" data-tone="sky"><span className="walk-number" aria-hidden="true">06</span><div><h3 className="walk-title">Review and apply</h3><p className="walk-copy">Review before submission, or configure automatic submission for supported flows.</p></div></li></ol>
+    </section>
+
+    <section id="pricing" className="journey-band">
+      <div className="container">
+        <h2 className="section-headline">Start Your Journey</h2>
+        <p className="journey-subhead">Choose the plan that fits your job search needs</p>
+
+        <div className="plans-grid">{plans.map(plan => <WelcomePlan key={plan.id} plan={plan} />)}</div>
+<p className="journey-note">
+          Credits are used for AI processing, browser automation, and PDF generation. Monthly allowances reset each billing cycle. Subscriber top-ups expire at the end of the billing period.
+        </p>
+      </div>
+    </section>
+
+    <section id="features" className="features-section container">
+      <h2 className="section-headline">Features</h2>
+      <div className="features-grid">
+        <div className="feature-card">
+          <div className="feature-icon-tile" aria-hidden="true">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
+              <polyline points="9 15 11 17 15 13"/>
+            </svg>
+          </div>
+          <h3 className="feature-title">Review before submit</h3>
+          <p className="feature-copy">Enable review-before-submit so supported applications wait for your approval.</p>
         </div>
-        <div className="welcome-start-actions">
-          <Link to="/register" className="welcome-button">Start free</Link>
-          <Link to="/pricing" className="welcome-text-link">Compare plans</Link>
+
+        <div className="feature-card">
+          <div className="feature-icon-tile" aria-hidden="true">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M15 4l5 5L8 21l-5-5z"/>
+              <path d="M19 3l2 2"/>
+            </svg>
+          </div>
+          <h3 className="feature-title">AI-powered customization</h3>
+          <p className="feature-copy">Tailor your resume and cover letter to a role, or reuse your saved versions.</p>
         </div>
-      </section>
-    </PublicLayout>
-  )
+
+        <div className="feature-card">
+          <div className="feature-icon-tile" aria-hidden="true">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+              <circle cx="12" cy="12" r="9"/>
+              <polyline points="12 7 12 12 15 14"/>
+            </svg>
+          </div>
+          <h3 className="feature-title">Save time</h3>
+          <p className="feature-copy">Automate repetitive tasks and focus on interviews and career growth.</p>
+        </div>
+
+        <div className="feature-card">
+          <div className="feature-icon-tile" aria-hidden="true">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+              <rect x="3" y="3" width="18" height="18" rx="3"/>
+              <polyline points="7 15 11 11 14 14 17 9"/>
+            </svg>
+          </div>
+          <h3 className="feature-title">Track your progress</h3>
+          <p className="feature-copy">Monitor your applications and see which roles you're best matched for.</p>
+        </div>
+
+        <div className="feature-card">
+          <div className="feature-icon-tile" aria-hidden="true">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+              <rect x="5" y="4" width="14" height="17" rx="2"/>
+              <line x1="9" y1="9" x2="15" y2="9"/>
+              <line x1="9" y1="13" x2="15" y2="13"/>
+              <line x1="9" y1="17" x2="13" y2="17"/>
+            </svg>
+          </div>
+          <h3 className="feature-title">Generate from any job URL</h3>
+          <p className="feature-copy">Paste a job link or description to get a tailored resume, cover letter, and answers.</p>
+        </div>
+
+        <div className="feature-card">
+          <div className="feature-icon-tile" aria-hidden="true">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M12 21s-7-4.35-7-10a4 4 0 0 1 7-2.65A4 4 0 0 1 19 11c0 5.65-7 10-7 10z"/>
+            </svg>
+          </div>
+          <h3 className="feature-title">Halal job filter</h3>
+          <p className="feature-copy">Optional filtering of roles and employers against Islamic employment ethics.</p>
+        </div>
+      </div>
+    </section>
+
+    <section id="faq" className="faq-section container">
+      <h2 className="section-headline">Frequently Asked Questions</h2>
+      <WelcomeFAQ />
+    </section>
+  </main>
+
+  <footer className="site-footer container">
+    <div className="footer-inner">
+      <Link to="/welcome" className="brand-link" aria-label="Jobifai home">
+        <JobifaiLogo markSize={24} className="brand-wordmark" />
+      </Link>
+      <Link to="/login" className="footer-contact">Sign in</Link>
+    </div>
+  </footer>
+
+
+  </div>
 }
