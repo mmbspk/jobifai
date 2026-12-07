@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react'
+import { fireEvent, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { vi } from 'vitest'
 import { LogPanel } from './LogPanel'
@@ -139,4 +139,25 @@ test('closes search and clears query on Escape', async () => {
   await user.keyboard('{Escape}')
 
   expect(screen.queryByPlaceholderText('filter logs…')).not.toBeInTheDocument()
+})
+
+test('Ctrl+F is scoped to Logs and does not replace browser search elsewhere', () => {
+  render(<LogPanel lines={[]} connected={false} onClear={vi.fn()} />)
+  fireEvent.keyDown(window, { key: 'f', ctrlKey: true })
+  expect(screen.queryByLabelText('Filter logs')).not.toBeInTheDocument()
+  fireEvent.keyDown(screen.getByRole('region', { name: 'Automation logs' }), { key: 'f', ctrlKey: true })
+  expect(screen.getByLabelText('Filter logs')).toHaveFocus()
+})
+
+test('auto-scroll exposes its state and highlighting keeps HTML inert', async () => {
+  const user = userEvent.setup()
+  render(<LogPanel lines={[makeLine({ message: '<img src=x onerror=alert(1)> candidate' })]} connected onClear={vi.fn()} />)
+  const toggle = screen.getByRole('button', { name: 'auto-scroll' })
+  expect(toggle).toHaveAttribute('aria-pressed', 'true')
+  await user.click(toggle)
+  expect(toggle).toHaveAttribute('aria-pressed', 'false')
+  await user.click(screen.getByRole('button', { name: 'search' }))
+  await user.type(screen.getByLabelText('Filter logs'), 'candidate')
+  expect(screen.getByRole('region', { name: 'Automation logs' }).querySelector('img')).toBeNull()
+  expect(screen.getByText('candidate', { selector: 'mark' })).toBeInTheDocument()
 })

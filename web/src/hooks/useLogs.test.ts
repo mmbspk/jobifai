@@ -87,6 +87,10 @@ function deliver(data: string) {
 
 // ---------- parseLogLine unit tests ----------
 
+test('importing logs for public routes does not open an unauthenticated socket', () => {
+  expect(wsContainer.current).toBeNull()
+})
+
 describe('parseLogLine', () => {
   test('parses level and message', () => {
     const line = parseLogLine(JSON.stringify({ level: 'info', message: 'job started' }))

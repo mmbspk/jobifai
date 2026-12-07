@@ -88,9 +88,9 @@ export function BotStatusCard(props: BotStatusCardProps) {
 
   return (
     <section
+      data-tone="sky"
       className={cn(
-        'relative overflow-hidden rounded-[var(--radius-xl)] border p-5 sm:p-6',
-        'bg-[linear-gradient(125deg,var(--color-surface),var(--color-surface)_60%,var(--color-accent-soft))] shadow-[var(--shadow-card)]',
+        'feature-panel automation-panel relative overflow-hidden',
         state === 'error' && 'border-[var(--color-danger)]/40',
         (state === 'running' || state === 'pending_review') && 'border-[var(--color-accent)]/35',
         state === 'paused' && 'border-[var(--color-warn)]/35',
