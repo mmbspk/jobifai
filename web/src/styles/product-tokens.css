@@ -1,5 +1,6 @@
 /* Approved product palette; independent of the account theme. */
 :root, .product-theme {
+  --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
   --bg-page: #ffffff;
   --bg-band: #faf9fc;
   --bg-dash: #fafbfc;

@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { MemoryRouter } from 'react-router-dom'
 import { Documents } from './Documents'
 vi.mock('../contexts/AuthContext', () => ({ useAuth: () => ({ user: { id: 'test-user' }, loading: false }) }))
 import { settingsApi } from '../api/settings'
@@ -47,7 +48,7 @@ describe('Documents page', () => {
       { name: 'My Design', css_file: 'style_my_design.css' },
     ])
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-    render(<QueryClientProvider client={qc}><Documents /></QueryClientProvider>)
+    render(<QueryClientProvider client={qc}><MemoryRouter><Documents /></MemoryRouter></QueryClientProvider>)
     expect(await screen.findByRole('option', { name: 'Australia' })).toHaveValue('Au')
     expect(screen.getByRole('option', { name: 'My Design' })).toHaveValue('My Design')
     fireEvent.change(screen.getByRole('combobox'), { target: { value: 'Au' } })
@@ -61,7 +62,7 @@ describe('Documents page', () => {
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
     render(
       <QueryClientProvider client={qc}>
-        <Documents />
+        <MemoryRouter><Documents /></MemoryRouter>
       </QueryClientProvider>,
     )
 
@@ -94,7 +95,7 @@ function mockSavedDocument(kind: 'resume' | 'cover_letter', isDefault = false) {
 it('edits skills and role content in a new version, preserving untouched fields', async () => {
   mockSavedDocument('resume')
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  render(<QueryClientProvider client={qc}><Documents /></QueryClientProvider>)
+  render(<QueryClientProvider client={qc}><MemoryRouter><Documents /></MemoryRouter></QueryClientProvider>)
   fireEvent.click(await screen.findByRole('button', { name: 'Edit → new version' }))
   expect(await screen.findByText('Edit content — saves as a new version')).toBeInTheDocument()
   expect(screen.getByLabelText('Summary')).toHaveValue('Original summary')
@@ -114,7 +115,7 @@ it('edits skills and role content in a new version, preserving untouched fields'
 it('keeps the full cover body editor and saves a new cover version', async () => {
   mockSavedDocument('cover_letter')
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  render(<QueryClientProvider client={qc}><Documents /></QueryClientProvider>)
+  render(<QueryClientProvider client={qc}><MemoryRouter><Documents /></MemoryRouter></QueryClientProvider>)
   fireEvent.click(await screen.findByRole('button', { name: 'Edit → new version' }))
   const body = await screen.findByDisplayValue('Complete original cover body')
   fireEvent.change(body, { target: { value: 'Updated full cover body' } })
@@ -126,7 +127,7 @@ it('keeps the full cover body editor and saves a new cover version', async () =>
 it('confirms deletion, warns about a default, and refreshes the saved count', async () => {
   mockSavedDocument('resume', true)
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  render(<QueryClientProvider client={qc}><Documents /></QueryClientProvider>)
+  render(<QueryClientProvider client={qc}><MemoryRouter><Documents /></MemoryRouter></QueryClientProvider>)
   expect(await screen.findByText('Saved documents (1)')).toBeInTheDocument()
   fireEvent.click(screen.getByRole('button', { name: 'Delete Saved document' }))
   expect(await screen.findByRole('dialog', { name: 'Delete document?' })).toBeInTheDocument()
@@ -146,7 +147,7 @@ it('keeps the document and shows deletion failures', async () => {
   mockSavedDocument('cover_letter')
   vi.mocked(documentsApi.deleteDocument).mockRejectedValueOnce(new Error('Could not delete document'))
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  render(<QueryClientProvider client={qc}><Documents /></QueryClientProvider>)
+  render(<QueryClientProvider client={qc}><MemoryRouter><Documents /></MemoryRouter></QueryClientProvider>)
   fireEvent.click(await screen.findByRole('button', { name: 'Delete Saved document' }))
   fireEvent.click(screen.getByRole('button', { name: 'Delete document' }))
   await waitFor(() => expect(screen.getAllByRole('alert').some(el => el.textContent === 'Could not delete document')).toBe(true))
@@ -165,7 +166,7 @@ it('reserves a separate tab before fetching and keeps the PDF alive after leavin
   vi.stubGlobal('URL', Object.assign(class extends URL {}, { createObjectURL: create, revokeObjectURL: revoke }))
   const intervals = vi.spyOn(window, 'setInterval')
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  const view = render(<QueryClientProvider client={qc}><Documents /></QueryClientProvider>)
+  const view = render(<QueryClientProvider client={qc}><MemoryRouter><Documents /></MemoryRouter></QueryClientProvider>)
   fireEvent.click(await screen.findByRole('button', { name: 'Preview PDF' }))
   expect(open).toHaveBeenCalledWith('about:blank', '_blank')
   expect(tab.opener).toBeNull()
@@ -187,7 +188,7 @@ it('does not fetch or render a PDF when the browser blocks the new tab', async (
   mockSavedDocument('resume')
   vi.spyOn(window, 'open').mockReturnValue(null)
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  render(<QueryClientProvider client={qc}><Documents /></QueryClientProvider>)
+  render(<QueryClientProvider client={qc}><MemoryRouter><Documents /></MemoryRouter></QueryClientProvider>)
   fireEvent.click(await screen.findByRole('button', { name: 'Preview PDF' }))
   expect(await screen.findByRole('alert')).toHaveTextContent('Your browser blocked the preview tab')
   expect(fetchDocumentPdf).not.toHaveBeenCalled()
@@ -199,7 +200,7 @@ it('closes the empty preview tab and shows PDF fetch failures on Documents', asy
   vi.spyOn(window, 'open').mockReturnValue(tab as unknown as Window)
   vi.mocked(fetchDocumentPdf).mockRejectedValueOnce(new Error('PDF unavailable'))
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  render(<QueryClientProvider client={qc}><Documents /></QueryClientProvider>)
+  render(<QueryClientProvider client={qc}><MemoryRouter><Documents /></MemoryRouter></QueryClientProvider>)
   fireEvent.click(await screen.findByRole('button', { name: 'Preview PDF' }))
   expect(await screen.findByRole('alert')).toHaveTextContent('PDF unavailable')
   expect(tab.close).toHaveBeenCalledOnce()

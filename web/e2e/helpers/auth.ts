@@ -30,7 +30,7 @@ async function injectSession(page: Page, accessToken: string, refreshToken: stri
     localStorage.setItem('refresh_token', rt)
   }, { at: accessToken, rt: refreshToken })
   await page.goto('/')
-  await expect(page.locator('aside').getByRole('link', { name: 'Home' })).toBeVisible()
+  await expect(page.locator('aside').getByRole('link', { name: 'Dashboard' })).toBeVisible()
 }
 
 /**

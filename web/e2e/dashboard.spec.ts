@@ -16,9 +16,9 @@ test.describe('Dashboard', () => {
   })
 
   test('stats cards render with zero values for a new user', async ({ page }) => {
-    await expect(page.getByText('Applied today')).toBeVisible()
-    await expect(page.getByText('Awaiting review')).toBeVisible()
-    await expect(page.getByText('Skipped today')).toBeVisible()
+    await expect(page.getByRole('link', { name: /Applied today/ })).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'Ready for your review' })).toBeVisible()
+    await expect(page.getByRole('link', { name: /Skipped today/ })).toBeVisible()
   })
 
   test('Logs and platform selector are visible', async ({ page }) => {
@@ -34,7 +34,7 @@ test.describe('Dashboard', () => {
     await expect(logsLink).not.toHaveAttribute('aria-current', 'page')
     await logsLink.click()
     await expect(logsLink).toHaveAttribute('aria-current', 'page')
-    await expect(page.locator('aside').getByRole('link', { name: 'Home', exact: true })).not.toHaveAttribute('aria-current', 'page')
+    await expect(page.locator('aside').getByRole('link', { name: 'Dashboard', exact: true })).not.toHaveAttribute('aria-current', 'page')
     for (const width of [1280, 390, 320]) {
       await page.setViewportSize({ width, height: 900 })
       await expect(page.getByRole('region', { name: 'Automation logs' })).toHaveCount(1)

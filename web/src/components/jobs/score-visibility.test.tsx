@@ -15,6 +15,7 @@ vi.mock('../../hooks/useLogs', () => ({ useLogs: () => ({ lines: [], connected: 
 vi.mock('../../hooks/useSetupReadiness', () => ({ useSetupReadiness: () => ({ steps: [], ready: true }) }))
 vi.mock('../../hooks/useQuota', () => ({ useQuota: () => ({ aiDisabled: false }) }))
 vi.mock('../../contexts/AuthContext', () => ({ useAuth: () => ({ user: null }) }))
+vi.mock('../../api/documents', () => ({ documentsApi: { list: vi.fn(async () => ({ documents: [], defaults: {} })) } }))
 vi.mock('../../api/jobs', () => ({ jobsApi: { stats: vi.fn().mockResolvedValue({}), topMatches: vi.fn() } }))
 vi.mock('../../api/bot', () => ({ botApi: { reviewPending: vi.fn().mockResolvedValue([]) } }))
 import { jobsApi } from '../../api/jobs'

@@ -5,6 +5,7 @@ import { userApi } from '../../api/user'
 import { Button } from '../../components/Button'
 import { Input } from '../../components/ui/input'
 import { PageHeader } from '../../components/shell/PageHeader'
+import { SettingsSection } from '../../components/settings/settings-ui'
 
 export function AccountSettingsPage() {
   const { user, updateMe, forceLogout } = useAuth()
@@ -106,12 +107,11 @@ export function AccountSettingsPage() {
   }
 
   return (
-    <div className="space-y-10">
+    <div className="workspace-page">
       <PageHeader title="Account" description="Manage your profile and account." />
 
       {/* Profile */}
-      <section className="space-y-4">
-        <h2 className="text-base font-semibold">Profile</h2>
+      <SettingsSection title="Profile">
         <form onSubmit={handleProfileSubmit} className="space-y-4 max-w-sm">
           {profileSuccess && (
             <p className="text-sm text-green-700 bg-green-50 border border-green-200 rounded-[var(--radius-md)] px-3 py-2 dark:text-green-300 dark:bg-green-950/40 dark:border-green-800/40" role="status">
@@ -146,12 +146,11 @@ export function AccountSettingsPage() {
           </div>
           <Button type="submit" disabled={profileBusy}>{profileBusy ? 'Saving…' : 'Save profile'}</Button>
         </form>
-      </section>
+      </SettingsSection>
 
       {/* Email change */}
       {!isGoogleOnly && (
-        <section className="space-y-4">
-          <h2 className="text-base font-semibold">Email address</h2>
+        <SettingsSection title="Email address">
           <p className="text-sm text-[var(--color-text-muted)]">
             Current: <span className="font-medium text-[var(--color-text)]">{user?.email}</span>
             {user?.pending_email && (
@@ -193,16 +192,15 @@ export function AccountSettingsPage() {
               <Button type="submit" disabled={emailBusy}>{emailBusy ? 'Sending…' : 'Request email change'}</Button>
             </form>
           )}
-        </section>
+        </SettingsSection>
       )}
 
       {isGoogleOnly && (
-        <section className="space-y-2">
-          <h2 className="text-base font-semibold">Email address</h2>
+        <SettingsSection title="Email address">
           <p className="text-sm text-[var(--color-text-muted)]">
             This account uses Google sign-in. Email changes must be managed through your Google account.
           </p>
-        </section>
+        </SettingsSection>
       )}
 
       {/* Danger zone */}

@@ -26,14 +26,14 @@ export function AppliedJobItem({ job, onDelete, deletePending }: Props) {
   const coverEvicted = hasCover && job.cover_letter_artifact_evicted === true
 
   return (
-    <div className="border-b border-[var(--color-border-subtle)] last:border-0">
+    <div className="workspace-job-row border-b border-[var(--color-border-subtle)] last:border-0">
       <button
         type="button"
         onClick={() => setOpen(v => !v)}
         className="w-full text-left px-4 py-4 hover:bg-[var(--color-surface-2)]/80 transition-colors"
       >
-        <div className="grid grid-cols-[2.5rem_minmax(0,1fr)_auto] items-center gap-3 sm:grid-cols-[2.75rem_minmax(0,1fr)_auto]">
-          <span aria-hidden="true" className="flex h-10 w-10 items-center justify-center rounded-[var(--radius-md)] border border-[var(--color-border)] bg-[var(--color-surface-2)] text-sm font-bold text-[var(--color-text-muted)] sm:h-11 sm:w-11">
+        <div className="workspace-job-summary grid grid-cols-[2.5rem_minmax(0,1fr)_auto] items-center gap-3 sm:grid-cols-[2.75rem_minmax(0,1fr)_auto]">
+          <span aria-hidden="true" className="workspace-employer flex h-10 w-10 items-center justify-center rounded-[var(--radius-md)] border border-[var(--color-border)] bg-[var(--color-surface-2)] text-sm font-bold text-[var(--color-text-muted)] sm:h-11 sm:w-11">
             {(job.company || '?').trim().charAt(0).toUpperCase()}
           </span>
           <div className="flex-1 min-w-0">

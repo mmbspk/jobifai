@@ -1,9 +1,7 @@
 import { Link } from 'react-router-dom'
-import { Pause, Play, RotateCcw, Square, Zap } from 'lucide-react'
+import { Pause, Play, RotateCcw, Square } from 'lucide-react'
 import { QuotaAlert } from '../quota/QuotaAlert'
-import { cn } from '../../lib'
 import { Button } from '../ui/button'
-import { Badge } from '../ui/badge'
 import { DailyProgress } from './DailyProgress'
 import type { BotState, BotStatus, Platform } from '../../types'
 
@@ -23,6 +21,7 @@ interface BotStatusCardProps {
   readonly isActive: boolean
   readonly isRunning: boolean
   readonly isPaused: boolean
+  readonly onViewLogs?: () => void
   readonly onStart: () => void
   readonly onStop: () => void
   readonly onPause: () => void
@@ -74,7 +73,7 @@ export function BotStatusCard(props: BotStatusCardProps) {
   const {
     status, state, platform, onPlatformChange, startError, pendingReviewCount, manualReviewEnabled,
     isActive, isRunning, isPaused,
-    onStart, onStop, onPause, onResume,
+    onViewLogs, onStart, onStop, onPause, onResume,
     startPending, stopPending, pausePending, resumePending,
     setupReady = true, setupHint,
     aiDisabled = false, quotaHint,
@@ -82,87 +81,41 @@ export function BotStatusCard(props: BotStatusCardProps) {
 
   const canStart = setupReady && !isActive && !aiDisabled
 
-  const pulse = state === 'running' || (state === 'pending_review' && manualReviewEnabled)
   const todayCount = status?.today_count ?? 0
   const dailyLimit = status?.daily_limit ?? 0
 
   return (
-    <section
-      data-tone="sky"
-      className={cn(
-        'feature-panel automation-panel relative overflow-hidden',
-        state === 'error' && 'border-[var(--color-danger)]/40',
-        (state === 'running' || state === 'pending_review') && 'border-[var(--color-accent)]/35',
-        state === 'paused' && 'border-[var(--color-warn)]/35',
-        !isActive && state !== 'error' && 'border-[var(--color-border)]',
-      )}
-    >
-      <div className="flex flex-col gap-5">
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div className="flex items-center gap-3 min-w-0">
-            <div className="relative flex h-11 w-11 shrink-0 items-center justify-center rounded-[var(--radius-md)] bg-[var(--color-accent-soft)] text-[var(--color-accent)]">
-              <Zap size={20} />
-              {pulse && (
-                <div
-                  className={cn(
-                    'absolute right-0 top-0 h-2.5 w-2.5 rounded-full animate-ping opacity-50',
-                    state === 'running' ? 'bg-[var(--color-accent)]' : 'bg-[var(--color-warn)]',
-                  )}
-                />
-              )}
-              {pulse && (
-                <div className={cn(
-                  'absolute right-0 top-0 h-2.5 w-2.5 rounded-full border-2 border-[var(--color-surface)]',
-                  state === 'running' ? 'bg-[var(--color-accent)]' : 'bg-[var(--color-warn)]',
-                )} />
-              )}
-            </div>
-            <div className="min-w-0">
-              <div className="mb-1 flex flex-wrap items-center gap-2">
-              <Badge variant={stateBadgeVariant(state)}>{stateLabel(state, manualReviewEnabled)}</Badge>
-              </div>
-              <h2 className="text-lg font-semibold tracking-tight text-[var(--color-text)]">
-                {stateHeadline(state, manualReviewEnabled)}
-              </h2>
-              {state === 'idle' && (
-                <>
-                  <p className="text-sm text-[var(--color-text-dim)] mt-1">
-                    {setupReady
-                      ? 'Choose a platform, then start automation when you are ready.'
-                      : `Complete setup first${setupHint ? `: ${setupHint}` : ''}.`}
-                  </p>
-                  {setupReady && (
-                    <p className="text-sm text-[var(--color-text-dim)] mt-1">
-                      Automation uses credits while Jobifai is actively working. Paused and user-wait time is not charged.
-                    </p>
-                  )}
-                </>
-              )}
-              {state === 'running' && (
-                <p className="text-sm text-[var(--color-text-dim)] mt-1">
-                  Automation uses credits while Jobifai is actively working. Paused and user-wait time is not charged.
-                </p>
-              )}
-              {status?.platform && isActive && (
-                <p className="text-sm text-[var(--color-text-muted)] mt-1">
-                  {status.platform.charAt(0).toUpperCase() + status.platform.slice(1)}
-                  {status.keyword && ` · ${status.keyword}`}
-                  {status.location && ` · ${status.location}`}
-                </p>
-              )}
-            </div>
-          </div>
-          {status?.platform && isActive && <Badge variant="muted" className="capitalize">{status.platform}</Badge>}
+    <section data-tone="sky" data-state={state} className="feature-panel automation-panel" aria-label="Automation controls">
+      <div className="automation-top">
+        <div className="automation-description">
+          <span className="automation-status" data-status={stateBadgeVariant(state)}>{stateLabel(state, manualReviewEnabled)}</span>
+          <h2>{stateHeadline(state, manualReviewEnabled)}</h2>
+          {state === 'idle' && <p>{setupReady ? 'Choose a platform, then start when you are ready.' : 'Complete setup first' + (setupHint ? ': ' + setupHint : '') + '.'}</p>}
+          {status?.platform && isActive && <p>
+            {status.platform === 'linkedin' ? 'LinkedIn' : 'SEEK'}
+            {status.keyword && ' · ' + status.keyword}{status.location && ' · ' + status.location}
+          </p>}
         </div>
-
-        {status?.current_job && isActive && (
-          <div className="rounded-[var(--radius-md)] bg-[var(--color-surface-2)] px-4 py-3 border border-[var(--color-border-subtle)]">
-            <p className="text-xs text-[var(--color-text-dim)] mb-0.5">Current role</p>
-            <p className="text-sm font-medium text-[var(--color-text)]">{status.current_job.role}</p>
-            <p className="text-sm text-[var(--color-text-muted)]">{status.current_job.company}</p>
+        <div className="automation-actions">
+          <div className="workspace-segmented" role="group" aria-label="Job board">
+            {PLATFORMS.map(p => <button key={p.value} type="button" disabled={isActive}
+              aria-pressed={(isActive ? status?.platform ?? platform : platform) === p.value}
+              onClick={() => onPlatformChange(p.value)}>{p.label}</button>)}
           </div>
-        )}
-
+          <div className="automation-buttons">
+            {isRunning && <Button size="sm" loading={pausePending} leftIcon={<Pause size={13} />} onClick={onPause}>Pause</Button>}
+            {isPaused && <Button size="sm" loading={resumePending} leftIcon={<RotateCcw size={13} />} onClick={onResume}>Resume</Button>}
+            <Button variant={isActive ? 'secondary' : 'primary'} size="sm"
+              loading={isActive ? stopPending : startPending} disabled={!isActive && !canStart}
+              title={aiDisabled && !isActive ? 'AI credits used up' : undefined}
+              aria-label={isActive ? 'Stop automation' : 'Start automation'}
+              leftIcon={isActive ? <Square size={12} /> : <Play size={12} />}
+              onClick={isActive ? onStop : onStart}>{isActive ? 'Stop' : 'Start'}</Button>
+          </div>
+        </div>
+      </div>
+      {status?.current_job && isActive && <p className="automation-current"><span>Current role</span> {status.current_job.role} · {status.current_job.company}</p>}
+      <div className="automation-notices">
         {manualReviewEnabled && state === 'pending_review' && pendingReviewCount > 0 && (
           <p className="text-sm text-[var(--color-text-muted)]">
             {pendingReviewCount} application{pendingReviewCount === 1 ? '' : 's'} need your review before submission.
@@ -210,58 +163,17 @@ export function BotStatusCard(props: BotStatusCardProps) {
           </div>
         )}
 
-        <div className="flex flex-col sm:flex-row sm:items-end gap-4 justify-between">
-          <DailyProgress count={todayCount} limit={dailyLimit} />
-
-          <div className="flex flex-wrap items-center gap-2 justify-end">
-            {!isActive && (
-              <div className="flex gap-1 mr-1">
-                {PLATFORMS.map(p => (
-                  <button
-                    key={p.value}
-                    type="button"
-                    onClick={() => onPlatformChange(p.value)}
-                    className={cn(
-                      'px-3 py-1.5 rounded-[var(--radius-sm)] text-xs font-medium transition-colors min-h-[44px] sm:min-h-0',
-                      platform === p.value
-                        ? 'bg-[var(--color-accent-soft)] text-[var(--color-accent)] border border-[var(--color-accent)]/35'
-                        : 'text-[var(--color-text-dim)] hover:text-[var(--color-text)] hover:bg-[var(--color-surface-2)] border border-transparent',
-                    )}
-                  >
-                    {p.label}
-                  </button>
-                ))}
-              </div>
-            )}
-            {isRunning && (
-              <Button variant="secondary" size="md" loading={pausePending} leftIcon={<Pause size={14} />} onClick={onPause}>
-                Pause
-              </Button>
-            )}
-            {isPaused && (
-              <Button variant="primary" size="md" loading={resumePending} leftIcon={<RotateCcw size={14} />} onClick={onResume}>
-                Resume
-              </Button>
-            )}
-            <Button
-              variant={isActive ? 'danger' : 'primary'}
-              size="md"
-              loading={isActive ? stopPending : startPending}
-              disabled={!isActive && !canStart}
-              title={aiDisabled && !isActive ? 'AI credits used up' : undefined}
-              leftIcon={isActive ? <Square size={14} fill="currentColor" /> : <Play size={14} fill="currentColor" />}
-              onClick={isActive ? onStop : onStart}
-            >
-              {isActive ? 'Stop automation' : 'Start automation'}
-            </Button>
-          </div>
+      </div>
+      <div className="automation-bottom">
+        <DailyProgress count={todayCount} limit={dailyLimit} />
+        <div className="automation-links">
+          <Link className="workspace-text-action" to="/settings/application#daily-applications">Change limit</Link>
+          {onViewLogs && <button type="button" className="workspace-text-action" onClick={onViewLogs}>View logs</button>}
         </div>
       </div>
-      {pulse && (
-        <div className="absolute inset-x-0 bottom-0 h-px overflow-hidden">
-          <span className="block h-full w-1/3 animate-[status-scan_2.4s_ease-in-out_infinite] bg-gradient-to-r from-transparent via-[var(--color-accent)] to-transparent" />
-        </div>
-      )}
+      {(state === 'running' || (state === 'idle' && setupReady)) && <p className="automation-credit-note">
+        Automation uses credits while Jobifai is actively working. Paused and user-wait time is not charged.
+      </p>}
     </section>
   )
 }

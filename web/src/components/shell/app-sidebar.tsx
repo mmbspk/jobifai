@@ -16,18 +16,16 @@ import { SidebarCreditsMeter } from '../quota/SidebarCreditsMeter'
 import { featureToneForPath } from '../../lib/featureTheme'
 
 const PRIMARY_NAV = [
-  { to: '/', icon: LayoutDashboard, label: 'Home', end: true },
+  { to: '/', icon: LayoutDashboard, label: 'Dashboard', end: true },
   { to: '/review', icon: ClipboardCheck, label: 'Review', badge: true },
   { to: '/jobs/applied', icon: Send, label: 'Applied' },
   { to: '/jobs/top-matches', icon: Star, label: 'Top Matches' },
   { to: '/documents', icon: FileText, label: 'Documents' },
   { to: '/generate', icon: Sparkles, label: 'Generate' },
-  { to: '/#logs', icon: Logs, label: 'Logs' },
-] as const
 
-const JOBS_NAV = [
   { to: '/jobs/skipped', icon: CircleSlash2, label: 'Skipped' },
   { to: '/jobs/cannot-apply', icon: Hand, label: 'Cannot Apply' },
+  { to: '/#logs', icon: Logs, label: 'Logs' },
 ] as const
 
 interface AppSidebarProps {
@@ -60,8 +58,8 @@ function NavItem({
       title={collapsed ? label : undefined}
       className={({ isActive }) =>
         cn(
-          'app-nav-link flex min-h-[43px] items-center rounded-[var(--radius-md)] text-sm transition-colors',
-          collapsed ? 'justify-center px-0' : 'gap-3 px-3',
+          'app-nav-link flex items-center transition-colors',
+          collapsed ? 'justify-center px-0' : 'gap-2.5 px-[18px]',
           selected(isActive)
             ? 'bg-[var(--color-accent-soft)] text-[var(--color-accent)] font-semibold'
             : 'text-[var(--color-text-muted)] hover:bg-[var(--color-surface-2)] hover:text-[var(--color-text)]',
@@ -70,10 +68,10 @@ function NavItem({
     >
       {({ isActive }) => (
         <>
-          <Icon size={16} strokeWidth={1.8} className={selected(isActive) ? 'text-[var(--feature-ink)]' : ''} />
+          <Icon size={15} strokeWidth={1.8} className={selected(isActive) ? 'text-[var(--feature-ink)]' : ''} />
           {!collapsed && <span className="flex-1 truncate">{label}</span>}
           {!collapsed && badge && pendingCount > 0 && (
-            <span className="text-[10px] bg-[var(--color-accent)] text-white rounded-full min-w-[1.125rem] h-[1.125rem] px-1 flex items-center justify-center font-semibold">
+            <span className="text-[10px] bg-[var(--feature-ink)] text-[var(--feature-on-solid)] rounded-[var(--radius-tag)] min-w-[1.125rem] h-[1.125rem] px-1 flex items-center justify-center font-semibold">
               {pendingCount > 9 ? '9+' : pendingCount}
             </span>
           )}
@@ -146,7 +144,7 @@ export function AppSidebar({ collapsed, onToggle, showBrand = true }: AppSidebar
         )}
         style={{ transition: 'width 200ms' }}
       >
-        <div className={cn('flex items-center px-3 gap-1', showBrand ? 'h-[76px]' : 'h-10 justify-end')}>
+        {showBrand && <div className="flex items-center px-3 gap-1 h-[60px]">
           {showBrand && <NavLink to="/" className="flex items-center flex-1 min-w-0 overflow-hidden">
             <JobifaiLogo markSize={28} showWordmark={expanded} className="text-sm" />
           </NavLink>}
@@ -158,10 +156,10 @@ export function AppSidebar({ collapsed, onToggle, showBrand = true }: AppSidebar
           >
             {collapsed ? <ChevronRight size={14} /> : <ChevronLeft size={14} />}
           </button>
-        </div>
+        </div>}
 
-        <nav className="flex-1 px-3 py-2 overflow-y-auto space-y-5">
-          <div className="space-y-0.5">
+        <nav aria-label="Workspace navigation" className="app-nav flex-1 overflow-y-auto">
+          <div className="space-y-1.5">
             {PRIMARY_NAV.filter(item => item.to !== '/review' || review.enabled).map(item => (
               <NavItem
                 key={item.to}
@@ -171,7 +169,7 @@ export function AppSidebar({ collapsed, onToggle, showBrand = true }: AppSidebar
               />
             ))}
             <NavItem
-              to="/settings/application"
+              to="/settings"
               icon={Settings}
               label="Settings"
               collapsed={!expanded}
@@ -179,29 +177,8 @@ export function AppSidebar({ collapsed, onToggle, showBrand = true }: AppSidebar
             />
           </div>
 
-          {expanded && (
-            <div>
-              <p className="px-3 mb-1.5 text-[0.65rem] font-semibold uppercase tracking-widest text-[var(--color-text-dim)]">
-                Jobs
-              </p>
-              <div className="space-y-0.5">
-                {JOBS_NAV.map(item => (
-                  <NavItem key={item.to} {...item} collapsed={false} pendingCount={0} />
-                ))}
-              </div>
-            </div>
-          )}
-
-          {!expanded && (
-            <div className="space-y-0.5 pt-1 border-t border-[var(--color-border-subtle)]">
-              {JOBS_NAV.map(item => (
-                <NavItem key={item.to} {...item} collapsed pendingCount={0} />
-              ))}
-            </div>
-          )}
-
           {isAdmin && (
-            <div>
+            <div className="app-admin-nav">
               {expanded && (
                 <p className="px-3 mb-1.5 text-[0.65rem] font-semibold uppercase tracking-widest text-[var(--color-admin)]">
                   Admin
@@ -212,8 +189,8 @@ export function AppSidebar({ collapsed, onToggle, showBrand = true }: AppSidebar
                 title={!expanded ? 'Admin' : undefined}
                 className={({ isActive }) =>
                   cn(
-                    'flex items-center py-2 rounded-[var(--radius-md)] text-sm transition-colors',
-                    !expanded ? 'justify-center' : 'gap-2.5 pl-2.5 pr-3',
+                    'app-nav-link flex items-center text-xs transition-colors',
+                    !expanded ? 'justify-center' : 'gap-2.5 px-[18px]',
                     isActive
                       ? 'bg-[var(--color-admin-soft)] text-[var(--color-admin)] font-medium'
                       : 'text-[var(--color-text-muted)] hover:bg-[var(--color-surface-2)]',
@@ -247,16 +224,20 @@ export function AppSidebar({ collapsed, onToggle, showBrand = true }: AppSidebar
           </div>
         ) : null}
 
-        <div className="px-3 py-3 border-t border-[var(--color-border)] space-y-2">
+        <div className="app-sidebar-footer">
+          {expanded && <p className="workspace-kicker">YOUR WORKSPACE</p>}
           {expanded && user && (
             <div className="flex items-center gap-2 min-w-0">
-              <div className="w-7 h-7 rounded-full bg-[var(--color-accent-soft)] flex items-center justify-center text-[var(--color-accent)] text-xs font-bold shrink-0">
-                {user.display_name?.[0]?.toUpperCase() ?? user.email[0].toUpperCase()}
-              </div>
+
               <span className="text-xs text-[var(--color-text-muted)] truncate flex-1">{user.display_name || user.email}</span>
             </div>
           )}
+          {expanded && <NavLink to="/settings/plan" className="workspace-text-action">Plans &amp; credits ↗</NavLink>}
           <div className={cn('flex items-center', !expanded ? 'flex-col gap-2' : 'justify-between')}>
+            {!showBrand && <button type="button" onClick={onToggle} title={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+              className="hidden lg:flex items-center justify-center w-8 h-8 text-[var(--color-text-dim)]">
+              {collapsed ? <ChevronRight size={14} /> : <ChevronLeft size={14} />}
+            </button>}
             {showBrand && <button
               type="button"
               onClick={toggle}

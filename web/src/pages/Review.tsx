@@ -50,12 +50,12 @@ export function Review() {
 
   if (pending.length === 0) {
     return (
-      <div className="space-y-6">
+      <div className="workspace-page review-page">
         <PageHeader
           title="Review"
           description="Applications are only submitted after your approval."
         />
-        <div className="rounded-[var(--radius-xl)] border border-[var(--color-border)] bg-[var(--color-surface)] px-6 py-16 text-center space-y-3">
+        <div className="feature-panel px-6 py-12 text-center space-y-3">
           <p className="text-base font-medium text-[var(--color-text)]">You&apos;re all caught up</p>
           <p className="text-sm text-[var(--color-text-dim)] max-w-md mx-auto">
             No applications need review right now. Jobifai will place applications here whenever your approval is required.
@@ -72,7 +72,7 @@ export function Review() {
   const review = pending[safeIndex]
 
   return (
-    <div className="space-y-6">
+    <div className="workspace-page review-page">
       <PageHeader
         title="Review"
         description="Applications are only submitted after your approval."
@@ -83,7 +83,7 @@ export function Review() {
         }
       />
 
-      <div className="flex items-center justify-between gap-2 max-w-[1024px] mx-auto">
+      <div className="flex items-center justify-between gap-2">
         <Button
           variant="ghost"
           size="sm"
@@ -108,7 +108,7 @@ export function Review() {
       </div>
 
       {(prepare.isError || approve.isError || reject.isError) && (
-        <p className="max-w-[1024px] mx-auto text-sm text-[var(--color-danger)]" role="alert">
+        <p className="text-sm text-[var(--color-danger)]" role="alert">
           {(prepare.error as Error | undefined)?.message
             ?? (approve.error as Error | undefined)?.message
             ?? (reject.error as Error | undefined)?.message

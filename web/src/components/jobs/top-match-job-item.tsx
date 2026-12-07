@@ -35,12 +35,12 @@ export function TopMatchJobItem({
 
   return (
     <div className={cn(
-      'border-b border-[var(--color-border-subtle)] last:border-0',
+      'workspace-job-row border-b border-[var(--color-border-subtle)] last:border-0',
       isDoubtful && !open && 'bg-[var(--color-warn-soft)]/25',
     )}>
       <div className="px-4 py-4">
-        <div className="grid grid-cols-[2.5rem_minmax(0,1fr)_auto] items-start gap-3">
-          <span aria-hidden="true" className="flex h-10 w-10 items-center justify-center rounded-[var(--radius-md)] border border-[var(--color-border)] bg-[var(--color-surface-2)] text-sm font-bold text-[var(--color-text-muted)]">
+        <div className="workspace-job-summary grid grid-cols-[2.5rem_minmax(0,1fr)_auto] items-start gap-3">
+          <span aria-hidden="true" className="workspace-employer flex h-10 w-10 items-center justify-center rounded-[var(--radius-md)] border border-[var(--color-border)] bg-[var(--color-surface-2)] text-sm font-bold text-[var(--color-text-muted)]">
             {(job.company || '?').trim().charAt(0).toUpperCase()}
           </span>
           <div className="min-w-0 flex-1">

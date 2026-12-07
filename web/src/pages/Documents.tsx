@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
+import { useLocation } from 'react-router-dom'
 import { AlertTriangle, FileText, Loader2, Star, Trash2 } from 'lucide-react'
 import {
   documentsApi,
@@ -29,6 +30,7 @@ function actionError(e: unknown): string {
 
 export function Documents() {
   const qc = useQueryClient()
+  const { hash } = useLocation()
   const { aiDisabled } = useQuota()
   const { data, isLoading, error } = useQuery({
     queryKey: ['documents'],
@@ -154,11 +156,14 @@ export function Documents() {
   }
 
   const documents: UserDocument[] = data?.documents ?? []
+  useEffect(() => {
+    if (hash.startsWith('#document-') && data) document.getElementById(hash.slice(1))?.scrollIntoView({ block: 'start' })
+  }, [hash, data])
   const defaults = data?.defaults
   const outdated = defaults?.resume_outdated || defaults?.cover_outdated
 
   return (
-    <div className="max-w-3xl mx-auto px-4 pb-24 space-y-6">
+    <div className="workspace-page documents-page">
       <PageHeader
         title="Documents"
         description="Saved resume and cover letter versions. Choose defaults explicitly — uploaded originals can serve as your default resume until you generate a new one."
@@ -180,8 +185,9 @@ export function Documents() {
         <p className="text-sm text-[var(--color-danger)]" role="alert">{actionErr}</p>
       )}
 
-      <section className="rounded-[var(--radius-lg)] border border-[var(--color-border)] p-4 space-y-3">
-        <h2 className="font-semibold flex items-center gap-2"><FileText size={18} /> Create</h2>
+      <div className="documents-workspace">
+      <section className="feature-panel document-create" data-tone="rose" aria-labelledby="create-documents-heading">
+        <div className="workspace-panel-head"><h2 id="create-documents-heading">Create a document</h2><FileText size={16} /></div>
         {styles.length > 0 && (
           <label className="block text-sm">
             <span className="text-[var(--color-text-dim)]">Style</span>
@@ -234,8 +240,9 @@ export function Documents() {
         </div>
       </section>
 
+      <div className="documents-library">
       {editingResume && (
-        <section className="rounded-[var(--radius-lg)] border border-[var(--color-accent)]/30 p-4 space-y-3">
+        <section className="feature-panel document-editor p-4 space-y-3">
           <h3 className="font-medium">Edit content — saves as a new version</h3>
           <ResumeVersionEditor
             key={editingResume.versionId}
@@ -250,7 +257,7 @@ export function Documents() {
       )}
 
       {editingCover && (
-        <section className="rounded-[var(--radius-lg)] border border-[var(--color-accent)]/30 p-4 space-y-3">
+        <section className="feature-panel document-editor p-4 space-y-3">
           <h3 className="font-medium">New cover version</h3>
           <textarea
             className={inputClassName + ' min-h-[160px]'}
@@ -334,6 +341,8 @@ export function Documents() {
         </DialogContent>
       </DialogRoot>
 
+      </div>
+      </div>
     </div>
   )
 }
@@ -366,8 +375,8 @@ function DocumentCard({
     doc.kind === 'resume' || doc.kind === 'original_upload' ? 'resume' : null
 
   return (
-    <section className="rounded-[var(--radius-lg)] border border-[var(--color-border)] p-4 space-y-2">
-      <div className="flex items-start justify-between gap-3"><h3 className="font-medium">{doc.title} <span className="text-[var(--color-text-dim)] text-sm">({doc.kind.replace(/_/g, ' ')})</span></h3>
+    <section id={"document-" + doc.id} className="feature-panel document-library-card" data-surface="plain">
+      <div className="workspace-panel-head document-title"><h3>{doc.title} <span className="text-[var(--color-text-dim)] text-sm">({doc.kind.replace(/_/g, ' ')})</span></h3>
         <Button size="sm" variant="ghost" aria-label={`Delete ${doc.title || 'document'}`} title="Delete document"
           disabled={deleting} onClick={onDelete} className="text-[var(--color-danger)] shrink-0">
           <Trash2 size={16} />
@@ -379,7 +388,7 @@ function DocumentCard({
             (defaultKind === 'resume' && defaults?.resume_version_id === v.id) ||
             (defaultKind === 'cover_letter' && defaults?.cover_letter_version_id === v.id)
           return (
-            <li key={v.id} className="flex flex-wrap items-center gap-2 border-t border-[var(--color-border)] pt-2">
+            <li key={v.id} className="document-version-row">
               <span>v{v.version_number} · {v.source}{v.market ? ` · ${v.market}` : ''}</span>
               {isDefault && <Star size={14} className="text-[var(--color-accent)] fill-[var(--color-accent)]" />}
               {v.content_kind === 'original_file_ref' && (
