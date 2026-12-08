@@ -31,11 +31,69 @@ vi.mock('../state/generationStore', () => ({
 beforeEach(() => {
   vi.clearAllMocks()
   localStorage.clear()
+  sessionStorage.clear()
   vi.mocked(botApi.currentApplyTask).mockResolvedValue({ task: null })
   vi.mocked(settingsApi.resume.get).mockResolvedValue({})
 })
 
 describe('AI Apply retries and background work', () => {
+  it('shows background application activity without switching away from Resume', async () => {
+    vi.mocked(botApi.currentApplyTask).mockResolvedValue({ task: { id: 'background-task', url: 'https://www.seek.com.au/job/12345678', market: '', force: false, state: 'running', started_at: '' } })
+    renderGenerate('resume')
+    await waitFor(() => expect(screen.getByRole('button', { name: 'AI Apply' })).toHaveAttribute('title', 'AI Apply is running'))
+    expect(screen.getByRole('button', { name: 'Resume' })).toHaveAttribute('aria-pressed', 'true')
+    expect(botApi.startApplyTask).not.toHaveBeenCalled()
+  })
+  it('restores a running server flow when no local draft exists without starting it again', async () => {
+    const url = 'https://www.seek.com.au/job/12345678'
+    vi.mocked(botApi.currentApplyTask).mockResolvedValue({ task: { id: 'running-task', url, market: '', force: false, state: 'running', started_at: '' } })
+    renderGenerate('apply')
+    const input = screen.getByPlaceholderText('https://linkedin.com/jobs/view/… or https://seek.com.au/job/…')
+    await waitFor(() => expect(input).toHaveValue(url))
+    expect(input).toBeDisabled()
+    expect(screen.getByText('AI Apply is running')).toBeInTheDocument()
+    expect(botApi.startApplyTask).not.toHaveBeenCalled()
+  })
+  it('keeps a cleared URL and dismissed historical result cleared across navigation', async () => {
+    const user = userEvent.setup()
+    const url = 'https://au.seek.com/job/95969588'
+    localStorage.setItem('jobifai:ai-apply:test-user', JSON.stringify({ url }))
+    vi.mocked(botApi.currentApplyTask).mockResolvedValue({ task: { id: 'old-task', url, market: '', force: false, state: 'succeeded', started_at: '', response: { status: 'score_warning', reasoning: 'Historical result', score: 5 } } })
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(<QueryClientProvider client={qc}><MemoryRouter initialEntries={['/generate?tab=apply']}>
+      <Link to="/elsewhere">Leave Generate</Link>
+      <Routes><Route path="/generate" element={<Generate />} /><Route path="/elsewhere" element={<Link to="/generate">Return to Generate</Link>} /></Routes>
+    </MemoryRouter></QueryClientProvider>)
+    await screen.findByText('Historical result')
+    const input = screen.getByPlaceholderText('https://linkedin.com/jobs/view/… or https://seek.com.au/job/…')
+    await user.clear(input)
+    await qc.invalidateQueries({ queryKey: ['ai-apply-task', 'test-user'] })
+    expect(input).toHaveValue('')
+    expect(screen.queryByText('Historical result')).not.toBeInTheDocument()
+    await user.click(screen.getByText('Leave Generate'))
+    await user.click(screen.getByText('Return to Generate'))
+    expect(screen.getByPlaceholderText('https://linkedin.com/jobs/view/… or https://seek.com.au/job/…')).toHaveValue('')
+    expect(screen.queryByText('Historical result')).not.toBeInTheDocument()
+    expect(botApi.startApplyTask).not.toHaveBeenCalled()
+  })
+
+  it('remembers the selected tab independently of an old AI Apply draft', async () => {
+    const user = userEvent.setup()
+    localStorage.setItem('jobifai:ai-apply:test-user', JSON.stringify({ url: 'https://www.seek.com.au/job/12345678' }))
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(<QueryClientProvider client={qc}><MemoryRouter initialEntries={['/generate?tab=resume']}>
+      <Link to="/elsewhere">Leave Generate</Link>
+      <Routes><Route path="/generate" element={<Generate />} /><Route path="/elsewhere" element={<Link to="/generate">Return to Generate</Link>} /></Routes>
+    </MemoryRouter></QueryClientProvider>)
+    for (const tab of ['Resume', 'Cover Letter', 'Questions', 'Job Fit']) {
+      await user.click(screen.getByRole('button', { name: tab }))
+      await user.click(screen.getByText('Leave Generate'))
+      await user.click(screen.getByText('Return to Generate'))
+      expect(screen.getByRole('button', { name: tab })).toHaveAttribute('aria-pressed', 'true')
+    }
+    expect(botApi.startApplyTask).not.toHaveBeenCalled()
+  })
+
   it.each(['https://au.seek.com/job/95969588', 'https://www.linkedin.com/jobs/view/4494759546/'])('opens the correct AI Apply URL for %s', async url => {
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
     render(<QueryClientProvider client={qc}><MemoryRouter initialEntries={['/generate?' + new URLSearchParams({ tab: 'apply', url })]}>

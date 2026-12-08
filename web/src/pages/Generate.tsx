@@ -23,6 +23,7 @@ import { CopyProfileLinks } from '../components/profile/CopyProfileLinks'
 import { roleGenerationStore, useRoleGenerationState, type RoleDocumentKind } from '../state/roleGenerationStore'
 import { RoleAttachmentStatus, RoleGenerationContext } from '../components/generation/RoleGenerationContext'
 import { DocumentCreation } from '../components/documents/DocumentCreation'
+import { isGenerateTab, lastGenerateTab, rememberGenerateTab } from '../state/generateNavigation'
 
 type Tab = GenTab | 'apply'
 
@@ -68,6 +69,11 @@ const EMPTY_ROLE_FORM = { jobUrl: '', jobDesc: '', market: '', promptHint: '', l
 
 export function Generate() {
   const [params] = useSearchParams()
+  const { user } = useAuth()
+  const requestedTab = params.get('tab')
+  useEffect(() => {
+    if (isGenerateTab(requestedTab)) rememberGenerateTab(user?.id, requestedTab)
+  }, [requestedTab, user?.id])
   if (params.get('source') === 'documents') return <DocumentCreation flowId={params.get('flow') || ''} kind={params.get('tab') === 'cover' ? 'cover_letter' : 'resume'} />
   return <GenerateTools />
 }
@@ -83,11 +89,7 @@ function GenerateTools() {
   const [tab, setTab] = useState<Tab>(() => {
     const urlTab = searchParams.get('tab') as Tab | null
     if (urlTab && TABS.some(t => t.key === urlTab)) return urlTab
-    try {
-      const saved = JSON.parse(localStorage.getItem(applyStorageKey) ?? 'null') as { url?: string; response?: ApplyURLResponse } | null
-      if (saved?.url || saved?.response) return 'apply'
-    } catch { /* ignore */ }
-    return 'evaluate'
+    return lastGenerateTab(user?.id)
   })
 
   const state = useGenerationState()
@@ -160,18 +162,24 @@ function GenerateTools() {
     }
   }, [qc, roleReady, roleState.attachment, roleState.versionId])
   const [applyError, setApplyError] = useState<string | null>(null)
+  const [savedApplyDraft] = useState(() => {
+    try { return JSON.parse(localStorage.getItem(applyStorageKey) ?? 'null') as { url?: string; response?: ApplyURLResponse; dismissedTaskId?: string; draftEdited?: boolean } | null } catch { return null }
+  })
+  const applyDraftEdited = useRef((savedApplyDraft?.draftEdited !== false && typeof savedApplyDraft?.url === 'string') || !!searchParams.get('url'))
+  const dismissedApplyTask = useRef(savedApplyDraft?.dismissedTaskId ?? '')
+  const freshApplyLink = useRef(!!searchParams.get('url'))
   const [applyUrl, setApplyUrl] = useState<string>(() => {
     if (searchParams.get('url')) return searchParams.get('url')!
-    try { return (JSON.parse(localStorage.getItem(applyStorageKey) ?? 'null') as { url: string } | null)?.url ?? '' } catch { return '' }
+    return typeof savedApplyDraft?.url === 'string' ? savedApplyDraft.url : ''
   })
   const [applyResponse, setApplyResponse] = useState<ApplyURLResponse | null>(() => {
-    try { return (JSON.parse(localStorage.getItem(applyStorageKey) ?? 'null') as { response: ApplyURLResponse } | null)?.response ?? null } catch { return null }
+    return savedApplyDraft?.response ?? null
   })
   const applyTaskKey = ['ai-apply-task', user?.id]
   const { data: applyTaskData, isPending: applyTaskPending, isError: applyTaskUnavailable, refetch: refreshApplyTask } = useQuery({
     queryKey: applyTaskKey,
     queryFn: botApi.currentApplyTask,
-    enabled: !!user && tab === 'apply',
+    enabled: !!user,
     refetchInterval: query => query.state.data?.task?.state === 'running' ? 2000 : false,
     refetchOnWindowFocus: true,
   })
@@ -183,19 +191,31 @@ function GenerateTools() {
     if (urlTab && TABS.some(t => t.key === urlTab)) setTab(urlTab)
     const incomingUrl = searchParams.get('url')
     if (incomingUrl) {
+      applyDraftEdited.current = true
+      freshApplyLink.current = true
       setApplyUrl(incomingUrl)
       setApplyResponse(null)
       setApplyError(null)
+      const next = new URLSearchParams(searchParams)
+      next.delete('url')
+      setSearchParams(next, { replace: true })
     }
-  }, [searchParams])
+  }, [searchParams, setSearchParams])
   useEffect(() => {
     if (!applyTask) return
     if (restoredApplyRoleTask.current !== applyTask.id) {
       restoredApplyRoleTask.current = applyTask.id
       setApplyRoleId(applyTask.target_role_id ?? '')
     }
-    if (!applyUrl && !searchParams.get('url')) setApplyUrl(applyTask.url)
-    if (applyTask.url === applyUrl || !applyUrl) {
+    if (freshApplyLink.current && applyTask.state !== 'running') {
+      dismissedApplyTask.current = applyTask.id
+      freshApplyLink.current = false
+    }
+    if (applyTask.state === 'running' && !applyDraftEdited.current && !searchParams.get('url')) {
+      applyDraftEdited.current = true
+      setApplyUrl(applyTask.url)
+    }
+    if (dismissedApplyTask.current !== applyTask.id && applyTask.url === applyUrl.trim()) {
       setApplyResponse(applyTask.response ?? null)
       setApplyError(applyTask.error ?? null)
     }
@@ -208,11 +228,8 @@ function GenerateTools() {
     }
   }, [applyTask?.id, applyTask?.state, qc])
   useEffect(() => {
-    if (applyResponse || applyUrl) {
-      localStorage.setItem(applyStorageKey, JSON.stringify({ response: applyResponse, url: applyUrl }))
-    } else {
-      localStorage.removeItem(applyStorageKey)
-    }
+    // An explicit empty draft must survive navigation, just like a populated one.
+    try { localStorage.setItem(applyStorageKey, JSON.stringify({ response: applyResponse, url: applyUrl, draftEdited: applyDraftEdited.current, dismissedTaskId: dismissedApplyTask.current })) } catch { /* Live work remains available from the server. */ }
   }, [applyResponse, applyUrl, applyStorageKey])
 
   const { data: markets = [] } = useQuery({ queryKey: ['markets'], queryFn: settingsApi.markets.list })
@@ -233,6 +250,7 @@ function GenerateTools() {
   function changeTab(next: Tab) {
     if (next === tab) return
     setTab(next)
+    rememberGenerateTab(user?.id, next)
     setSearchParams({ tab: next })
   }
 
@@ -247,6 +265,7 @@ function GenerateTools() {
   async function runApply(force = false) {
     if (applyLoading) return
     setApplyStarting(true)
+    freshApplyLink.current = false
     setApplyError(null)
     if (!force) setApplyResponse(null)
     const fingerprint = JSON.stringify([applyUrl, f.market, force, applyRoleId])
@@ -401,10 +420,10 @@ function GenerateTools() {
       <div className="overflow-x-auto -mx-1 px-1 pb-1">
         <div className="workspace-segmented generation-tabs" role="group" aria-label="Generate tools">
           {TABS.map(t => (
-            <button key={t.key} type="button" aria-pressed={tab === t.key} onClick={() => changeTab(t.key)}
-              className={cn('py-2 px-3 rounded-[var(--radius-md)] text-sm font-medium transition-all whitespace-nowrap min-h-[44px] sm:min-h-0',
+            <button key={t.key} type="button" aria-pressed={tab === t.key} onClick={() => changeTab(t.key)} title={t.key === 'apply' && applyLoading ? 'AI Apply is running' : undefined}
+              className={cn('inline-flex items-center gap-1.5 py-2 px-3 rounded-[var(--radius-md)] text-sm font-medium transition-all whitespace-nowrap min-h-[44px] sm:min-h-0',
                 tab === t.key ? TAB_ACTIVE : TAB_IDLE)}
-            >{t.label}</button>
+            >{t.label}{t.key === 'apply' && applyLoading && <Loader2 size={13} aria-hidden className="animate-spin" />}</button>
           ))}
         </div>
       </div>
@@ -605,6 +624,8 @@ function GenerateTools() {
               Job Posting URL <span className="text-red-400">*</span>
             </p>
             <input value={applyUrl} onChange={e => {
+              applyDraftEdited.current = true
+              dismissedApplyTask.current = applyTask?.id ?? ''
               setApplyUrl(e.target.value)
               setApplyResponse(null)
               setApplyError(null)

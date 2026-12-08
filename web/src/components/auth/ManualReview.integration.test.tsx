@@ -80,7 +80,7 @@ it('hides Review while loading and redirects a disabled direct route without fet
   expect(screen.queryByText(/need review/)).not.toBeInTheDocument()
   expect(screen.queryByRole('button', { name: 'Pause' })).not.toBeInTheDocument()
   expect(screen.getByRole('button', { name: 'Stop automation' })).toBeEnabled()
-  for (const name of ['Applied', 'Skipped', 'Cannot Apply', 'Top Matches', 'View library', 'Review answers']) {
+  for (const name of ['Applied', 'Skipped', 'Cannot Apply', 'Top Matches', 'Documents', 'Review answers']) {
     expect(screen.getAllByRole('link', { name: new RegExp(name) }).length).toBeGreaterThan(0)
   }
   expect(botApi.reviewPending).not.toHaveBeenCalled()

@@ -17,7 +17,7 @@ test('off hides desktop review, gates the route and preserves independent lists'
   await expect(page.getByRole('button', { name: 'Pause', exact: true })).toHaveCount(0)
   await expect(page.getByRole('heading', { name: 'Ready for your review' })).toHaveCount(0)
   await expect(page.locator('a[href="/review"]')).toHaveCount(0)
-  await expect(page.getByRole('link', { name: 'View library →' })).toBeVisible()
+  await expect(page.locator('aside').getByRole('link', { name: 'Documents', exact: true })).toBeVisible()
   for (const name of ['Applied', 'Skipped', 'Cannot Apply', 'Top Matches']) {
     await expect(page.locator('aside').getByRole('link', { name, exact: true })).toBeVisible()
   }

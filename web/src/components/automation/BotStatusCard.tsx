@@ -168,7 +168,7 @@ export function BotStatusCard(props: BotStatusCardProps) {
         <DailyProgress count={todayCount} limit={dailyLimit} />
         <div className="automation-links">
           <Link className="workspace-text-action" to="/settings/application#daily-applications">Change limit</Link>
-          {onViewLogs && <button type="button" className="workspace-text-action" onClick={onViewLogs}>View logs</button>}
+          {onViewLogs && <button type="button" className="workspace-text-action" aria-controls="logs" onClick={onViewLogs}>View logs</button>}
         </div>
       </div>
       {(state === 'running' || (state === 'idle' && setupReady)) && <p className="automation-credit-note">

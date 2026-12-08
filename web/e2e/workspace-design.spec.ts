@@ -43,19 +43,18 @@ test('the real workspace retains the approved preview geometry with review on an
     await persistManualReview(request, user, enabled)
     await page.goto('/')
     await expect(page.locator('.dashboard-overview')).toHaveAttribute('data-review', String(enabled))
-    await expect(page.getByRole('link', { name: 'View Operations resume' })).toBeVisible()
-    await expect(page.locator('.workspace-document-row')).toHaveCount(2)
+    await expect(page.locator('.dashboard-documents')).toHaveCount(0)
     await expect(page.locator('.dashboard-matches tbody tr')).toHaveCount(1)
     const actual = await page.evaluate(() => {
       const box = (selector: string) => document.querySelector(selector)!.getBoundingClientRect()
-      const search = box('.automation-panel'), overview = box('.dashboard-overview'), matches = box('.dashboard-matches'), docs = box('.dashboard-documents'), logs = box('.dashboard-logs')
+      const search = box('.automation-panel'), overview = box('.dashboard-overview'), matches = box('.dashboard-matches'), logs = box('.dashboard-logs')
       const nav = getComputedStyle(document.querySelector('.app-nav-link')!)
       const panel = getComputedStyle(document.querySelector('.automation-panel')!)
       return {
         sidebarWidth: box('.app-sidebar').width, navFont: nav.fontFamily, navSize: nav.fontSize,
         panelRadius: panel.borderRadius, panelBackground: panel.backgroundImage,
         logWidth: logs.width, beside: logs.left >= search.right, topAligned: Math.abs(logs.top - search.top) < 1,
-        gaps: [overview.top - search.bottom, matches.top - overview.bottom, docs.top - matches.bottom],
+        gaps: [overview.top - search.bottom, matches.top - overview.bottom],
       }
     })
     expect(actual.sidebarWidth).toBe(approved.sidebar.width)
@@ -65,6 +64,11 @@ test('the real workspace retains the approved preview geometry with review on an
     expect(actual.panelBackground).toBe(approved.search.background)
     expect(actual.logWidth).toBe(approved.logs.width)
     expect(actual.beside && actual.topAligned).toBe(true)
+    await expect.poll(async () => page.evaluate(() => {
+      const logs = document.querySelector('.dashboard-logs')!.getBoundingClientRect()
+      const matches = document.querySelector('.dashboard-matches')!.getBoundingClientRect()
+      return Math.abs(logs.bottom - matches.bottom)
+    })).toBeLessThan(1)
     for (const gap of actual.gaps) expect(gap).toBeCloseTo(18, 0)
     if (enabled) {
       const review = await page.locator('.dashboard-review').boundingBox()
@@ -77,7 +81,7 @@ test('the real workspace retains the approved preview geometry with review on an
     await page.screenshot({ path: testInfo.outputPath('dashboard-review-' + enabled + '.png'), fullPage: true })
   }
 
-  await page.getByRole('link', { name: 'View Operations resume' }).click()
+  await page.goto('/documents#document-doc1')
   await expect(page).toHaveURL('/documents#document-doc1')
   await expect(page.locator('#document-doc1')).toBeInViewport()
   await expect(page.getByRole('button', { name: 'Preview PDF' })).toHaveCount(2)
