@@ -99,3 +99,38 @@ func TestBrowserReaderDoesNotPressBusyDisclosureOrInterpretLoadingCopy(t *testin
 	require.Zero(t, state.Value.Get("clicks").Int())
 	require.False(t, state.Value.Get("applied").Bool())
 }
+
+func TestBrowserReaderWaitsForDelayedNativeDescriptionWithinExistingBudget(t *testing.T) {
+	for _, platform := range []string{"linkedin", "seek"} {
+		t.Run(platform, func(t *testing.T) {
+			browser := readerFixtureBrowser(t)
+			target := fixtureTarget()
+			copy := strings.TrimSpace(fixtureText())
+			html := fixtureHTML(`<section id="late" data-testid="job-description" aria-busy="true">Loading current description</section><button onclick="window.unexpectedApply=true">Apply</button>`)
+			if platform == "seek" {
+				target.Platform, target.URL = "seek", "https://au.seek.com/job/123"
+				html = `<header data-automation="signed-in-nav">Signed in</header><main data-job-id="123"><h1 data-automation="job-detail-title">Engineer</h1><a data-automation="advertiser-name">Acme</a><section id="late" data-automation="jobAdDetails" aria-busy="true">Loading current description</section><button onclick="window.unexpectedApply=true">Apply</button></main>`
+			}
+			html += fmt.Sprintf(`<script>setTimeout(()=>{const copy=document.getElementById('late');copy.textContent=%q;copy.removeAttribute('aria-busy')},6000)</script>`, copy)
+			page, raw := readerFixture(t, browser, target, html)
+			limits := DefaultLimits()
+			limits.MaxRecoveryActions = 4
+			models := 0
+			reader := NewReader(nil, func(context.Context) (Config, error) {
+				return Config{Recovery: ModeOn, Limits: limits}, nil
+			}, func(context.Context, Limits) (Model, error) {
+				models++
+				return nil, fmt.Errorf("native hydration must settle without interpreting partial copy")
+			})
+			result, err := reader.Read(t.Context(), page, target)
+			require.NoError(t, err)
+			require.Equal(t, SourceRecovery, result.Source)
+			require.Equal(t, copy, result.Description)
+			require.LessOrEqual(t, result.Metrics.RecoveryActions, 4)
+			require.Zero(t, models)
+			state, err := raw.Eval(`()=>window.unexpectedApply===true`)
+			require.NoError(t, err)
+			require.False(t, state.Value.Bool())
+		})
+	}
+}

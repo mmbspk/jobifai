@@ -7,6 +7,7 @@ import (
 
 	"github.com/user/jobifai/internal/llm"
 	"github.com/user/jobifai/internal/quota"
+	"github.com/user/jobifai/internal/recovery"
 )
 
 // Keep the underlying failure available to classification without placing a
@@ -23,7 +24,7 @@ func (e *groundedVerificationError) malformed() bool {
 }
 
 func (e *groundedVerificationError) limited() bool {
-	return errors.Is(e.cause, quota.ErrExceeded) || errors.Is(e.cause, ErrLLMLimitExceeded)
+	return errors.Is(e.cause, quota.ErrExceeded) || errors.Is(e.cause, ErrLLMLimitExceeded) || recovery.ErrorCode(e.cause) == recovery.BudgetExceeded
 }
 
 func (e *groundedVerificationError) Error() string {

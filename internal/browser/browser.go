@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -45,6 +46,7 @@ type Session struct {
 	UserID    string
 	Browser   *rod.Browser
 	CreatedAt time.Time
+	capturing bool
 }
 
 // Manager keeps track of open browser sessions (one per API call).
@@ -288,12 +290,24 @@ func (m *Manager) Launch(userID, platform, profilePath string, useProfile bool, 
 	return sess.ID, nil
 }
 
-// CaptureCookies extracts all cookies from the open browser associated with
-// sessionID, closes that browser, and returns the JSON-encoded cookies.
+// CaptureCookies extracts all cookies and closes the browser only on success.
 // Returns ErrSessionOwnership if the session belongs to a different user.
 // Returns ErrNotLoggedIn if the page still looks logged out — callers must
 // finish login before saving, otherwise a dead session would be persisted.
 func (m *Manager) CaptureCookies(ctx context.Context, userID, sessionID string) ([]byte, error) {
+	return m.captureCookies(ctx, userID, sessionID, nil)
+}
+
+// CaptureCookiesWithCommit retains the pending browser until durable storage
+// succeeds. Failed probes and persistence failures remain retryable in place.
+func (m *Manager) CaptureCookiesWithCommit(ctx context.Context, userID, sessionID string, commit func([]byte) error) ([]byte, error) {
+	if commit == nil {
+		return nil, fmt.Errorf("browser: session persistence callback is required")
+	}
+	return m.captureCookies(ctx, userID, sessionID, commit)
+}
+
+func (m *Manager) captureCookies(ctx context.Context, userID, sessionID string, commit func([]byte) error) ([]byte, error) {
 	m.mu.Lock()
 	sess, ok := m.sessions[sessionID]
 	if !ok {
@@ -304,56 +318,47 @@ func (m *Manager) CaptureCookies(ctx context.Context, userID, sessionID string) 
 		m.mu.Unlock()
 		return nil, ErrSessionOwnership
 	}
-	delete(m.sessions, sessionID)
+	if sess.capturing {
+		m.mu.Unlock()
+		return nil, fmt.Errorf("browser: session save is already in progress")
+	}
+	sess.capturing = true
 	m.mu.Unlock()
 
+	committed := false
 	defer func() {
-		// Best-effort close; ignore errors
-		_ = sess.Browser.Close()
+		m.mu.Lock()
+		if m.sessions[sessionID] == sess {
+			sess.capturing = false
+		}
+		m.mu.Unlock()
+		if committed && sess.Browser != nil {
+			_ = sess.Browser.Close()
+		}
 	}()
 
-	pages, err := sess.Browser.Pages()
-	if err != nil || len(pages) == 0 {
+	if sess.Browser == nil {
+		return nil, fmt.Errorf("browser: no browser connection")
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	pages, err := sess.Browser.Context(ctx).Timeout(5 * time.Second).Pages()
+	if err != nil {
+		return nil, fmt.Errorf("browser: list open pages: %w", err)
+	}
+	if len(pages) == 0 {
 		return nil, fmt.Errorf("browser: no pages open")
 	}
-	page := pages[0]
-
-	// Prefer a page on the platform host that is not a login URL.
-	for _, p := range pages {
-		info, ierr := p.Info()
-		if ierr != nil || !platformHostMatch(sess.Platform, info.URL) {
-			continue
-		}
-		page = p
-		u := strings.ToLower(info.URL)
-		if sess.Platform == "seek" && (strings.Contains(u, "login.seek.com") || strings.Contains(u, "/oauth/login")) {
-			continue
-		}
-		if sess.Platform == "linkedin" && (strings.Contains(u, "/login") || strings.Contains(u, "/checkpoint")) {
-			continue
-		}
-		break
-	}
-
-	_ = page.Timeout(5 * time.Second).WaitStable(500 * time.Millisecond)
-	if sess.Platform == "seek" {
-		if err := CheckSeekBrowser(page); err != nil {
-			return nil, err
-		}
-	}
-	state, stateErr := PageLoginState(page, sess.Platform)
-	// Only block when we positively see a logged-out UI. Seek's DOM often
-	// returns "unknown" even when signed in (selectors drift); requiring "yes"
-	// broke Save session for valid logins.
-	if stateErr == nil && state == LoginStateNo {
-		return nil, fmt.Errorf("%w: finish logging in to %s in the browser window, then save again",
-			ErrNotLoggedIn, sess.Platform)
+	page, err := selectSessionCapturePage(ctx, pages, sess.Platform)
+	if err != nil {
+		return nil, err
 	}
 
 	// NetworkGetAllCookies returns every cookie in the browser regardless of domain,
 	// including subdomains (id.seek.com, api.seek.com, etc.) that page.Cookies(nil)
 	// would miss since that only returns cookies matching the current page URL.
-	result, err := proto.NetworkGetAllCookies{}.Call(page)
+	result, err := proto.NetworkGetAllCookies{}.Call(page.Timeout(5 * time.Second))
 	if err != nil {
 		return nil, fmt.Errorf("browser: get all cookies: %w", err)
 	}
@@ -379,7 +384,104 @@ func (m *Manager) CaptureCookies(ctx context.Context, userID, sessionID string) 
 	if sess.Platform == "seek" && !hasSeekHostCookie(out) {
 		return nil, fmt.Errorf("%w: no Seek cookies found — finish signing in, then save again", ErrNotLoggedIn)
 	}
-	return MarshalCookies(out)
+	encoded, err := MarshalCookies(out)
+	if err != nil {
+		return nil, err
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	m.mu.Lock()
+	if m.sessions[sessionID] != sess {
+		m.mu.Unlock()
+		return nil, ErrNotFound
+	}
+	if commit != nil {
+		if err := commit(encoded); err != nil {
+			m.mu.Unlock()
+			return nil, err
+		}
+	}
+	delete(m.sessions, sessionID)
+	m.mu.Unlock()
+	committed = true
+	return encoded, nil
+}
+
+func selectSessionCapturePage(ctx context.Context, pages []*rod.Page, platform string) (*rod.Page, error) {
+	var unknown *rod.Page
+	var probeErr error
+	for i := len(pages) - 1; i >= 0; i-- {
+		// Probe deadlines are local to each operation. Keep the candidate on the
+		// request context so recovery gets its own budget and a retained unknown
+		// layout does not expire while other tabs are inspected.
+		page := pages[i].Context(ctx)
+		info, err := page.Timeout(5 * time.Second).Info()
+		if err != nil || !platformHostMatch(platform, info.URL) {
+			continue
+		}
+		u := strings.ToLower(info.URL)
+		if platform == "seek" && (strings.Contains(u, "login.seek.com") || strings.Contains(u, "/oauth/login")) || platform == "linkedin" && (strings.Contains(u, "/login") || strings.Contains(u, "/checkpoint")) {
+			continue
+		}
+		if platform == "seek" {
+			target, err := sessionSeekRecoveryTarget(info.URL)
+			if err != nil {
+				probeErr = err
+				continue
+			}
+			if err := RecoverSeekBrowserUpgrade(page, target); err != nil {
+				probeErr = err
+				continue
+			}
+		}
+		state, err := PageLoginState(page.Timeout(5*time.Second), platform)
+		if err != nil {
+			probeErr = err
+			continue
+		}
+		saveSessionProbeDiagnostic(page, platform, state)
+		if state == LoginStateYes {
+			return page, nil
+		}
+		if state == LoginStateUnknown && unknown == nil {
+			unknown = page
+		}
+	}
+	// Manual saving retains the established unknown-layout fallback. A stale
+	// guest tab must not override another current signed-in platform tab.
+	if unknown != nil {
+		return unknown, nil
+	}
+	if probeErr != nil {
+		return nil, probeErr
+	}
+	return nil, fmt.Errorf("%w: finish logging in to %s in the browser window, then save again", ErrNotLoggedIn, platform)
+}
+
+func sessionSeekRecoveryTarget(raw string) (string, error) {
+	u, err := url.Parse(raw)
+	if err != nil || seekIssuer(u) == "" {
+		return "", ErrSeekBrowserUnsupported
+	}
+	if !isSeekBrowserUpgrade(raw) {
+		return raw, nil
+	}
+	if next := u.Query().Get("continue"); next != "" {
+		parsed, err := url.Parse(next)
+		if err != nil {
+			return "", ErrSeekBrowserUnsupported
+		}
+		target := u.ResolveReference(parsed)
+		if seekIssuer(target) != seekIssuer(u) || isSeekBrowserUpgrade(target.String()) {
+			return "", ErrSeekBrowserUnsupported
+		}
+		return target.String(), nil
+	}
+	// A notice without a continuation has no previous listing authority.
+	// Return only to that same issuer's home page for manual authentication.
+	u.Path, u.RawPath, u.RawQuery, u.Fragment = "/", "", "", ""
+	return u.String(), nil
 }
 
 // LoginState is the result of probing whether a platform page looks authenticated.
@@ -430,16 +532,25 @@ func loginStateScript(platform string) string {
 		return `() => {
 			const u = (location.href || '').toLowerCase();
 			if (u.includes('login.seek.com') || u.includes('/oauth/login') || /\/sign-?in\b/.test(u)) return 'no';
-			const q = (s) => document.querySelector(s);
-			if (q('[data-automation="sign out"], [data-automation="sign-out"], [data-automation="account name"], [data-automation="mobile-profile-avatar-wrapper"]')) return 'yes';
-			if (q('[data-automation="account-nav"], [data-automation="signed-in-nav"], [aria-label="My account"]')) return 'yes';
-			if (q('a[href="/dashboard"], [data-automation="profile-link"], [data-automation="profile"]')) return 'yes';
-			// Visible primary sign-in CTA (not buried footer links).
-			const signIn = q('[data-automation="sign in"], [data-automation="sign-in"], [data-automation="sign-in-register"]');
-			if (signIn) {
-				const style = window.getComputedStyle(signIn);
-				if (style && style.display !== 'none' && style.visibility !== 'hidden') return 'no';
-			}
+			const visible = el => {
+				if (!el || !el.isConnected || el.closest('footer')) return false;
+				const rect = el.getBoundingClientRect();
+				if (rect.width <= 0 || rect.height <= 0) return false;
+				for (let node = el; node; node = node.parentElement) {
+					const style = getComputedStyle(node);
+					if (node.hidden || node.getAttribute('aria-hidden') === 'true' || style.display === 'none' || style.visibility === 'hidden' || style.visibility === 'collapse' || Number(style.opacity) === 0) return false;
+				}
+				return true;
+			};
+			const any = selector => [...document.querySelectorAll(selector)].some(visible);
+			const signInAction = el => visible(el) && /^(sign in|log in|sign in or register)$/i.test((el.getAttribute('aria-label') || el.textContent || '').replace(/\s+/g,' ').trim());
+			const primarySignIn = [...document.querySelectorAll('header a,header button,[role="banner"] a,[role="banner"] button')].some(signInAction);
+			// SEEK uses sign-in-register for the account-avatar container too.
+			// Its name alone cannot contradict positive signed-in evidence.
+			if (primarySignIn || [...document.querySelectorAll('[data-automation="sign in"], [data-automation="sign-in"], [data-automation="sign-in-register"]')].some(signInAction)) return 'no';
+			if (any('[data-automation="sign out"], [data-automation="sign-out"], [data-automation="account name"], [data-automation="mobile-profile-avatar-wrapper"]')) return 'yes';
+			if (any('[data-automation="account-nav"], [data-automation="signed-in-nav"], [aria-label="My account"]')) return 'yes';
+			if (any('header a[href="/dashboard"],header [data-automation="profile-link"],header [data-automation="profile"],[role="banner"] a[href="/dashboard"],[role="banner"] [data-automation="profile-link"],[role="banner"] [data-automation="profile"]')) return 'yes';
 			return 'unknown';
 		}`
 	case "linkedin":
@@ -460,12 +571,16 @@ func loginStateScript(platform string) string {
 }
 
 func platformHostMatch(platform, pageURL string) bool {
-	u := strings.ToLower(pageURL)
+	u, err := url.Parse(pageURL)
+	if err != nil || u.Scheme != "https" || u.User != nil || u.Port() != "" && u.Port() != "443" {
+		return false
+	}
+	host := strings.ToLower(u.Hostname())
 	switch platform {
 	case "seek":
-		return strings.Contains(u, "seek.com")
+		return seekHost(host)
 	case "linkedin":
-		return strings.Contains(u, "linkedin.com")
+		return host == "linkedin.com" || strings.HasSuffix(host, ".linkedin.com")
 	default:
 		return false
 	}

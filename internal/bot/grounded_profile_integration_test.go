@@ -3,6 +3,8 @@ package bot
 import (
 	"context"
 	"encoding/json"
+	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -84,16 +86,42 @@ func TestGroundedProfileIntegration_CountryFactsCannotBorrowVerifierApproval(t *
 				}
 				proposal := LLMFieldProposal{Ref: "f0", Action: "fill", IntentType: FieldIntentLLM, Value: "I am an Australian permanent resident.", Evidence: evidence}
 				raw, _ := json.Marshal([]LLMFieldProposal{proposal})
-				server := newGroundedCountingServer(t, func([]byte) string { return string(raw) })
+				var initialProposalCalls, correctionCalls, verifierCalls, approvalCalls atomic.Int32
+				server := newCountingServer(t, func(body []byte) string {
+					if strings.Contains(string(body), "VERIFY_GROUNDED_FORM_ANSWERS_V1") {
+						verifierCalls.Add(1)
+						approvalCalls.Add(1)
+						return fixtureGroundedVerdicts(body, true)
+					}
+					if strings.Contains(string(body), "FORM_SEMANTIC_ANSWER_CORRECTION_V1") {
+						correctionCalls.Add(1)
+					} else {
+						initialProposalCalls.Add(1)
+					}
+					// Repeating the same claim cannot turn local rejection into
+					// permission to request an approving verifier verdict.
+					return string(raw)
+				})
 				snap := makeSnap(SnapField{Ref: "f0", Label: tc.label, Type: SnapTypeTextarea, Required: true, JobLocation: tc.location, Locale: "en-AU"})
 				result, err := (&StepInterpreter{LLM: NewLLMFormInterpreter(server.newClient(t))}).InterpretStep(context.Background(), snap, profile)
 				require.NoError(t, err)
 				require.Equal(t, !tc.allowed, result.Paused)
+				require.Equal(t, int32(1), initialProposalCalls.Load())
 				if tc.allowed {
 					require.Equal(t, int32(2), server.requests.Load())
+					require.Zero(t, correctionCalls.Load())
+					require.Equal(t, int32(1), verifierCalls.Load())
+					require.Equal(t, int32(1), approvalCalls.Load())
+					require.Equal(t, proposal.Value, result.Fields[0].Value)
+					require.Equal(t, ProvenanceVerifiedByModel, result.Fields[0].Provenance)
 				} else {
-					require.Equal(t, int32(1), server.requests.Load(), "wrong or unknown country must stop before verifier approval")
+					require.Equal(t, int32(2), server.requests.Load(), "one bounded correction proposal is allowed after the initial local rejection")
+					require.Equal(t, int32(1), correctionCalls.Load())
+					require.Zero(t, verifierCalls.Load(), "wrong, unknown or contradictory jurisdiction never reaches the approving verifier")
+					require.Zero(t, approvalCalls.Load())
+					require.True(t, result.Fields[0].Pending)
 					require.Empty(t, result.Fields[0].Value)
+					require.NotEqual(t, ProvenanceVerifiedByModel, result.Fields[0].Provenance)
 				}
 			})
 		}

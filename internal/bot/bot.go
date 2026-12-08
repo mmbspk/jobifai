@@ -27,6 +27,7 @@ import (
 	"github.com/user/jobifai/internal/jobpage"
 	"github.com/user/jobifai/internal/llm"
 	"github.com/user/jobifai/internal/quota"
+	"github.com/user/jobifai/internal/recovery"
 	"github.com/user/jobifai/internal/resume"
 	"github.com/user/jobifai/internal/scraper"
 )
@@ -213,6 +214,9 @@ type Config struct {
 	// form fields that cannot be resolved deterministically or from the mapping store.
 	// Nil disables adaptive apply (steps requiring LLM will pause).
 	AdaptiveLLM StepInterpreterLLM
+	// Recovery plans own structure only; answers still use AdaptiveLLM grounding.
+	RecoveryModel recovery.Model
+	RecoveryStore recovery.Store
 	// AdaptiveMapping is the read/write mapping store used by the adaptive engine to
 	// reuse verified form field resolutions across runs. Nil disables caching.
 	AdaptiveMapping    MappingReadWriter
@@ -247,14 +251,18 @@ type SubmitRequest struct {
 
 // Bot runs the Easy Apply automation loop for a single platform session.
 type Bot struct {
-	cfg            Config
-	log            zerolog.Logger // run-scoped; carries user_id, automation_run_id, log_id hook
-	mu             sync.Mutex
-	state          domain.BotState
-	currentKeyword string
-	stopCh         chan struct{}
-	pauseMu        sync.Mutex
-	pauseCh        chan struct{} // non-nil and open when paused; closed on resume
+	runBrowser      *runBrowserOwner
+	cfg             Config
+	log             zerolog.Logger // run-scoped; carries user_id, automation_run_id, log_id hook
+	mu              sync.Mutex
+	state           domain.BotState
+	currentKeyword  string
+	currentLocation string
+	stopCh          chan struct{}
+	pauseMu         sync.Mutex
+	pauseCh         chan struct{} // non-nil and open when paused; closed on resume
+
+	linkedInSearchReceipt *linkedInSearchCriteriaReceipt
 
 	seekSessionExpired bool // set during runSeek when a job page reveals the Seek session is no longer valid
 
@@ -284,6 +292,18 @@ func (b *Bot) Keyword() string {
 	return b.currentKeyword
 }
 
+// Keep dashboard query metadata coherent at geography/keyword transitions.
+func (b *Bot) SetSearchQuery(keyword, location string) {
+	b.mu.Lock()
+	b.currentKeyword, b.currentLocation = keyword, location
+	b.mu.Unlock()
+}
+func (b *Bot) SearchQuery() (string, string) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.currentKeyword, b.currentLocation
+}
+
 func New(cfg Config) *Bot {
 	var botLog zerolog.Logger
 	if cfg.Logger != nil {
@@ -291,7 +311,11 @@ func New(cfg Config) *Bot {
 	} else {
 		botLog = log.Logger
 	}
-	return &Bot{cfg: cfg, log: botLog, state: domain.BotStateIdle, stopCh: make(chan struct{}), seenCache: newJobSeenCache()}
+	b := &Bot{cfg: cfg, log: botLog, state: domain.BotStateIdle, stopCh: make(chan struct{}), seenCache: newJobSeenCache()}
+	if targets := cfg.Preferences.EffectiveSearchTargets(); len(targets) > 0 {
+		b.currentLocation = targets[0].Location
+	}
+	return b
 }
 
 // ErrAuthRequired signals that the bot detected a platform authentication
@@ -564,10 +588,13 @@ func (b *Bot) Start(ctx context.Context) error {
 // Stop signals the bot to stop after the current job.
 func (b *Bot) Stop() {
 	b.mu.Lock()
-	select {
-	case <-b.stopCh:
-	default:
-		close(b.stopCh)
+	// AI Apply and pre-start recovery can stop a bot without a running loop.
+	if b.stopCh != nil {
+		select {
+		case <-b.stopCh:
+		default:
+			close(b.stopCh)
+		}
 	}
 	b.mu.Unlock()
 	// Clear pauseCh so IsPaused() returns false after Stop, even if Pause was active.
@@ -695,6 +722,10 @@ func init() {
 // ── main loop ─────────────────────────────────────────────────────────────
 
 func (b *Bot) run(ctx context.Context) {
+	b.linkedInSearchReceipt = nil
+	actionAllowance := b.runRecoveryActionAllowance()
+	ctx = recovery.WithBudget(ctx, 60, actionAllowance)
+	b.log.Info().Int("requests", 60).Int("actions", actionAllowance).Msg("bot: run recovery allowance fixed")
 	defer func() {
 		b.mu.Lock()
 		if b.state != domain.BotStateError {
@@ -726,6 +757,7 @@ func runLinkedIn(ctx context.Context, b *Bot) {
 		return
 	}
 	defer func() { _ = br.Close() }()
+	defer b.installRunBrowser(&br, &page)()
 	defer func() {
 		if b.cfg.BrowserMeter != nil {
 			b.cfg.BrowserMeter.Stop()
@@ -795,10 +827,10 @@ func runLinkedIn(ctx context.Context, b *Bot) {
 				b.log.Info().Int("limit", limit).Msg("linkedin: stopped, daily application limit reached")
 				return
 			}
-			b.SetKeyword(keyword)
+			b.SetSearchQuery(keyword, target.Location)
 			n := b.processKeyword(ctx, br, page, keyword, limit-appliedToday, target)
 			if n < 0 {
-				b.log.Error().Msg("linkedin: stopping search — jobs SERP is not authenticated")
+				b.log.Error().Msg("linkedin: stopping search after an authentication, recovery-budget or provider hold")
 				b.mu.Lock()
 				b.state = domain.BotStateError
 				b.mu.Unlock()
@@ -807,33 +839,10 @@ func runLinkedIn(ctx context.Context, b *Bot) {
 			appliedToday += n
 			b.searchKeywordPause()
 
-			// If no jobs were found, check whether the browser connection was lost
-			// (e.g. VPN reset) and attempt a reconnect before continuing.
-			if n == 0 && isCDPDead(page) {
-				b.log.Warn().Msg("linkedin: browser connection lost, attempting reconnect")
-				_ = br.Close()
-				newBr, newPage, err := b.launchBrowser(ctx)
-				if err != nil {
-					b.log.Error().Err(err).Msg("linkedin: reconnect failed, stopping")
-					return
-				}
-				br, page = newBr, newPage
-				b.log.Info().Msg("linkedin: browser reconnected, retrying keyword")
-				appliedToday += b.processKeyword(ctx, br, page, keyword, limit-appliedToday, target)
-			}
 		}
 	}
 	b.SetKeyword("")
 	b.log.Info().Int("applied_today", appliedToday).Msg("linkedin: stopped, all location targets and keywords processed")
-}
-
-// isCDPDead returns true when the browser's CDP connection is no longer usable
-// (e.g. after a VPN reset drops the underlying TCP connection).
-// String match is intentional: rod does not expose a typed sentinel for CDP
-// disconnection. Validated against go-rod v0.116+ — update this comment if the message changes.
-func isCDPDead(page *rod.Page) bool {
-	_, err := page.Eval(`() => true`)
-	return err != nil && strings.Contains(err.Error(), "closed network connection")
 }
 
 // isCDPFatal reports whether err indicates the Chrome WebSocket / underlying
@@ -1016,8 +1025,25 @@ func (b *Bot) filterLinkedInJobs(jobs []linkedInJob) []linkedInJob {
 }
 
 func (b *Bot) processKeyword(ctx context.Context, br *rod.Browser, page *rod.Page, keyword string, remaining int, target domain.SearchTarget) int {
+	br, page = b.currentRunBrowser(br, page)
 	jobs, err := b.scrapeLinkedInJobs(ctx, page, keyword, target)
+	if err != nil && browserTransportLost(err) {
+		if recovered, recoveredPage, recoveryErr := b.recoverRunBrowser(ctx); recoveryErr == nil {
+			br, page = recovered, recoveredPage
+			jobs, err = b.scrapeLinkedInJobs(ctx, page, keyword, target)
+			if browserTransportLost(err) {
+				b.stopRunBrowserRecovery(err)
+			}
+		} else {
+			err = recoveryErr
+			b.stopRunBrowserRecovery(recoveryErr)
+		}
+	}
 	if err != nil {
+		if searchGlobalHold(ctx, err) {
+			b.stopForRecovery(err)
+			return -1
+		}
 		if errors.Is(err, errLinkedInSearchUnauthenticated) {
 			b.log.Error().Err(err).Str("keyword", keyword).Msg("linkedin: scrape blocked — not logged in on search page")
 			return -1
@@ -1038,6 +1064,8 @@ func (b *Bot) processKeyword(ctx context.Context, br *rod.Browser, page *rod.Pag
 	applied := 0
 	for _, job := range jobs {
 		b.waitIfPaused(ctx)
+		targetCopy := target
+		job.searchTarget = &targetCopy
 		if reason := b.stopReason(ctx); reason != "" {
 			b.log.Info().Str("keyword", keyword).Msgf("linkedin: stopped mid-keyword, %s", reason)
 			return applied
@@ -1111,6 +1139,7 @@ func (b *Bot) stopReason(ctx context.Context) string {
 // ── Job scraping ───────────────────────────────────────────────────────────
 
 type linkedInJob struct {
+	searchTarget   *domain.SearchTarget // run-only automatic search intent
 	ID             string
 	Company        string
 	Title          string
@@ -1122,119 +1151,71 @@ type linkedInJob struct {
 }
 
 func (b *Bot) scrapeLinkedInJobs(ctx context.Context, page *rod.Page, keyword string, target domain.SearchTarget) ([]linkedInJob, error) {
-	b.navigateLinkedInSearch(page, keyword, target)
+	page = page.Context(ctx)
+	if err := b.navigateLinkedInSearch(page, keyword, target); err != nil {
+		return nil, err
+	}
 
 	cap := b.cfg.Settings.MaxJobsPerKeyword
 	if cap <= 0 {
 		cap = 25
 	}
 	fallbackLocation := domain.FormatSearchLocation(target.Location, domain.PlatformLinkedIn)
-	if !linkedInSearchPageAuthenticated(page) {
-		return nil, errLinkedInSearchUnauthenticated
+	req := b.linkedInSearchRequest(page, keyword, target)
+	jobs, err := b.collectSearchResults(ctx, page, req, cap, fallbackLocation)
+	if err = b.logSearchBoundary(ctx, "linkedin", len(jobs), err); err != nil {
+		return nil, err
 	}
-	jobs := b.collectLinkedInCards(page, cap, fallbackLocation)
 	b.log.Info().Msgf("linkedin: search returned %d jobs for %q", len(jobs), keyword)
 	return jobs, nil
 }
 
-func (b *Bot) navigateLinkedInSearch(page *rod.Page, keyword string, target domain.SearchTarget) {
-	searchURL := b.buildLinkedInSearchURL(keyword, target)
+func (b *Bot) navigateLinkedInSearch(page *rod.Page, keyword string, target domain.SearchTarget) error {
+	req := b.linkedInSearchRequest(page, keyword, target)
+	searchURL := req.ExpectedURL
 	arrangement := searchArrangementLabel(target)
 	b.log.Info().
 		Str("keyword", keyword).
 		Str("location", target.Location).
 		Str("arrangement", arrangement).
 		Msg("linkedin: searching")
-	b.log.Debug().Str("url", redactURL(searchURL)).Msg("linkedin: navigating to search URL")
-	if err := page.Timeout(30 * time.Second).Navigate(searchURL); err != nil {
-		b.log.Warn().Err(err).Msg("linkedin: navigate timed out, proceeding anyway")
+	for attempt := 0; attempt < 2; attempt++ {
+		if b.stopped(page.GetContext()) {
+			return context.Canceled
+		}
+		b.log.Debug().Str("url", redactURL(searchURL)).Msg("linkedin: navigating to search URL")
+		if err := page.Timeout(30 * time.Second).Navigate(searchURL); err != nil {
+			if browserTransportLost(err) {
+				return err
+			}
+			b.log.Warn().Err(err).Msg("linkedin: navigate timed out, proceeding anyway")
+		}
+		b.log.Info().Msg("linkedin: navigate done, waiting for load")
+		if err := page.Timeout(30 * time.Second).WaitLoad(); err != nil {
+			if browserTransportLost(err) {
+				return err
+			}
+			b.log.Warn().Err(err).Msg("linkedin: WaitLoad timed out, proceeding anyway")
+		}
+		if err := page.Timeout(10 * time.Second).WaitStable(2 * time.Second); browserTransportLost(err) {
+			return err
+		}
+		if attempt == 0 {
+			if retryURL := linkedInNativeWorkplaceNavigationURL(req, currentPageURL(page)); retryURL != "" {
+				searchURL = retryURL
+				b.log.Info().Msg("linkedin: retrying native search before exact workplace setup")
+				continue
+			}
+		}
+		break
 	}
-	b.log.Info().Msg("linkedin: navigate done, waiting for load")
-	if err := page.Timeout(30 * time.Second).WaitLoad(); err != nil {
-		b.log.Warn().Err(err).Msg("linkedin: WaitLoad timed out, proceeding anyway")
-	}
-	_ = page.Timeout(10 * time.Second).WaitStable(2 * time.Second)
 	b.interactionPause()
 	b.interactionPause()
 	if !linkedInSearchPageAuthenticated(page) {
 		b.log.Warn().Msg("linkedin: search page does not look authenticated (authwall or login)")
 	}
 	b.log.Info().Msg("linkedin: page ready, scraping cards")
-}
-
-func (b *Bot) collectLinkedInCards(page *rod.Page, cap int, fallbackLocation string) []linkedInJob {
-	seen := map[string]bool{}
-	var jobs []linkedInJob
-
-	const maxPages = 10
-	for pageNum := 0; len(jobs) < cap && pageNum < maxPages; pageNum++ {
-		if pageNum > 0 {
-			b.log.Info().Msgf("linkedin: navigating to page %d", pageNum+1)
-			if !clickNextPage(page) {
-				b.log.Info().Msg("linkedin: no next page, stopping")
-				break
-			}
-			time.Sleep(3 * time.Second)
-		}
-		prev := len(jobs)
-		jobs = scrollPageCards(page, seen, jobs, cap, fallbackLocation)
-		b.log.Info().Msgf("linkedin: page %d yielded %d new jobs", pageNum+1, len(jobs)-prev)
-		if len(jobs) == prev {
-			break // page yielded nothing new even after scrolling
-		}
-	}
-
-	if len(jobs) > cap {
-		jobs = jobs[:cap]
-	}
-	return jobs
-}
-
-// scrollPageCards scrolls through the current results page collecting cards until stalled or cap reached.
-func scrollPageCards(page *rod.Page, seen map[string]bool, jobs []linkedInJob, cap int, fallbackLocation string) []linkedInJob {
-	const maxScrolls = 8
-	stalled := 0
-	for scroll := 0; len(jobs) < cap && scroll < maxScrolls; scroll++ {
-		batch := fetchLinkedInSearchJobs(page, fallbackLocation)
-		log.Info().Msgf("linkedin: scroll %d, found %d cards", scroll, len(batch))
-		prev := len(jobs)
-		for _, job := range batch {
-			if job.ID != "" && !seen[job.ID] {
-				seen[job.ID] = true
-				jobs = append(jobs, job)
-			}
-		}
-		if len(jobs) >= cap || len(batch) == 0 {
-			break
-		}
-		if scroll > 0 && len(jobs) == prev {
-			stalled++
-			if stalled >= 2 {
-				break
-			}
-		} else {
-			stalled = 0
-		}
-		scrollForMore(page, nil)
-		time.Sleep(3 * time.Second)
-	}
-	return jobs
-}
-
-func clickNextPage(page *rod.Page) bool {
-	btn, err := page.Timeout(5 * time.Second).Element(`button[aria-label="View next page"]`)
-	if err != nil {
-		return false
-	}
-	return btn.Click(proto.InputMouseButtonLeft, 1) == nil
-}
-
-func scrollForMore(page *rod.Page, cards rod.Elements) {
-	if len(cards) > 0 {
-		_ = cards[len(cards)-1].Timeout(3 * time.Second).ScrollIntoView()
-	} else {
-		_, _ = page.Eval(`() => window.scrollTo(0, document.body.scrollHeight)`)
-	}
+	return nil
 }
 
 // deduplicateTitle removes the duplicated-line artefact LinkedIn's DOM produces,
@@ -1305,6 +1286,7 @@ func (b *Bot) processJob(ctx context.Context, br *rod.Browser, job linkedInJob) 
 }
 
 func (b *Bot) processLinkedInJob(ctx context.Context, br *rod.Browser, job linkedInJob, reevaluate bool) bool {
+	br, _ = b.currentRunBrowser(br, nil)
 	b.log.Info().Str("job_id", job.ID).Str("url", redactURL(job.URL)).Str("role", job.Title).Str("company", job.Company).Msgf("linkedin: processing, %q @ %s", job.Title, job.Company)
 
 	if reason := b.alreadyAppliedReason(job.ID); reason != "" && (!reevaluate || (reason != "in approved queue" && reason != "in Top Matches")) {
@@ -1339,7 +1321,8 @@ func (b *Bot) processLinkedInJob(ctx context.Context, br *rod.Browser, job linke
 	// follow redirects without identity checks and could return a collections page description,
 	// corrupting scores or causing wrong-job apply attempts.
 	var details scraper.JobDetails
-	jobPage, pageErr := br.Page(proto.TargetCreateTarget{URL: job.URL})
+	jobPage, pageErr := b.openRunJobPage(ctx, br, job.URL)
+	br, _ = b.currentRunBrowser(br, nil)
 	if pageErr != nil {
 		b.log.Info().Str("error", sanitizeErr(pageErr)).
 			Str("job_id", job.ID).Str("url", redactURL(job.URL)).
@@ -1355,7 +1338,7 @@ func (b *Bot) processLinkedInJob(ctx context.Context, br *rod.Browser, job linke
 	// A missing/ambiguous CTA does not invalidate verified job content. Score
 	// that content normally, but never try to apply while the control is unknown.
 	controlUnverified := resolveErr != nil && resolution.IdentityVerified && errors.Is(resolveErr, errLinkedInUnknown)
-	if resolveErr != nil && !controlUnverified {
+	if resolveErr != nil && !controlUnverified && (b.cfg.JobPageReader == nil || !linkedInStructureMissing(resolution)) {
 		if ctx.Err() == nil {
 			b.preserveLinkedInReview(ctx, job, 0, "Listing identity or application control could not be verified; suitability has not been evaluated.", resolveErr)
 		}
@@ -1382,6 +1365,16 @@ func (b *Bot) processLinkedInJob(ctx context.Context, br *rod.Browser, job linke
 	}
 	if resolution.Kind == "already_applied" {
 		b.recordSkipped(job, "already_applied_indicator", 0, "", nil)
+		return false
+	}
+	allowed, preferenceErr := b.listingWorkplaceAllowed(job, resolution.Workplaces)
+	if preferenceErr != nil {
+		b.stopForRecovery(preferenceErr)
+		return false
+	}
+	if !allowed {
+		b.log.Info().Str("job_id", job.ID).Strs("workplaces", resolution.Workplaces).Str("target", job.searchTarget.Location).
+			Msg("linkedin: skip, verified workplace does not match this search target")
 		return false
 	}
 	easyApply := resolution.Kind == "native"
@@ -1431,6 +1424,10 @@ func (b *Bot) processLinkedInJob(ctx context.Context, br *rod.Browser, job linke
 	// Docs are generated lazily at the file-upload step, only if the toggle is on
 	// and a file field is actually encountered during form filling.
 	lazy := &lazyDocGen{b: b, ctx: ctx, job: job, jobDesc: evaluationText}
+	if err := b.bindSearchPreferenceFacts(lazy); err != nil {
+		b.stopForRecovery(err)
+		return false
+	}
 
 	if b.cfg.RequireReview {
 		packJSON := documents.WriteApplicationPackJSON(documents.ApplicationDocumentPack{
@@ -1761,6 +1758,9 @@ func (b *Bot) submitEasyApplyOnPage(ctx context.Context, br *rod.Browser, jobPag
 	release, err := b.beginDocumentWork(ctx)
 	if err != nil {
 		b.log.Warn().Err(err).Str("attempt_id", ac.AttemptID).Str("job_id", job.ID).Str("url", redactURL(job.URL)).Msg("linkedin: document work guard")
+		if b.holdBeforeApplication(ctx, ac, err) {
+			return false
+		}
 		finishAttempt(b.cfg.DB, ac, OutcomeFailed, "document_work_guard", "begin_work_failed", err.Error())
 		return false
 	}
@@ -1772,6 +1772,9 @@ func (b *Bot) submitEasyApplyOnPage(ctx context.Context, br *rod.Browser, jobPag
 		jobPage, err = br.Context(ctx).Page(proto.TargetCreateTarget{URL: job.URL})
 		if err != nil {
 			b.log.Error().Str("error", sanitizeErr(err)).Str("attempt_id", ac.AttemptID).Str("job_id", job.ID).Str("url", redactURL(job.URL)).Str("role", job.Title).Msg("linkedin: open job page")
+			if b.holdBeforeApplication(ctx, ac, err) {
+				return false
+			}
 			finishAttempt(b.cfg.DB, ac, classifyApplyOutcome(err), "open_page", "browser_error", err.Error())
 			return false
 		}
@@ -1790,10 +1793,13 @@ func (b *Bot) submitEasyApplyOnPage(ctx context.Context, br *rod.Browser, jobPag
 			finishAttempt(b.cfg.DB, ac, OutcomeAlreadyApplied, "already_applied", "already_applied", "")
 			return true
 		}
+		if b.holdApplication(ctx, ac, err, func() {
+			b.preserveUnknownSubmissionDocuments(ctx, domain.PlatformLinkedIn, job, lazy, score, reasoning, halalVerdict)
+			b.preserveLinkedInReview(context.WithoutCancel(ctx), job, score, reasoning, fmt.Errorf("%w: %v", errLinkedInSubmissionUnknown, err))
+		}) {
+			return false
+		}
 		if linkedInNeedsReview(err) {
-			if errors.Is(err, errLinkedInSubmissionUnknown) {
-				b.preserveUnknownSubmissionDocuments(ctx, domain.PlatformLinkedIn, job, lazy, score, reasoning, halalVerdict)
-			}
 			_, _, reviewCode := linkedInReviewOutcome(err)
 			b.log.Info().
 				Str("event", "user_action_required").
@@ -1844,6 +1850,7 @@ func (b *Bot) submitEasyApplyOnPage(ctx context.Context, br *rod.Browser, jobPag
 			Msg("linkedin: post-apply identity check failed — submission needs reconciliation")
 		b.recordListingFailure(ctx, domain.PlatformLinkedIn, job, score, reasoning, halalVerdict, fmt.Errorf("%w: %v", errLinkedInSubmissionUnknown, err))
 		finishAttempt(b.cfg.DB, ac, OutcomeSubmissionUnknown, "submitted", "job_identity_drift", err.Error())
+		b.stopForRecovery(recovery.Fail(recovery.SubmissionUnknown, err))
 		return false
 	}
 	resume, cover := lazy.get()
@@ -1926,7 +1933,8 @@ func (b *Bot) easyApply(ctx context.Context, page *rod.Page, lazy *lazyDocGen) (
 	// Wait for the Easy Apply modal. LinkedIn SDUI may render it in an iframe /
 	// shadow root without classic .jobs-easy-apply-* class names. Detect by
 	// apply-specific chrome OR a non-messaging dialog that looks like an apply form.
-	const jsModalPresent = `() => {
+	const jsModalPresent = `() => {` + jsLinkedInApplyScopeGetter + `
+		if (registeredLinkedInApplyScope()) return true;
 		function allInDOM(root, selector) {
 			const r = [];
 			try {
@@ -2036,6 +2044,7 @@ func (b *Bot) easyApply(ctx context.Context, page *rod.Page, lazy *lazyDocGen) (
 	modalDeadline := time.Now().Add(25 * time.Second)
 	modalFound := false
 	retriedClick := false
+	reminderContinued := false
 	for time.Now().Before(modalDeadline) {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -2043,12 +2052,22 @@ func (b *Bot) easyApply(ctx context.Context, page *rod.Page, lazy *lazyDocGen) (
 		if err := verifyJobIdentity(page, expectedJobPath); err != nil {
 			return err
 		}
+		if !reminderContinued {
+			continued, err := b.continueLinkedInReminder(ctx, page, lazy.job)
+			if err != nil {
+				return err
+			}
+			if continued {
+				reminderContinued = true
+				continue
+			}
+		}
 		if res, err := page.Eval(jsModalPresent); err == nil && res.Value.Bool() {
 			modalFound = true
 			break
 		}
 		// Mid-wait: if nothing appeared after ~8s, click Easy Apply again once.
-		if !retriedClick && time.Until(modalDeadline) < 17*time.Second {
+		if !retriedClick && !reminderContinued && time.Until(modalDeadline) < 17*time.Second {
 			b.log.Warn().Msg("easy apply: modal not visible yet, re-clicking Easy Apply")
 			if err := clickCTA(); err != nil {
 				return err
@@ -2199,10 +2218,10 @@ func (b *Bot) easyApply(ctx context.Context, page *rod.Page, lazy *lazyDocGen) (
 
 		function actionKind(btn) {
 			const t = btnLabel(btn).toLowerCase();
-			if (btn.hasAttribute('data-live-test-easy-apply-submit-button') || btn.hasAttribute('data-easy-apply-submit-button')) return 'submit';
+			if (btn.hasAttribute('data-live-test-easy-apply-submit-button') || btn.hasAttribute('data-easy-apply-submit-button')) return '';
 			if (btn.hasAttribute('data-live-test-easy-apply-review-button') || btn.hasAttribute('data-easy-apply-review-btn')) return 'review';
 			if (btn.hasAttribute('data-live-test-easy-apply-next-button') || btn.hasAttribute('data-easy-apply-next-button')) return 'next';
-			if (t.includes('submit application') || t === 'submit' || t.startsWith('submit ')) return 'submit';
+			if (t.includes('submit application') || t === 'submit' || t.startsWith('submit ')) return '';
 			if (t.includes('review your application') || t === 'review' || t.startsWith('review ')) return 'review';
 			if (t.includes('continue to next step') || t === 'continue' || t.startsWith('continue ')) return 'continue';
 			if (t === 'next' || t.startsWith('next ') || t === 'done' || t.startsWith('done ')) return 'next';
@@ -2218,7 +2237,7 @@ func (b *Bot) easyApply(ctx context.Context, page *rod.Page, lazy *lazyDocGen) (
 			const iframeCount = allInDOM(document, 'iframe').length;
 			return { ok: false, label: 'no apply CTA (apply container missing, iframes=' + iframeCount + ')' };
 		}
-		const priority = allowedKind ? [allowedKind] : ['submit', 'review', 'continue', 'next'];
+		const priority = allowedKind ? [allowedKind] : ['review', 'continue', 'next'];
 		const candidates = allInDOM(container, 'button, [role="button"], a[role="button"]')
 			.filter(b => !isMessagingChrome(b) && !isExcludedRail(b) && actionKind(b));
 
@@ -2460,21 +2479,48 @@ func (b *Bot) easyApply(ctx context.Context, page *rod.Page, lazy *lazyDocGen) (
 		if peekErr != nil {
 			return fmt.Errorf("read application action: %w", peekErr)
 		}
-		if kind == "submit" && found && enabled {
-			if lazy.policyBlocked() {
-				return fmt.Errorf("easy apply: %s", lazy.holdReason)
+		if kind == "submit" {
+			if !found || !enabled {
+				continue
 			}
-			// Re-verify the final-review attachment immediately before submit — catches any
-			// substitution that happened after preparation completed.
-			if resumePath, _ := lazy.peek(); resumePath != "" {
-				if verifyErr := b.linkedInVerifyFinalReviewResume(page, resumePath); verifyErr != nil {
-					return fmt.Errorf("easy apply: pre-submit attachment check: %w", verifyErr)
-				}
-			}
-			if err := markAttemptSubmitDispatch(b.cfg.DB, lazy.attemptID, b.cfg.UserID); err != nil {
+			guard := SubmitGuard{DB: b.cfg.DB, AttemptID: lazy.attemptID, UserID: b.cfg.UserID}
+			submitPage, verifyFrame, err := b.legacyLinkedInSubmitPage(ctx, page, lazy.job)
+			if err != nil {
 				return err
 			}
-			submitClicked = true
+			filler := linkedInRodFiller{page: submitPage, identityPage: page, bot: b, lazy: lazy, beforeClick: func(clickCtx context.Context) error {
+				guard := b.formRecoveryGuard(page, lazy, nil)
+				if _, scoped := formRecoveryTarget(clickCtx); scoped {
+					guard = checkRecoveryBrowserGuard
+				}
+				if err := guard(clickCtx); err != nil {
+					return err
+				}
+				if err := verifyFrame(clickCtx); err != nil {
+					return err
+				}
+				return nil
+			}}
+			if err := filler.ClickSubmitWithIntent(ctx, func() error {
+				if cause := context.Cause(ctx); cause != nil {
+					return cause
+				}
+				if submitClicked {
+					return ErrNoActiveAttempt
+				}
+				if err := guard.PersistIntent(); err != nil {
+					return err
+				}
+				submitClicked = true
+				return nil
+			}); err != nil {
+				return err
+			}
+			if !submitClicked {
+				return ErrNoActiveAttempt
+			}
+			b.log.Info().Int("step", i).Msg("easy apply: native submit pressed")
+			return waitLinkedInConfirmation(ctx, page, linkedInExpectedID(lazy.job.URL), lazy.job.Company, lazy.job.URL, lazy.job.Title)
 		}
 		label, ok, err := clickEasyApplyPrimary(kind)
 		if err != nil {
@@ -2625,6 +2671,9 @@ func (b *Bot) processApprovedQueue(ctx context.Context, br *rod.Browser, remaini
 		jobPage, err := br.Page(proto.TargetCreateTarget{URL: j.Link})
 		if err != nil {
 			b.log.Error().Str("error", sanitizeErr(err)).Str("url", redactURL(j.Link)).Str("attempt_id", ac.AttemptID).Str("job_id", j.JobID).Str("role", j.Role).Msg("approved queue: open job page")
+			if b.holdBeforeApplication(ctx, ac, err) {
+				return applied
+			}
 			finishAttempt(b.cfg.DB, ac, classifyApplyOutcome(err), "open_page", "browser_error", err.Error())
 			continue
 		}
@@ -2634,6 +2683,9 @@ func (b *Bot) processApprovedQueue(ctx context.Context, br *rod.Browser, remaini
 			result, readErr := b.readJobPage(ctx, jobPage, domain.Platform(jobPlatform), linkedInJob{ID: j.JobID, URL: j.Link, Company: j.Company, Title: j.Role})
 			if readErr != nil {
 				_ = jobPage.Close()
+				if b.holdBeforeApplication(ctx, ac, readErr) {
+					return applied
+				}
 				finishAttempt(b.cfg.DB, ac, OutcomeBlocked, "extraction", "listing_unverified", readErr.Error())
 				b.recordListingFailure(ctx, domain.Platform(jobPlatform), linkedInJob{ID: j.JobID, URL: j.Link, Company: j.Company, Title: j.Role}, 0, "", nil, readErr)
 				continue
@@ -2666,6 +2718,17 @@ func (b *Bot) processApprovedQueue(ctx context.Context, br *rod.Browser, remaini
 				`SELECT COALESCE(suitability_score,0) FROM jobs_pending_review WHERE job_id = ? AND user_id = ?`,
 				j.JobID, b.cfg.UserID,
 			).Scan(&score)
+			if b.holdApplication(ctx, ac, err, func() {
+				b.preserveUnknownSubmissionDocuments(ctx, domain.Platform(jobPlatform), queueLazy.job, queueLazy, score, "", nil)
+				unknownErr := err
+				if jobPlatform == string(domain.PlatformLinkedIn) {
+					unknownErr = fmt.Errorf("%w: %v", errLinkedInSubmissionUnknown, err)
+				}
+				b.recordApplyFailure(j, score, unknownErr)
+				_, _ = appdb.ExecWithRetry(b.cfg.DB, "DELETE FROM jobs_approved_queue WHERE job_id=? AND user_id=?", j.JobID, b.cfg.UserID)
+			}) {
+				return applied
+			}
 			b.recordApplyFailure(j, score, err)
 			_, _ = appdb.ExecWithRetry(b.cfg.DB,
 				`DELETE FROM jobs_approved_queue WHERE job_id = ? AND user_id = ?`, j.JobID, b.cfg.UserID)
@@ -2681,8 +2744,10 @@ func (b *Bot) processApprovedQueue(ctx context.Context, br *rod.Browser, remaini
 					Str("company", j.Company).Str("role", j.Role).Msg("approved queue: post-apply identity check failed")
 				_, _ = appdb.ExecWithRetry(b.cfg.DB, `DELETE FROM jobs_approved_queue WHERE job_id = ? AND user_id = ?`, j.JobID, b.cfg.UserID)
 				b.recordApplyFailure(j, 0, fmt.Errorf("%w: %v", errLinkedInSubmissionUnknown, err))
+				b.preserveUnknownSubmissionDocuments(ctx, domain.PlatformLinkedIn, queueLazy.job, queueLazy, 0, "", nil)
 				finishAttempt(b.cfg.DB, ac, OutcomeSubmissionUnknown, "submitted", "job_identity_drift", err.Error())
-				continue
+				b.stopForRecovery(recovery.Fail(recovery.SubmissionUnknown, err))
+				return applied
 			}
 		}
 		_ = jobPage.Close()

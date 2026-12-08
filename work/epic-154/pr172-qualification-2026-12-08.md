@@ -1,0 +1,23 @@
+# PR 172 qualification summary
+
+This public record intentionally omits applicant job-search history, employers, listing identifiers, run identifiers and search locations. Detailed operator evidence is retained privately.
+
+## Automated coverage
+
+Chromium fixtures exercise uninterrupted LinkedIn and SEEK workers in both Legacy and Adaptive modes. Each controlled five-job fixture confirms four eligible submissions, defers one genuinely missing applicant fact, and continues to the final eligible job without a restart. Additional fixtures cover search criteria and pagination, listing identity, generated documents, form recovery and reuse, current-profile grounding, validation repair, persistence failures, session capture and the single-dispatch submission boundary.
+
+The final target-preference fixture rerun passed in 54.045s after correcting a missing production answer-recorder dependency in its initial test setup. The initial combined invocation was a failure and is not recorded as a passing suite. Owned workplace metadata regression passed in 2.636s. Pinned Go 1.25.4 lint reported zero issues, and all 36 script checks passed.
+
+## Live checks and limits
+
+Read-only checks on the committed candidate verified current descriptions for both sites without model requests. A LinkedIn search diagnostic collected more than one page under the saved filters with zero permitted model requests and no applications. Earlier application confirmations span multiple builds and runs and do not qualify one uninterrupted batch on the final head.
+
+The PR remains draft pending final-head CI, review corrections, and a fresh uninterrupted live application qualification under an explicitly authorized allowance. No merge or production deployment is established by these checks.
+
+## Review corrections
+
+The blocking review findings are addressed by anonymizing the current public evidence, requiring independent ownership for standalone dialogs, bypassing structural recovery on known forms, preserving native prefills by default, adding account ownership and deletion to recovery storage, and distinguishing local waits from run cancellation. Migration 071 intentionally retires the unowned structural cache; application history, profiles and documents are retained.
+
+Account-isolation and migration race checks passed (recovery 17.496s, database 31.750s, authentication 67.851s). Session diagnostics and handler regressions passed in 3.346s and 7.510s. The affected 449.543s invocation completed all four uninterrupted workers and submit-boundary cases without a reported failure, but was an overall failure because a projection fixture assumed the old unconditional structural capture. The corrected projection/known-form/optional-failure/dispatch checks passed in 23.315s. The final focused guard/prompt checks passed in 15.801s. Final pinned-toolchain lint reported zero issues.
+
+The earlier pushed head passed full CI, including race/coverage in 42m2s. That success does not qualify these subsequent review corrections. Final-head CI and fresh live application qualification remain required. Unsupported native filter captions are scoped query failures when authentication is verified; no complete localization support is claimed. No new live applications were submitted during these fixes.

@@ -22,6 +22,7 @@ import (
 	"github.com/rs/zerolog/log"
 	"github.com/user/jobifai/internal/documents"
 	"github.com/user/jobifai/internal/domain"
+	"github.com/user/jobifai/internal/recovery"
 )
 
 // ── Data types ────────────────────────────────────────────────────────────────
@@ -66,29 +67,32 @@ type formFieldOption struct {
 }
 
 type formField struct {
-	Type              string            `json:"type"`     // file | radio | select | text
-	Index             int               `json:"index"`    // ordinal among same type
-	Name              string            `json:"name"`     // radio group name
-	ID                string            `json:"id"`       // select / text element id
-	Question          string            `json:"question"` // visible label text
-	Group             string            `json:"group"`    // section heading (fieldset legend, h2/h3)
-	ProfileRecordPath string            `json:"profileRecordPath,omitempty"`
-	HelpText          string            `json:"helpText"`        // hint / description text visible below label
-	Options           []formFieldOption `json:"options"`         // radio / select choices
-	HasFile           bool              `json:"hasFile"`         // file already attached
-	DocumentKind      string            `json:"documentKind"`    // resume | cover_letter | unknown
-	Required          bool              `json:"required"`        // file field marked required on form
-	InputType         string            `json:"inputType"`       // text | number | textarea
-	Typeahead         bool              `json:"isTypeahead"`     // combobox requiring dropdown selection
-	UploadViaButton   bool              `json:"uploadViaButton"` // slot has no visible input; upload via button click + HandleFileDialog
-	ResumeGroupName   string            `json:"resumeGroupName"` // radio group name inside the same section (empty if ambiguous or absent)
-	MaxChars          int               `json:"maxChars"`        // LinkedIn SDUI character cap (maxlength or "N of M characters")
-	MinValue          string            `json:"minValue,omitempty"`
-	MaxValue          string            `json:"maxValue,omitempty"`
-	StepValue         string            `json:"stepValue,omitempty"`
-	Pattern           string            `json:"pattern,omitempty"`
-	Locale            string            `json:"locale,omitempty"`
-	NativeType        string            `json:"nativeType,omitempty"`
+	rejectedValue     string                // execution-only feedback; never serialized or learned
+	ValidationErr     string                `json:"validationErr,omitempty"`
+	Recovered         *recoveredFormBinding `json:"-"`
+	Type              string                `json:"type"`     // file | radio | select | text
+	Index             int                   `json:"index"`    // ordinal among same type
+	Name              string                `json:"name"`     // radio group name
+	ID                string                `json:"id"`       // select / text element id
+	Question          string                `json:"question"` // visible label text
+	Group             string                `json:"group"`    // section heading (fieldset legend, h2/h3)
+	ProfileRecordPath string                `json:"profileRecordPath,omitempty"`
+	HelpText          string                `json:"helpText"`        // hint / description text visible below label
+	Options           []formFieldOption     `json:"options"`         // radio / select choices
+	HasFile           bool                  `json:"hasFile"`         // file already attached
+	DocumentKind      string                `json:"documentKind"`    // resume | cover_letter | unknown
+	Required          bool                  `json:"required"`        // file field marked required on form
+	InputType         string                `json:"inputType"`       // text | number | textarea
+	Typeahead         bool                  `json:"isTypeahead"`     // combobox requiring dropdown selection
+	UploadViaButton   bool                  `json:"uploadViaButton"` // slot has no visible input; upload via button click + HandleFileDialog
+	ResumeGroupName   string                `json:"resumeGroupName"` // radio group name inside the same section (empty if ambiguous or absent)
+	MaxChars          int                   `json:"maxChars"`        // LinkedIn SDUI character cap (maxlength or "N of M characters")
+	MinValue          string                `json:"minValue,omitempty"`
+	MaxValue          string                `json:"maxValue,omitempty"`
+	StepValue         string                `json:"stepValue,omitempty"`
+	Pattern           string                `json:"pattern,omitempty"`
+	Locale            string                `json:"locale,omitempty"`
+	NativeType        string                `json:"nativeType,omitempty"`
 }
 
 func (f formField) optionLabels() []string {
@@ -213,6 +217,21 @@ const jsScanFieldsInner = `
 		return allInDOM(container, 'label[for]').find(l => l.htmlFor === id) || null;
 	}
 
+	// Some native autocomplete inputs use a caption paragraph instead of a
+	// LABEL. Bind only the nearest block owning one input and one static caption;
+	// status text, suggestion lists and neighbouring fields cannot label it.
+	function typeaheadCaption(el) {
+		for (let block = el.parentElement; block && block !== container; block = block.parentElement) {
+			const controls = allInDOM(block, 'input:not([type=hidden]),textarea,select').filter(isVisible);
+			if (controls.length > 1) return null;
+			if (controls.length !== 1 || controls[0] !== el) continue;
+			const captions = [...block.children].filter(node => node.matches('p,label,legend,[role=heading]') && isVisible(node) && !node.closest('[role=status],[role=alert],[role=listbox]') && !node.querySelector('input,textarea,select') && node.textContent.trim());
+			if (captions.length === 1) return captions[0];
+			if (captions.length > 1) return null;
+		}
+		return null;
+	}
+
 ` + jsFormCharacterLimitFn + `
 
 	function sectionGroupFor(el) {
@@ -265,6 +284,24 @@ const jsScanFieldsInner = `
 			if (hint) return hint.textContent.trim().replace(/\s+/g, ' ');
 		}
 		return '';
+	}
+
+	function validationErrorFor(el) {
+		const ids = [...new Set((el.getAttribute('aria-describedby') || '').split(/\s+/).filter(Boolean))];
+		const messages = [];
+		for (const id of ids) {
+			const found = allInDOM(container, '[id]').filter(node => node.id === id);
+			if (found.length !== 1) continue;
+			for (const node of [found[0], ...allInDOM(found[0], 'p,span,[role=alert]')]) {
+				if (!isVisible(node) || node.querySelector('input,textarea,select') || node.getAttribute('aria-live') || node.children.length) continue;
+				let text = (node.textContent || '').replace(/\s+/g, ' ').trim();
+				if (!/^(invalid input\b|please enter\b|must (?:be|contain|enter)\b|enter a valid\b)/i.test(text)) continue;
+				if (!/^invalid input\b/i.test(text) && el.getAttribute('aria-invalid') !== 'true' && !node.closest('[role=alert]')) continue;
+				if (el.value) text = text.split(el.value).join('[value]');
+				messages.push(text.slice(0,512));
+			}
+		}
+		return [...new Set(messages)].join(' ');
 	}
 
 
@@ -521,6 +558,7 @@ const jsScanFieldsInner = `
 		const cbLabel = ((associatedLabel&&associatedLabel.textContent) || (cb.closest('label') && cb.closest('label').textContent) || cb.getAttribute('aria-label') || '').toLowerCase().replace(/\s+/g, ' ').trim();
 		// A vacancy-tailored upload must not change the candidate's jobsite default.
 		if(isSeekDefaultResumeControl(cb))return;
+		if(isOptionalLinkedInTopChoiceControl(cb))return;
 		if (cb.id === 'follow-company-checkbox' || (cb.name || '').includes('follow-company')) return;
 		if (/follow/.test(cbLabel) && (/compan|hiring|recruiter|poster|posting/.test(cbLabel) || cbLabel.includes('follow '))) return;
 		const groupEl = cb.closest('fieldset, [role="group"], [data-test-form-element], .artdeco-form-element, .fb-form-element')
@@ -554,9 +592,9 @@ const jsScanFieldsInner = `
 		}
 
 		const options = all.map(x => {
-			const lbl = labelFor(x.id) || x.closest('label') || x.parentElement;
+			const explicitlyNamed = x.hasAttribute('aria-label') || x.hasAttribute('aria-labelledby');
 			return { id: x.id, value: x.value || x.id,
-			         label: (lbl ? lbl.textContent : (x.value || x.id)).replace(/\s+/g, ' ').trim() };
+			         label: nativeCheckboxCaption(x) || (explicitlyNamed ? '' : (x.parentElement && x.parentElement.textContent || x.value || x.id).replace(/\s+/g, ' ').trim()) };
 		});
 		if(options.length===1&&(!question||question===cb.id||question===cb.name))question=options[0].label;
 		if(options.length===1&&/^i currently attend this institution$/i.test(options[0].label.trim()))question=options[0].label;
@@ -643,6 +681,7 @@ const jsScanFieldsInner = `
 		        const t = (el.getAttribute('aria-label') || '').trim();
 		        return t ? { textContent: t } : null;
 		      })()
+		    || (isTypeahead && typeaheadCaption(el))
 		    || (formEl && formEl.querySelector('label, legend, .fb-form-element-label, span[data-test-form-element-label]'))
 		    || el.closest('[data-test-form-element], .artdeco-form-element, .fb-form-element')?.querySelector('label');
 		// Seek Quick Apply often omits required/labels on screening inputs — include
@@ -654,6 +693,7 @@ const jsScanFieldsInner = `
 		if (!question && el.tagName !== 'TEXTAREA') { textIdx++; return; }
 		const maxChars = charLimitForField(el);
 		fields.push({ type: 'text', id: el.id, index: textIdx,
+		              validationErr: validationErrorFor(el),
 		              question: question || el.placeholder || 'Additional details',
 		              isTypeahead,
 		              maxChars, required: isRequired,
@@ -721,10 +761,35 @@ var jsFindCheckedRadioLabel string
 //
 // Embedded before jsScanFieldsInner, jsLinkedInAtFinalReviewFunction, and jsClickApplyNavigation
 // so resolveApplyContainer() is in scope wherever those functions run.
-const jsLinkedInApplyContainerFn = jsGreenhouseFormScopeFn + jsDocumentUploadInputsFn + `
+const jsLinkedInApplyContainerFn = jsGreenhouseFormScopeFn + jsDocumentUploadInputsFn + jsLinkedInApplyScopeGetter + `
+function nativeCheckboxCaption(el) {
+ const clean=s=>String(s||'').replace(/\s+/g,' ').trim();
+ const root=el.getRootNode&&el.getRootNode()||document;
+ const labelled=clean(el.getAttribute('aria-labelledby')).split(' ').filter(Boolean);
+ if(labelled.length){const parts=[];for(const id of labelled){const matches=[...root.querySelectorAll('[id]')].filter(n=>n.id===id);if(matches.length!==1)return '';parts.push(clean(matches[0].textContent));}return clean(parts.join(' '));}
+ const aria=clean(el.getAttribute('aria-label'));if(aria)return aria;
+ const labels=[...root.querySelectorAll('label[for]')].filter(n=>n.htmlFor===el.id);
+ if(labels.length===1)return clean(labels[0].textContent);
+ if(labels.length>1)return '';
+ const enclosing=el.closest('label');return enclosing?clean(enclosing.textContent):'';
+}
+function isOptionalLinkedInTopChoiceControl(el) {
+ if(location.protocol!=='https:'||!['linkedin.com','www.linkedin.com'].includes(location.hostname)||el.type!=='checkbox'||el.checked||el.required||el.getAttribute('aria-required')==='true')return false;
+ if(!/^mark (?:this )?job as a top choice$/i.test(nativeCheckboxCaption(el)))return false;
+ const scope=resolveApplyFormContainer();if(!scope||!scope.contains(el))return false;
+ const headings=[...scope.querySelectorAll('h1,h2,h3,h4,h5,h6,[role=heading]')].filter(n=>visibleDocumentUploadElement(n)&&/^mark this job as a top choice \(optional\)$/i.test(String(n.textContent||'').replace(/\s+/g,' ').trim()));
+ return headings.length===1;
+}
 function isNativeSeekApplyPage() {
  return location.protocol==='https:' && /(^|\.)seek\.(com|com\.au|co\.nz)$/.test(location.hostname)
    && /^\/job\/\d{6,}\/apply(?:\/|$)/.test(location.pathname);
+}
+function isCurrentNativePrefill(el,scope) {
+ if(!el.matches('input,textarea,select')||el.type==='password'||el.getAttribute('aria-invalid')==='true'||el.validity&&!el.validity.valid)return false;
+ if(el.type==='radio')return el.checked||!!el.name&&allInDOM(scope,'input[type=radio]').some(other=>other.name===el.name&&other.checked);
+ if(el.type==='checkbox')return el.checked;
+ if(el.tagName==='SELECT'&&[...el.selectedOptions].some(option=>option.disabled))return false;
+ return !!String(el.value||'').trim();
 }
 function resolveApplyContainer() {
 	if (/^(boards|job-boards)\.greenhouse\.io$/.test(window.location.hostname)) {
@@ -749,13 +814,12 @@ function resolveApplyContainer() {
 		const el = document.querySelector(sel);
 		if (el && rectVisible(el)) return el;
 	}
-	// LinkedIn role="dialog" fallback: covers older A/B modal variants where the apply
-	// container has role="dialog" but not the SDUI-era class names. Only unambiguous
-	// when exactly one such element is visible (multiple visible dialogs = skip).
-	{
-		const roleDialogs = [...document.querySelectorAll('[role="dialog"]')].filter(rectVisible);
-		if (roleDialogs.length === 1) return roleDialogs[0];
-	}
+	// An unfamiliar LinkedIn dialog needs the observed verified native launch.
+	// A unique unrelated dialog cannot grant application ownership.
+	const launched = registeredLinkedInApplyScope();
+	if (launched) return launched;
+	const standalone = verifiedStandaloneLinkedInApplyScope();
+	if (standalone) return standalone;
 	// Seek form selectors.
 	for (const sel of [
 		"[data-testid='quick-apply-form']",
@@ -1612,6 +1676,9 @@ type FillFormStepOpts struct {
 	// IncludeAnsweredRadios re-scans radio groups that already have a selection
 	// (LinkedIn session defaults) and groups flagged with SDUI validation errors.
 	IncludeAnsweredRadios bool
+	// IncludeAnsweredFields explicitly revalidates native prefilled answers.
+	// An answer recorder by itself does not authorize replacing site prefills.
+	IncludeAnsweredFields bool
 	// VisionFallback calls IdentifyFormFields when DOM scan finds nothing but inputs are visible.
 	VisionFallback bool
 }
@@ -1622,6 +1689,7 @@ func mergeFillFormStepOpts(opts []FillFormStepOpts) FillFormStepOpts {
 		return out
 	}
 	out.IncludeAnsweredRadios = opts[0].IncludeAnsweredRadios
+	out.IncludeAnsweredFields = opts[0].IncludeAnsweredFields
 	if !opts[0].VisionFallback {
 		out.VisionFallback = false
 	}
@@ -1878,6 +1946,42 @@ const jsFillByQuestionAnswer = `(questionNeedle, answer, fieldType, sectionHint,
 }`
 
 func (b *Bot) fillFormStep(ctx context.Context, page *rod.Page, lazy *lazyDocGen, opts ...FillFormStepOpts) (filled bool, hasFields bool, err error) {
+	documents := &legacyStepDocuments{accepted: map[string]legacyDocumentWitness{}}
+	ctx = context.WithValue(ctx, legacyStepDocumentKey{}, documents)
+	defer documents.release(ctx)
+	for attempt := 0; attempt < 3; attempt++ {
+		changed, present, fillErr := b.fillFormStepOnce(ctx, page, lazy, opts...)
+		filled, hasFields = filled || changed, hasFields || present
+		if fillErr == nil {
+			return filled, hasFields, nil
+		}
+		err = fillErr
+		if recovery.ErrorCode(fillErr) != recovery.Stale || attempt == 2 {
+			return filled, hasFields, fillErr
+		}
+		// A conditional render can replace a verified non-document control during
+		// its fill. Rebind and reinterpret this same step; no submission is involved.
+		fresh, active, scanErr := b.scanAdaptiveStep(ctx, page)
+		if scanErr != nil {
+			return filled, hasFields, scanErr
+		}
+		for _, field := range fresh {
+			if field.Type == "file" || field.DocumentKind != "" && field.DocumentKind != "unknown" {
+				accepted, witnessErr := legacyStepDocumentStillAccepted(ctx, active, lazy, field)
+				if witnessErr != nil {
+					return filled, hasFields, witnessErr
+				}
+				if !accepted {
+					return filled, hasFields, fillErr
+				}
+			}
+		}
+		documents.retry = true
+	}
+	return filled, hasFields, err
+}
+
+func (b *Bot) fillFormStepOnce(ctx context.Context, page *rod.Page, lazy *lazyDocGen, opts ...FillFormStepOpts) (filled bool, hasFields bool, err error) {
 	fillOpts := mergeFillFormStepOpts(opts)
 	// Prefer the document (top page or iframe) that hosts the apply form.
 	// LinkedIn SDUI often mounts Easy Apply in a CDP frame opaque to top-page JS.
@@ -1891,6 +1995,7 @@ func (b *Bot) fillFormStep(ctx context.Context, page *rod.Page, lazy *lazyDocGen
 	}
 
 	var fields []formField
+	var recoveryErr error
 	for _, p := range pages {
 		_, _ = p.Eval(`() => {
 			window.scrollTo(0, 0);
@@ -1900,6 +2005,9 @@ func (b *Bot) fillFormStep(ctx context.Context, page *rod.Page, lazy *lazyDocGen
 		time.Sleep(80 * time.Millisecond)
 
 		scanArgs := map[string]interface{}{}
+		if fillOpts.IncludeAnsweredFields {
+			scanArgs["includeAnsweredFields"] = true
+		}
 		if fillOpts.IncludeAnsweredRadios {
 			scanArgs["includeAnsweredRadios"] = true
 		}
@@ -1911,6 +2019,14 @@ func (b *Bot) fillFormStep(ctx context.Context, page *rod.Page, lazy *lazyDocGen
 		if err := json.Unmarshal([]byte(res.Value.String()), &scanned); err != nil {
 			continue
 		}
+		scanned, err = b.recoverCurrentForm(ctx, p, scanned, !fillOpts.IncludeAnsweredFields)
+		if err != nil {
+			if recovery.ErrorCode(err) == recovery.InvalidScope && len(scanned) == 0 {
+				recoveryErr = err
+				continue
+			}
+			return false, true, err
+		}
 		if len(scanned) > 0 {
 			fields = scanned
 			page = p
@@ -1918,6 +2034,9 @@ func (b *Bot) fillFormStep(ctx context.Context, page *rod.Page, lazy *lazyDocGen
 		}
 	}
 	if len(fields) == 0 {
+		if recoveryErr != nil {
+			return false, true, recoveryErr
+		}
 		log.Debug().Msg("form: scan found no fields")
 		// Probe for visible inputs to distinguish "genuinely empty step" from "selector break".
 		hasVisibleButUnscanned := false
@@ -1966,6 +2085,11 @@ func (b *Bot) fillFormStep(ctx context.Context, page *rod.Page, lazy *lazyDocGen
 	}
 
 	lazy.applyCaps(capsFromFormFields(fields))
+	if b.cfg.ApplicationAnswers != nil {
+		if err := b.prepareLinkedInScannedFields(ctx, page, fields); err != nil {
+			return filled, true, err
+		}
+	}
 	if err := b.prepareLegacyAnswers(ctx, lazy, fields); err != nil {
 		return filled, true, err
 	}
@@ -1998,9 +2122,32 @@ func (b *Bot) fillFormStep(ctx context.Context, page *rod.Page, lazy *lazyDocGen
 		}
 		usedAnswer := ""
 		lazy.answerActiveKey = legacyFieldKey(f)
+		_, hasAnswerPlan := lazy.answerPlan[legacyFieldKey(f)]
+		if f.Recovered != nil || hasAnswerPlan {
+			if err := checkRecoveryBrowserGuard(ctx); err != nil {
+				return filled, true, err
+			}
+			didFill, fillErr := b.fillRecoveredLegacyField(ctx, page, lazy, f)
+			filled = filled || didFill
+			if fillErr != nil {
+				return filled, true, fillErr
+			}
+			continue
+		}
 		switch f.Type {
 
 		case "file":
+			if state := legacyStepDocumentsFrom(ctx); state != nil && state.retry {
+				accepted, witnessErr := legacyStepDocumentStillAccepted(ctx, page, lazy, f)
+				if witnessErr != nil {
+					return filled, true, witnessErr
+				}
+				if !accepted {
+					return filled, true, recovery.Fail(recovery.Stale, errUploadIdentityUnverifiable)
+				}
+				filled = true
+				continue
+			}
 			resumePath, coverPath := lazy.get()
 			if lazy.policyBlocked() {
 				return filled, true, fmt.Errorf("documents: %s", lazy.holdReason)
@@ -2100,6 +2247,9 @@ func (b *Bot) fillFormStep(ctx context.Context, page *rod.Page, lazy *lazyDocGen
 			}
 			log.Info().Str("path", path).Str("kind", kindLabel).Str("filename", filepath.Base(path)).Msg("form: file uploaded")
 			filled = true
+			if err := rememberLegacyStepDocument(ctx, page, f, path); err != nil {
+				return filled, true, err
+			}
 			if f.UploadViaButton {
 				want := strings.ToLower(filepath.Base(path))
 				group := f.ResumeGroupName
@@ -2445,6 +2595,9 @@ func (b *Bot) fillFormStep(ctx context.Context, page *rod.Page, lazy *lazyDocGen
 		}
 	}
 
+	if err := promoteRecoveredFormFields(ctx, page, fields); err != nil {
+		return filled, true, err
+	}
 	if refilled, rErr := b.refillLinkedInOverLimitFields(ctx, page, lazy); rErr != nil {
 		return filled, true, rErr
 	} else if refilled {

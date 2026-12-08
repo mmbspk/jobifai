@@ -104,10 +104,18 @@ func TestAdaptiveInitialReadiness_UntrustedEmptyStepsDoNotNavigate(t *testing.T)
 			ac := newAttemptContext(b.cfg.UserID, "linkedin", job.ID, job.URL, job.Title, job.Company, "readiness_fixture", "")
 			ac.Engine = domain.ApplyEngineAdaptive
 			beginAttempt(db, ac)
-			ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+			deadline := 2 * time.Second
+			if tc.name == "wrong subject" {
+				deadline = 5 * time.Second
+			}
+			ctx, cancel := context.WithTimeout(t.Context(), deadline)
 			defer cancel()
 			err := b.adaptiveEasyApply(ctx, page, &lazyDocGen{b: b, ctx: ctx, job: job, attemptID: ac.AttemptID}, ac)
-			require.ErrorIs(t, err, context.DeadlineExceeded)
+			if tc.name == "wrong subject" {
+				require.ErrorIs(t, err, errLinkedInIdentity, "a conflicting native launch is held before readiness polling")
+			} else {
+				require.ErrorIs(t, err, context.DeadlineExceeded)
+			}
 			value, err := page.Eval(`()=>[window.nextClicks,window.submits,!!document.getElementById('application')]`)
 			require.NoError(t, err)
 			require.Zero(t, value.Value.Get("0").Int())

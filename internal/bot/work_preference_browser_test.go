@@ -144,3 +144,59 @@ func TestWorkerBrowser_HybridPreferenceSeekCompletesWithoutModel(t *testing.T) {
 	require.Equal(t, "yes", state.Value.Get("choice").String())
 	require.Equal(t, "1", state.Value.Get("submits").String())
 }
+
+func TestWorkerBrowser_LaterSearchTargetAnswersUseThatCityForBothEngines(t *testing.T) {
+	for _, mode := range []domain.ApplyEngineMode{domain.ApplyEngineLegacy, domain.ApplyEngineAdaptive} {
+		for _, platform := range []domain.Platform{domain.PlatformLinkedIn, domain.PlatformSeek} {
+			t.Run(string(mode)+"/"+string(platform), func(t *testing.T) {
+				database := openMappingDB(t)
+				settings := config.NewStore(database)
+				require.NoError(t, settings.Set(domain.SystemUserID, keyApplyEngineConfig, domain.ApplyEngineConfig{Mode: mode}))
+				preferences := domain.WorkPreferences{SearchTargets: []domain.SearchTarget{{Location: "Adelaide", Onsite: true}, {Location: "Melbourne", Hybrid: true}}}
+				preferences.Normalize()
+				profile := basicProfile()
+				profile.ApplicationDefaults.FormAnswers = nil
+				recorder := &answerRecorderStub{}
+				b := New(Config{DB: database, UserID: "later-target", Platform: platform, EngineStore: settings, Profile: profile, ApplicationAnswers: recorder, Preferences: preferences, PreferencesLoader: func() *domain.WorkPreferences { copy := preferences; return &copy }})
+				b.cfg.Settings.HumanBehavior.PauseBetweenJobsMin = 1
+				b.cfg.Settings.HumanBehavior.PauseBetweenJobsMax = 2
+				browser := workerFixtureBrowser(t, func(raw string) string {
+					if platform == domain.PlatformLinkedIn {
+						return workPreferenceWorkerHTML(linkedInExpectedID(raw), "Are you comfortable working in a hybrid setting?")
+					}
+					page := seekWorkerHTML(raw)
+					if !strings.Contains(raw, "/apply") {
+						return page
+					}
+					page = strings.Replace(page, `<label for="notice">How soon can you leave?</label><input id="notice">`, `<fieldset><legend>Are you comfortable working in a hybrid setting?</legend><label><input name=hybrid type=radio value=yes required>Yes</label><label><input name=hybrid type=radio value=no required>No</label></fieldset>`, 1)
+					return strings.Replace(page, `localStorage.setItem('lastNotice',document.getElementById('notice').value);`, `const selected=document.querySelector('input[name=hybrid]:checked');if(!selected)return;localStorage.setItem('hybrid-choice',selected.value);`, 1)
+				})
+				target := preferences.SearchTargets[1]
+				job := linkedInJob{ID: "82345681", Title: "Coordinator", Company: "Acme Inc.", searchTarget: &target}
+				if platform == domain.PlatformLinkedIn {
+					job.URL = "https://www.linkedin.com/jobs/view/" + job.ID
+				} else {
+					job.URL = "https://au.seek.com/job/" + job.ID
+				}
+				ctx, cancel := context.WithTimeout(t.Context(), 25*time.Second)
+				defer cancel()
+				lazy := &lazyDocGen{b: b, ctx: ctx, job: job}
+				require.NoError(t, b.bindSearchPreferenceFacts(lazy))
+				if platform == domain.PlatformLinkedIn {
+					require.True(t, b.submitEasyApply(ctx, browser, job, lazy, 8, "fixture", nil, llm.UsageSnapshot{}))
+				} else {
+					seek := seekJob{ID: job.ID, URL: job.URL, Title: job.Title, Company: job.Company, EasyApply: true, searchTarget: &target}
+					require.Equal(t, seekSubmitApplied, b.submitSeekApplication(ctx, browser, seek, lazy, 8, "fixture", nil, llm.UsageSnapshot{}))
+				}
+				probe := navigateAndWait(t, browser, job.URL)
+				state, err := probe.Eval(`()=>[localStorage.getItem('hybrid-choice'),localStorage.getItem('submits')].join('|')`)
+				require.NoError(t, err)
+				require.Equal(t, "yes|1", state.Value.String(), "the first target's onsite preference cannot govern a later hybrid application")
+				var confirmed int
+				require.NoError(t, database.QueryRow("SELECT COUNT(*) FROM apply_attempts WHERE user_id=? AND job_id=? AND outcome='submitted_confirmed' AND engine=?", b.cfg.UserID, job.ID, mode).Scan(&confirmed))
+				require.Equal(t, 1, confirmed)
+				require.Empty(t, recorder.proposals, "a supported city preference must not create a missing-answer review")
+			})
+		}
+	}
+}

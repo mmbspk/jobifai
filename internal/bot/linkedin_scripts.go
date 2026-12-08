@@ -3,11 +3,12 @@ package bot
 // One resolver owns classification and live control lookup. It is given the intended
 // job ID, never inferred from whichever recommendation is currently selected.
 // No whole-document label, SDUI flag, or success-text fallback is authoritative.
-const jsLinkedInResolve = `(expectedID, click = false, expandDescription = false, expectedTitle = '', expectedCompany = '', controlOnly = false, descriptionControlOnly = false) => {
+const jsLinkedInResolve = `(expectedID, click = false, expandDescription = false, expectedTitle = '', expectedCompany = '', controlOnly = false, descriptionControlOnly = false, readOnlyIdentity = false) => {
  const out = {kind:'unknown', reason:'identity_unverified', expected_id:expectedID,
    observed_id:'', identity_verified:false, label:'', destination:'', url:location.origin+location.pathname,
    description:'', description_source:'', description_candidates:0, description_incomplete:true, header_text:'', company:'', action:''};
  const finish = () => controlOnly || descriptionControlOnly ? null : JSON.stringify(out);
+ if(readOnlyIdentity && (click || controlOnly || descriptionControlOnly))return finish();
  const pathID = u => { const m = u.pathname.match(/^\/jobs\/view\/([^/]+)/); return m ? m[1] : ''; };
  const current = new URL(location.href);
  if(!/(^|\.)linkedin\.com$/i.test(current.hostname) && !['localhost','127.0.0.1','[::1]'].includes(current.hostname)) {out.reason='unexpected_origin';return finish();}
@@ -120,6 +121,14 @@ const jsLinkedInResolve = `(expectedID, click = false, expandDescription = false
    descriptions.push(...semanticDescriptions);
  }
  out.description_candidates=descriptions.length;
+ const documentTitleHint=()=>{
+   const clean=s=>String(s||'').replace(/\s+/g,' ').trim();
+   if(document.title.length>512||!/\s*\|\s*LinkedIn\s*$/i.test(document.title))return null;
+   const value=clean(document.title).replace(/\s*\|\s*LinkedIn\s*$/i,'');
+   const divider=value.lastIndexOf('|');if(divider<0)return null;
+   const title=value.slice(0,divider).trim().replace(/^\(\d+\)\s*/,'');
+   const company=value.slice(divider+1).trim();return title&&company?{title,company}:null;
+ };
  const applyControl = el => /\beasy apply\b|\blinkedin apply\b|^apply\b/i.test(((el.getAttribute('aria-label')||'')+' '+(el.innerText||el.textContent||'')).trim());
  const submittedStatusCard=(owner,description)=>{
    const statusExcluded=el=>excluded(el)||description.contains(el)||!!el.closest('.jobs-description,.jobs-description-content__text,[data-job-description]');
@@ -171,7 +180,10 @@ const jsLinkedInResolve = `(expectedID, click = false, expandDescription = false
      // this listing when its explicit markers, declared metadata and one local
      // status card agree. Description text and recommendations are excluded.
      let submittedCard=null;
-     if(!conflict && expectedTitle && expectedCompany) {
+     const readHint=readOnlyIdentity&&!expectedTitle&&!expectedCompany?documentTitleHint():null;
+     const submittedTitle=expectedTitle || readHint?.title || '';
+     const submittedCompany=expectedCompany || readHint?.company || '';
+     if(!conflict && submittedTitle && submittedCompany) {
        submittedCard=submittedStatusCard(owner,descriptions[0]);
      }
        const headers=new Map();
@@ -182,9 +194,10 @@ const jsLinkedInResolve = `(expectedID, click = false, expandDescription = false
            if(!visible(header)) continue;
            const titles=all(header,'h1, h2, p').filter(el=>!excluded(el) && visible(el) && (el.matches('h1,h2') || (expectedTitle && norm(el.innerText || el.textContent)===norm(expectedTitle))));
            if(!actions.length) {
-             const matches=titles.filter(el=>norm(el.innerText||el.textContent)===norm(expectedTitle));
+             const matches=all(header,'h1,h2,p').filter(el=>!excluded(el)&&visible(el)&&norm(el.innerText||el.textContent)===norm(submittedTitle));
              const declaredCompany=norm((company.getAttribute('aria-label')||'').replace(/^Company,\s*/i,'').replace(/[.,]\s*$/,''));
-             if(!submittedCard || matches.length!==1 || declaredCompany!==norm(expectedCompany).replace(/[.,]\s*$/,''))continue;
+             if(!submittedCard || matches.length!==1 || declaredCompany!==norm(submittedCompany).replace(/[.,]\s*$/,''))continue;
+             if(readHint&&!expectedTitle){const first=all(header,'h1,h2,p').find(el=>!excluded(el)&&visible(el)&&!company.contains(el)&&norm(el.innerText||el.textContent)&&norm(el.innerText||el.textContent).replace(/[.,]\s*$/,'')!==declaredCompany);if(first!==matches[0])continue;}
              headers.set(header,{title:matches[0],submittedCard});
              break;
            }
@@ -267,7 +280,13 @@ const jsLinkedInResolve = `(expectedID, click = false, expandDescription = false
    if(descPanes.length === 1) scope = descPanes[0];
  }
  out.pane_diagnostics={candidate_roots:roots.length,verified_roots:verified.length,scoped_panes:scopes.length,matching_descriptions:descriptions.length,semantic_descriptions:semanticDescriptions.size};
- if(!scope) {out.reason='job_pane_not_unique'; return finish();}
+ if(!scope) {
+   const conflict=roots.some(root=>!excluded(root)&&visible(root)&&(foreignHeadingJob(root)||(ownID(root)&&ownID(root)!==expectedID)));
+   const companies=all(document,'[aria-label^="Company,"]').filter(el=>!excluded(el));
+   Object.assign(out.pane_diagnostics,{matching_banners:all(document,'[id^="JobDetails_ManageJobBanner_"]').filter(el=>el.id==='JobDetails_ManageJobBanner_'+expectedID&&!excluded(el)).length,displayed_companies:companies.filter(displayed).length,visible_companies:companies.filter(visible).length});
+   out.reason=scopes.length===0&&!conflict?'job_pane_structure_missing':'job_pane_not_unique';
+   return finish();
+ }
  const root = scope;
  const ownedDescriptionForHeader=sduiPanes.get(root)?.description;
  const headerElement=el=>!el.closest('.jobs-description,.jobs-description-content__text,[data-job-description],[id^="JobDetails_AboutTheJob_"]') && !(ownedDescriptionForHeader&&ownedDescriptionForHeader.contains(el));
@@ -279,7 +298,7 @@ const jsLinkedInResolve = `(expectedID, click = false, expandDescription = false
  const companyName=s=>normalized(s).replace(/\b(pty|ltd|limited|inc|llc)\b\.?/g,'').replace(/\s+/g,' ').trim();
  const companyNames=[...new Set(all(root,'[aria-label^="Company,"], .job-details-jobs-unified-top-card__company-name, .jobs-unified-top-card__company-name, [data-testid="job-detail-company-name"]').filter(el=>headerElement(el)&&visible(el)&&belongs(el)).map(el=>{
    const label=el.getAttribute('aria-label')||'';
-   return (/^Company,/i.test(label)?label.replace(/^Company,\s*/i,''):el.textContent||'').replace(/\s+/g,' ').replace(/[.,]\s*$/,'').trim();
+   return (/^Company,/i.test(label)?label.replace(/^Company,\s*/i,''):el.textContent||'').replace(/\s+/g,' ').replace(/[.,]+\s*$/,'').trim();
  }).filter(Boolean))];
  if(companyNames.length>1) {out.reason='company_not_unique';return finish();}
  const company=companyNames[0]||'';
@@ -303,12 +322,9 @@ const jsLinkedInResolve = `(expectedID, click = false, expandDescription = false
  // The URL-only SDUI header may render its title as p, without a heading
  // role. Document metadata is a hint only: the company and visible text
  // must independently agree inside this already job-ID-verified header.
- if(!out.title && !expectedTitle && company && /\s*\|\s*LinkedIn\s*$/i.test(document.title)) {
+ if(!out.title && !expectedTitle && company) {
    const titleText=s=>String(s||'').replace(/\s+/g,' ').trim();
-   const pageTitle=titleText(document.title).replace(/\s*\|\s*LinkedIn\s*$/i,'');
-   const divider=pageTitle.lastIndexOf('|');
-   const hintedCompany=divider<0?'':pageTitle.slice(divider+1).trim();
-   const hintedTitle=divider<0?'':pageTitle.slice(0,divider).trim().replace(/^\(\d+\)\s*/,'');
+   const hint=documentTitleHint(),hintedCompany=hint?.company||'',hintedTitle=hint?.title||'';
    const ownedDescription=sduiPanes.get(root)?.description;
    if(hintedTitle && companyName(hintedCompany)===companyName(company)) {
      const matches=all(root,'h1,h2,p').filter(el=>visible(el)&&belongs(el)&&
@@ -320,6 +336,15 @@ const jsLinkedInResolve = `(expectedID, click = false, expandDescription = false
    }
  }
  out.reason='control_not_found';
+ // Explicit workplace chips belong to this verified header. Description
+ // terms such as Hybrid-IT and a recommendation's tags are not preferences.
+ const workplaceModes=new Set();
+ for(const el of all(root,'button,[role=button],.job-details-jobs-unified-top-card__workplace-type,[data-workplace-type]')){
+   if(!headerElement(el)||!visible(el)||!belongs(el)||el.closest('[aria-label^="Company,"]'))continue;
+   const text=normalized(el.innerText||el.textContent),explicit=normalized(el.getAttribute('data-workplace-type')||'');
+   for(const value of [text,explicit]){if(/^(on-site|on site|onsite)$/.test(value))workplaceModes.add('onsite');else if(value==='hybrid'||value==='remote')workplaceModes.add(value);}
+ }
+ out.workplaces=[...workplaceModes];
  // Read only a description inside this verified pane, never the whole page.
  const descriptionSelector='.jobs-description, .jobs-description-content__text, [data-job-description]';
  const descriptionRoot=verified.find(pane=>pane.contains(root) && pane.querySelector(descriptionSelector)) || root;

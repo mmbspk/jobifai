@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -112,21 +113,51 @@ func TestPhoneCountryFallback_SharedCodeUsesPhoneRegionAndRejectsWrongProposal(t
 			profile := basicProfile()
 			profile.PersonalInformation.Phone, profile.PersonalInformation.Country, profile.PersonalInformation.PhonePrefix = tc.phone, tc.country, ""
 			snap := unfamiliarPhoneCountrySnapshot()
-			server := newGroundedCountingServer(t, func([]byte) string { return phoneFallbackProposal(profile, tc.choice) })
+			var proposalRequests, verifierRequests atomic.Int32
+			server := newCountingServer(t, func(body []byte) string {
+				if strings.Contains(string(body), "VERIFY_GROUNDED_FORM_ANSWERS_V1") {
+					verifierRequests.Add(1)
+					return fixtureGroundedVerdicts(body, true)
+				}
+				proposalRequests.Add(1)
+				return phoneFallbackProposal(profile, tc.choice)
+			})
 			result, err := (&StepInterpreter{LLM: NewLLMFormInterpreter(server.newClient(t))}).InterpretStep(context.Background(), snap, profile)
 			require.NoError(t, err)
 			require.False(t, result.Paused, "%+v", result.Fields)
 			require.Equal(t, tc.choice, resFor(t, result, "f0").Value)
+			require.Equal(t, int32(1), proposalRequests.Load())
+			require.Equal(t, int32(1), verifierRequests.Load())
+			require.Equal(t, int32(2), server.requests.Load())
 			wrong := "Canada (+1)"
 			if tc.choice == wrong {
 				wrong = "United States (+1)"
 			}
-			wrongServer := newGroundedCountingServer(t, func([]byte) string { return phoneFallbackProposal(profile, wrong) })
+			var wrongProposals, corrections, wrongVerifiers, approvals atomic.Int32
+			wrongServer := newCountingServer(t, func(body []byte) string {
+				prompt := string(body)
+				if strings.Contains(prompt, "VERIFY_GROUNDED_FORM_ANSWERS_V1") {
+					wrongVerifiers.Add(1)
+					approvals.Add(1)
+					return fixtureGroundedVerdicts(body, true)
+				}
+				wrongProposals.Add(1)
+				if strings.Contains(prompt, "FORM_SEMANTIC_ANSWER_CORRECTION_V1") {
+					corrections.Add(1)
+				}
+				// The one correction request repeats the same contradictory phone
+				// region; it cannot obtain an approving independent verdict.
+				return phoneFallbackProposal(profile, wrong)
+			})
 			wrongResult, err := (&StepInterpreter{LLM: NewLLMFormInterpreter(wrongServer.newClient(t))}).InterpretStep(context.Background(), snap, profile)
 			require.NoError(t, err)
 			require.True(t, wrongResult.Paused)
 			require.Empty(t, resFor(t, wrongResult, "f0").Value)
-			require.Equal(t, int32(1), wrongServer.requests.Load(), "a contradictory proposal is rejected before independent verification")
+			require.Equal(t, int32(2), wrongProposals.Load())
+			require.Equal(t, int32(1), corrections.Load())
+			require.Zero(t, wrongVerifiers.Load(), "the wrong phone region stays outside independent verification")
+			require.Zero(t, approvals.Load())
+			require.Equal(t, int32(2), wrongServer.requests.Load(), "one bounded correction proposal cannot approve the contradictory answer")
 		})
 	}
 }
@@ -134,15 +165,28 @@ func TestPhoneCountryFallback_SharedCodeUsesPhoneRegionAndRejectsWrongProposal(t
 func TestPhoneCountryFallback_IndependentVerifierMustApprove(t *testing.T) {
 	profile := basicProfile()
 	profile.PersonalInformation.Phone, profile.PersonalInformation.Country, profile.PersonalInformation.PhonePrefix = "0412 345 678", "Australia", ""
+	var proposalRequests, corrections, verifierRequests atomic.Int32
 	server := newCountingServer(t, func(body []byte) string {
-		if strings.Contains(string(body), "VERIFY_GROUNDED_FORM_ANSWERS_V1") {
+		prompt := string(body)
+		if strings.Contains(prompt, "VERIFY_GROUNDED_FORM_ANSWERS_V1") {
+			verifierRequests.Add(1)
 			return fixtureGroundedVerdicts(body, false)
 		}
+		proposalRequests.Add(1)
+		if strings.Contains(prompt, "FORM_SEMANTIC_ANSWER_CORRECTION_V1") {
+			corrections.Add(1)
+		}
+		// Unchanged answer/evidence earns no second verifier after rejection.
 		return phoneFallbackProposal(profile, "Australia (+61)")
 	})
 	result, err := (&StepInterpreter{LLM: NewLLMFormInterpreter(server.newClient(t))}).InterpretStep(context.Background(), unfamiliarPhoneCountrySnapshot(), profile)
 	require.NoError(t, err)
 	require.True(t, result.Paused)
 	require.Empty(t, resFor(t, result, "f0").Value)
-	require.Equal(t, int32(2), server.requests.Load())
+	require.True(t, resFor(t, result, "f0").Pending)
+	require.NotEqual(t, ProvenanceVerifiedByModel, resFor(t, result, "f0").Provenance)
+	require.Equal(t, int32(2), proposalRequests.Load())
+	require.Equal(t, int32(1), corrections.Load())
+	require.Equal(t, int32(1), verifierRequests.Load(), "unchanged corrected proposal cannot repeat the rejected verifier")
+	require.Equal(t, int32(3), server.requests.Load())
 }

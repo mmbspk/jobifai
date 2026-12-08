@@ -3,6 +3,7 @@ package bot
 import (
 	"encoding/json"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -35,6 +36,87 @@ func seekLegacyPREvidence() []ProfileEvidence {
 	return []ProfileEvidence{{Path: "/application_defaults/work_rights/1/status", Quote: "yes"}, {Path: "/application_defaults/work_rights/1/visa_type", Quote: "PR"}}
 }
 
+func seekCheckboxWorkRightsField() SnapField {
+	return SnapField{Ref: "f0", Label: "Please select your current working rights status", JobLocation: "Adelaide SA", Type: SnapTypeCheckbox, Required: true, Options: []string{
+		"I am an Australian Citizen", "I am an Australian Permanent Resident or NZ Citizen",
+		"I have temporary working rights with no restrictions", "I have temporary working rights with restrictions",
+		"I require sponsorship now or in the future",
+	}, OptionValues: []string{"on", "on", "on", "on", "on"}}
+}
+
+func TestSeekWorkRights_CheckboxCategoriesRetainIndependentVerification(t *testing.T) {
+	for _, approved := range []bool{true, false} {
+		t.Run(map[bool]string{true: "approved", false: "rejected"}[approved], func(t *testing.T) {
+			profile, field := seekLegacyPRProfile(), seekCheckboxWorkRightsField()
+			snap := makeSnap(field)
+			snap.Platform = "seek"
+			proposal := LLMFieldProposal{Ref: "f0", Action: "fill", IntentType: FieldIntentLLM, Value: field.Options[1], Evidence: seekLegacyPREvidence()}
+			raw, err := json.Marshal([]LLMFieldProposal{proposal})
+			require.NoError(t, err)
+			var verifications atomic.Int32
+			server := newCountingServer(t, func(body []byte) string {
+				if strings.Contains(string(body), "VERIFY_GROUNDED_FORM_ANSWERS_V1") {
+					verifications.Add(1)
+					return fixtureGroundedVerdicts(body, approved)
+				}
+				return string(raw)
+			})
+			proposals, err := NewLLMFormInterpreter(server.newClient(t)).InterpretFields(t.Context(), profile, snap, []string{"f0"})
+			require.NoError(t, err)
+			results := validateLLMProposals(proposals, []string{"f0"}, snap, profile)
+			require.Len(t, results, 1)
+			require.Equal(t, !approved, results[0].Pending)
+			require.EqualValues(t, 1, verifications.Load())
+			if approved {
+				require.Equal(t, field.Options[1], results[0].Value)
+				require.Equal(t, ProvenanceVerifiedByModel, results[0].Provenance)
+			} else {
+				require.Empty(t, results[0].Value)
+				require.Nil(t, proposals[0].grounded)
+			}
+		})
+	}
+}
+
+func TestSeekWorkRights_CheckboxCategoriesCannotGrantUnsupportedFacts(t *testing.T) {
+	for _, test := range []struct {
+		name   string
+		mutate func(*domain.ResumeProfile, *SnapField, *LLMFieldProposal)
+	}{
+		{"plain authority is not residency", func(p *domain.ResumeProfile, f *SnapField, q *LLMFieldProposal) {
+			p.ApplicationDefaults.WorkRights[1].VisaType = ""
+			q.Evidence = q.Evidence[:1]
+		}},
+		{"citizenship is not inferred", func(p *domain.ResumeProfile, f *SnapField, q *LLMFieldProposal) { q.Value = f.Options[0] }},
+		{"multiple choices cannot add citizenship", func(p *domain.ResumeProfile, f *SnapField, q *LLMFieldProposal) {
+			q.Value = f.Options[0] + "," + f.Options[1]
+		}},
+		{"AND cannot replace OR", func(p *domain.ResumeProfile, f *SnapField, q *LLMFieldProposal) {
+			f.Options[1] = "I am an Australian Permanent Resident and NZ Citizen"
+			q.Value = f.Options[1]
+		}},
+		{"different country source", func(p *domain.ResumeProfile, f *SnapField, q *LLMFieldProposal) {
+			p.ApplicationDefaults.WorkRights[0].VisaType = "PR"
+			q.Evidence = []ProfileEvidence{{Path: "/application_defaults/work_rights/0/status", Quote: "yes"}, {Path: "/application_defaults/work_rights/0/visa_type", Quote: "PR"}}
+		}},
+		{"foreign listing context", func(p *domain.ResumeProfile, f *SnapField, q *LLMFieldProposal) { f.JobLocation = "Berlin, Germany" }},
+		{"country-less categories", func(p *domain.ResumeProfile, f *SnapField, q *LLMFieldProposal) {
+			f.Options = []string{"Citizen", "Permanent resident or NZ citizen"}
+			q.Value = f.Options[1]
+		}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			profile, field := seekLegacyPRProfile(), seekCheckboxWorkRightsField()
+			proposal := LLMFieldProposal{Ref: "f0", Action: "fill", IntentType: FieldIntentLLM, Value: field.Options[1], Evidence: seekLegacyPREvidence()}
+			test.mutate(profile, &field, &proposal)
+			snap := makeSnap(field)
+			snap.Platform = "seek"
+			_, ok := prepareGroundedCandidate(profile, snap, &proposal)
+			require.False(t, ok)
+		})
+	}
+}
+
 func TestSeekWorkRights_LegacyPRGroupedChoiceNeedsIndependentVerification(t *testing.T) {
 	for _, approved := range []bool{true, false} {
 		t.Run(map[bool]string{true: "approved", false: "rejected"}[approved], func(t *testing.T) {
@@ -45,11 +127,23 @@ func TestSeekWorkRights_LegacyPRGroupedChoiceNeedsIndependentVerification(t *tes
 			proposal := LLMFieldProposal{Ref: "f0", Action: "fill", IntentType: FieldIntentLLM, Value: seekPermanentResidentChoice, Evidence: seekLegacyPREvidence()}
 			raw, err := json.Marshal([]LLMFieldProposal{proposal})
 			require.NoError(t, err)
+			var proposalRequests, corrections, verifierRequests, approvals atomic.Int32
 			server := newCountingServer(t, func(body []byte) string {
-				if strings.Contains(string(body), "VERIFY_GROUNDED_FORM_ANSWERS_V1") {
+				prompt := string(body)
+				if strings.Contains(prompt, "VERIFY_GROUNDED_FORM_ANSWERS_V1") {
+					verifierRequests.Add(1)
+					if approved {
+						approvals.Add(1)
+					}
 					require.Contains(t, string(body), "/application_defaults/work_rights/1/visa_type")
 					return fixtureGroundedVerdicts(body, approved)
 				}
+				proposalRequests.Add(1)
+				if strings.Contains(prompt, "FORM_SEMANTIC_ANSWER_CORRECTION_V1") {
+					corrections.Add(1)
+				}
+				// A rejected grouped choice is repeated by this fixture. The new
+				// proposal request must not reopen that independent rejection.
 				return string(raw)
 			})
 			proposals, err := NewLLMFormInterpreter(server.newClient(t)).InterpretFields(t.Context(), profile, snap, []string{"f0"})
@@ -60,8 +154,20 @@ func TestSeekWorkRights_LegacyPRGroupedChoiceNeedsIndependentVerification(t *tes
 			if approved {
 				require.Equal(t, seekPermanentResidentChoice, results[0].Value)
 				require.Equal(t, ProvenanceVerifiedByModel, results[0].Provenance)
+				require.Equal(t, int32(1), proposalRequests.Load())
+				require.Zero(t, corrections.Load())
+				require.Equal(t, int32(1), approvals.Load())
+				require.Equal(t, int32(2), server.requests.Load())
+			} else {
+				require.Empty(t, results[0].Value)
+				require.Nil(t, proposals[0].grounded)
+				require.NotEqual(t, ProvenanceVerifiedByModel, results[0].Provenance)
+				require.Equal(t, int32(2), proposalRequests.Load())
+				require.Equal(t, int32(1), corrections.Load())
+				require.Zero(t, approvals.Load())
+				require.Equal(t, int32(3), server.requests.Load())
 			}
-			require.Equal(t, int32(2), server.requests.Load(), "the alias never substitutes for independent meaning verification")
+			require.Equal(t, int32(1), verifierRequests.Load(), "an unchanged grouped choice cannot repeat its independent meaning verdict")
 		})
 	}
 }
@@ -136,6 +242,7 @@ func TestSeekWorkRights_LegacyPRAuthorityAndChoiceGuards(t *testing.T) {
 		}},
 		{"missing jurisdiction", func(p *domain.ResumeProfile, f *SnapField, q *LLMFieldProposal) {
 			f.Label = "Which statement describes your right to work?"
+			f.Options = []string{"I'm a citizen", seekPermanentResidentChoice}
 		}},
 		{"expiry is retained", func(p *domain.ResumeProfile, f *SnapField, q *LLMFieldProposal) {
 			p.ApplicationDefaults.WorkRights[1].VisaExpiryDate = time.Now().UTC().AddDate(0, 0, -1).Format("2006-01-02")

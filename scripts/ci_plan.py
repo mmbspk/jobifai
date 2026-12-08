@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Plan PR checks from changed files and Go's reverse import graph."""
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
 import os
@@ -8,6 +9,7 @@ from pathlib import Path, PurePosixPath
 import re
 import shutil
 import subprocess
+import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 SHARED = {'go.mod', 'go.sum', 'Makefile', 'Dockerfile', '.golangci.yml'}
@@ -114,6 +116,55 @@ def local_go_patterns(packages, module):
     return ['.' if p == module else './' + p[len(module) + 1:] for p in packages]
 
 
+def merge_atomic_coverage(profiles, destination):
+    blocks = {}
+    for profile in profiles:
+        lines = Path(profile).read_text().splitlines()
+        if not lines or lines[0] != 'mode: atomic':
+            raise ValueError('Expected race-enabled atomic coverage')
+        for line in lines[1:]:
+            block, statements, count = line.rsplit(' ', 2)
+            if block in blocks and blocks[block][0] != int(statements):
+                raise ValueError('Coverage blocks disagree')
+            previous = blocks.get(block, (int(statements), 0))
+            blocks[block] = (previous[0], previous[1] + int(count))
+    Path(destination).write_text('mode: atomic\n' + ''.join(
+        f'{block} {statements} {count}\n' for block, (statements, count) in sorted(blocks.items())))
+
+
+def run_go_tests(packages):
+    base = ['go', 'test', '-race', '-count=1', '-timeout=45m']
+    bot = next((package for package in packages if package.endswith('/internal/bot')), None)
+    if bot is None:
+        check(base + ['-coverprofile=coverage.out'] + packages, cwd=ROOT)
+        return
+    # This package's sequential Chromium fixtures now exceed one 45-minute
+    # invocation. Run every top-level test/seed/example exactly once in two
+    # bounded processes, retaining race checks and aggregating atomic coverage.
+    listing = subprocess.check_output(['go', 'test', '-race', '-list', '.', bot], cwd=ROOT).decode()
+    names = sorted(set(line for line in listing.splitlines() if re.fullmatch(r'(?:Test|Example|Fuzz)\w*', line)))
+    if not names:
+        raise ValueError('No bot tests discovered; refusing an empty qualification')
+    with tempfile.TemporaryDirectory(prefix='jobifai-go-coverage-') as temporary:
+        profiles, commands = [], []
+        others = [package for package in packages if package != bot]
+        if others:
+            profile = Path(temporary) / 'packages.out'
+            check(base + ['-coverprofile=' + str(profile)] + others, cwd=ROOT)
+            profiles.append(profile)
+        for index in range(min(2, len(names))):
+            profile = Path(temporary) / f'bot-{index}.out'
+            pattern = '^(?:' + '|'.join(re.escape(name) for name in names[index::2]) + ')$'
+            commands.append(base + ['-coverprofile=' + str(profile), '-run', pattern, bot])
+            profiles.append(profile)
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            futures = [executor.submit(check, command, cwd=ROOT) for command in commands]
+            for future in futures:
+                future.result()
+        # A failed invocation never publishes or caches a successful profile.
+        merge_atomic_coverage(profiles, ROOT / 'coverage.out')
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('command', choices=['plan', 'go', 'go-lint', 'e2e', 'gate', 'record-go', 'verify-go'])
@@ -147,11 +198,12 @@ def main():
         packages = json.loads(os.environ['CI_GO_PACKAGES'])
         if not packages:
             raise ValueError('Selected Go job has no packages')
-        cmd = ['go', 'test', '-race', '-count=1', '-timeout=45m', '-coverprofile=coverage.out'] if args.command == 'go' else ['golangci-lint', 'run']
-        if args.command == 'go-lint':
+        if args.command == 'go':
+            run_go_tests(packages)
+        else:
             module = subprocess.check_output(['go', 'list', '-m'], cwd=ROOT).decode().strip()
             packages = local_go_patterns(packages, module)
-        check(cmd + packages, cwd=ROOT)
+            check(['golangci-lint', 'run'] + packages, cwd=ROOT)
     elif args.command == 'e2e':
         specs = json.loads(os.environ['CI_E2E_SPECS'])
         check(['npm', 'run', 'build'], cwd=ROOT / 'web')

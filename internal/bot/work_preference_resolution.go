@@ -134,7 +134,11 @@ func (b *Bot) guardWorkPreferenceResolutions(lazy *lazyDocGen, snap StepSnapshot
 			continue
 		}
 		if preferences == nil {
-			preferences = b.currentPreferences()
+			var prefErr error
+			preferences, prefErr = b.loadPreferencesForJob(lazy.job)
+			if prefErr != nil {
+				return prefErr
+			}
 		}
 		field, exists := snap.FieldByRef(resolution.Ref)
 		current, supported := workPreferenceResolution(field, preferences, profile)
@@ -143,6 +147,8 @@ func (b *Bot) guardWorkPreferenceResolutions(lazy *lazyDocGen, snap StepSnapshot
 		}
 		if lazy.answerPreferencesDigest == "" {
 			lazy.answerPreferencesDigest = workPreferenceDigest(preferences)
+		}
+		if lazy.answerProfileDigest == "" {
 			// Preference answers also depend on profile commute conditions. Keep
 			// those facts current even when no answer-review recorder is wired.
 			lazy.answerProfileDigest = answerEvidenceDigest(profile)

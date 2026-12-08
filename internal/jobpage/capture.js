@@ -1,6 +1,7 @@
 (opts) => {
   const norm = s => String(s || '').replace(/\s+/g, ' ').trim();
   const lower = s => norm(s).toLowerCase();
+  const companyKey = s => lower(s).replace(/[.,]+$/,'');
   const wanted = String(opts.job_id || '');
   // A capture is synchronous. Reuse derived values only within this evaluation,
   // so nested SDUI wrappers do not repeat ancestor/style/text walks. Every
@@ -16,7 +17,7 @@
   const styleFor=memoize(el=>getComputedStyle(el));
   const rawRectFor=memoize(el=>el.getBoundingClientRect());
   const descriptionSelector='[data-automation="jobAdDetails"],[data-testid="job-description"],[data-testid="jobDescriptionText"],[itemprop="description"],.jobs-description-content__text,.jobs-description__content,.jobs-box__html-content,[id^="JobDetails_AboutTheJob_"]';
-  const excludedSelector = 'nav,aside,[role="navigation"],[role="complementary"],[role="dialog"],dialog,form,input,textarea,select,[data-testid*="messag"],[data-automation*="messag"],[class*="messaging"],[class*="msg-overlay"],[id*="SimilarJobs"],[id*="Recommendations"],[data-testid*="recommend"],[data-automation*="recommend"],[data-testid="competitive-jobs"],[class*="jobs-similar"],[class*="job-card"],[data-testid*="company-profile"],[data-automation*="company-profile"]';
+  const excludedSelector = 'nav,aside,[role="navigation"],[role="complementary"],[role="dialog"],dialog,form,input,textarea,select,[contenteditable]:not([contenteditable="false"]),[role="textbox"],[data-testid*="messag"],[data-automation*="messag"],[class*="messaging"],[class*="msg-overlay"],[id*="SimilarJobs"],[id*="Recommendations"],[data-testid*="recommend"],[data-automation*="recommend"],[data-testid="competitive-jobs"],[class*="jobs-similar"],[class*="job-card"],[data-testid*="company-profile"],[data-automation*="company-profile"]';
   const idsFor = memoize(el => {
     const out = [];
     for (const key of ['data-job-id', 'data-job-detail-id']) {
@@ -97,8 +98,17 @@
   });
   const companyHeading = memoize(el => {
     const first=Array.from(el.children).find(n=>norm(n.textContent));
-    const heading=el.matches('h1,h2,h3,h4') ? el : (first && first.matches('h1,h2,h3,h4') ? first : null);
-    return !!heading && /^(about (?:the )?company|company (?:profile|overview|information)|about us|similar jobs|more jobs|recommended)/i.test(norm(heading.textContent));
+    const heading=el.matches('h1,h2,h3,h4,[role="heading"]') ? el : (first && first.matches('h1,h2,h3,h4,[role="heading"]') ? first : (first && first.matches('header') ? first.querySelector('h1,h2,h3,h4,[role="heading"]') : null));
+    if(!heading || !/^(about (?:the )?company|company (?:profile|overview|information)|about us|similar jobs|related jobs|featured jobs|more jobs|recommended|jobs you might|you may also|people also)/i.test(norm(heading.textContent))) return false;
+    if(inDescription(el)){
+      // A native job ad may start with employer context and wrap all role
+      // sections together. Preserve its heading and complete wrapper, while
+      // a standalone company-only section remains excluded.
+      if(el.matches('h1,h2,h3,h4,[role=heading]') || norm(el.textContent)===norm(heading.textContent)) return false;
+      const roleHeading=/^(about (?:the )?role|(?:the )?opportunity|role overview|key (?:responsibilities|requirements)|responsibilities|duties|requirements|qualifications|what (?:you|we)|your (?:role|responsibilities|skills))(?:\b|$)/i;
+      if(Array.from(el.querySelectorAll('h1,h2,h3,h4,[role=heading]')).some(h=>roleHeading.test(norm(h.textContent)))) return false;
+    }
+    return true;
   });
   const knownDescription = memoize(el => el.matches(descriptionSelector));
   const inDescription = memoize(el => !!el.closest(descriptionSelector));
@@ -141,12 +151,99 @@
   };
   const authRequired=Array.from(document.querySelectorAll('form[action*="login"],input[type="password"], [data-testid="login-form"]')).some(visible);
   if(authRequired) return {failure:'authentication_required',nodes:[],candidates:[],allowed_actions:[]};
+  let metadata=null;
+  for (const script of document.querySelectorAll('script[type="application/ld+json"]')) {
+    try {
+      const parsed=JSON.parse(script.textContent);
+      const records=Array.isArray(parsed)?parsed:(Array.isArray(parsed['@graph'])?parsed['@graph']:[parsed]);
+      for(const record of records) {
+        if(record['@type']!=='JobPosting') continue;
+        const ident=record.identifier;
+        const id=typeof ident==='string'?ident:String(ident && (ident.value || ident.name) || '');
+        if(id===wanted) {if(metadata && (metadata.title!==record.title || metadata.hiringOrganization?.name!==record.hiringOrganization?.name)) return {failure:'identity_unverified'};metadata=record;}
+      }
+    } catch(e) {}
+  }
   const roots = Array.from(document.querySelectorAll('main,[role="main"],.jobs-details__main-content,[data-testid="lazy-column"],[data-testid="job-details"],[data-automation="job-detail"]')).filter(el=>!excluded(el));
   const minimalRoots = roots.filter(el => !roots.some(other => other !== el && el.contains(other) && (idsFor(other).includes(wanted) || other.querySelector('[id^="JobDetails_ManageJobBanner_"],[data-job-id="'+wanted+'"]') || seekSubject(other))));
   const actualRoots = (minimalRoots.length ? minimalRoots : roots).filter(el=>visible(el) && (idsFor(el).includes(wanted) || Array.from(el.querySelectorAll('[id],[data-job-id],[data-job-detail-id],[data-entity-urn]')).some(n=>!excluded(n) && idsFor(n).includes(wanted)) || opts.trusted_verified || !!document.querySelector('script[type="application/ld+json"]') || seekSubject(el)));
-  const distinctRoots=actualRoots.filter(el=>!actualRoots.some(other=>other!==el && other.contains(el)));
+  // Unknown outer wrappers can be discovered from current semantic evidence.
+  // The native route is necessary but never supplies a title, company or subject.
+  // Walk only observed primary headings' ancestors; body/html are never scopes.
+  const genericHeaders=new WeakMap();
+  const nativeSubject=(()=>{
+    try {
+      const url=new URL(location.href),job=linkedJob({getAttribute:()=>location.href});
+      const nativePath=opts.platform==='linkedin' ? /^\/jobs\/view\/\d+\/?$/ : /^\/job\/\d+\/?$/;
+      return url.protocol==='https:'&&!url.username&&!url.password&&(!url.port||url.port==='443')&&nativePath.test(url.pathname)&&job&&job.id===wanted&&job.platform===opts.platform&&job.origin===opts.origin;
+    } catch {return false;}
+  })();
+  const genericTitleSelector='h1,[itemprop="title"],[data-automation="job-detail-title"],[data-testid="job-title"],[data-testid="job-detail-title"],.job-details-jobs-unified-top-card__job-title,.jobs-unified-top-card__job-title';
+  const genericCompanySelector='[data-automation="advertiser-name"],[data-automation="job-detail-company-name"],[data-testid="job-detail-company-name"],[data-testid="company-name"],.job-details-jobs-unified-top-card__company-name,.jobs-unified-top-card__company-name,[aria-label^="Company,"],[itemprop="hiringOrganization"] [itemprop="name"]';
+  const genericHeader=root=>{
+    const primary=Array.from(root.querySelectorAll(genericTitleSelector)).filter(el=>!excluded(el)&&visible(el)&&!inDescription(el)&&!companyHeading(el));
+    const headings=primary.filter(el=>!primary.some(other=>other!==el&&el.contains(other)));
+    if(headings.length!==1)return null;
+    const title=headings[0],titleText=norm(title.textContent),expected=norm(opts.title||opts.trusted_title||metadata?.title);
+    if(!titleText||(expected&&lower(titleText)!==lower(expected)))return null;
+    const headingLinks=[title,...Array.from(title.querySelectorAll('a[href]'))].filter(el=>el.matches('a[href]'));
+    if(headingLinks.some(el=>{
+      try {
+        const url=new URL(el.getAttribute('href'),location.href),job=linkedJob(el);
+        if(!job)return /^\/(?:jobs\/view|job)\/\d+(?:\/|$)/.test(url.pathname);
+        return url.protocol!=='https:'||url.username||url.password||(url.port&&url.port!=='443')||job.id!==wanted||job.platform!==opts.platform||job.origin!==opts.origin;
+      } catch {return true;}
+    }))return null;
+    const header=title.closest('header,[role="banner"]');
+    const region=header&&root.contains(header)?header:root;
+    const nodes=Array.from(region.querySelectorAll(genericCompanySelector)).filter(el=>!excluded(el)&&visible(el)&&!inDescription(el));
+    const companies=nodes.map(el=>({el,text:norm((el.getAttribute('aria-label')||'').replace(/^Company,\s*/i,'').replace(/\.$/,'')||el.textContent)}));
+    if(header&&root.contains(header)) {
+      const labels=Array.from(header.querySelectorAll('p,span,small,dt,dd,strong')).filter(el=>!excluded(el)&&visible(el)&&/^(?:company|employer|hiring organization)\s*:\s*\S/i.test(norm(el.textContent)));
+      for(const el of labels.filter(el=>!labels.some(other=>other!==el&&el.contains(other)))) {
+        const match=norm(el.textContent).match(/^(?:company|employer|hiring organization)\s*:\s*(.+)$/i);
+        if(match&&!nodes.includes(el))companies.push({el,text:match[1]});
+      }
+    }
+
+    // Structured subject metadata can corroborate a bare visible header value.
+    // Expected target/company text alone is never used as company evidence.
+    if(metadata?.hiringOrganization?.name&&header&&root.contains(header)) {
+      const companyName=lower(metadata.hiringOrganization.name);
+      const matches=Array.from(header.querySelectorAll('a,p,span,small,strong')).filter(el=>!excluded(el)&&visible(el)&&lower(el.textContent)===companyName);
+      for(const el of matches.filter(el=>!matches.some(other=>other!==el&&el.contains(other))))if(!nodes.includes(el))companies.push({el,text:norm(el.textContent)});
+    }
+    const values=new Set(companies.map(row=>companyKey(row.text)).filter(Boolean));
+    const expectedCompany=norm(opts.company||opts.trusted_company||metadata?.hiringOrganization?.name);
+    if(values.size!==1||(expectedCompany&&!values.has(companyKey(expectedCompany))))return null;
+    return {titles:[title],companies};
+  };
+  const genericRoots=()=>{
+    if(!nativeSubject)return [];
+    const headings=Array.from(document.querySelectorAll(genericTitleSelector)).filter(el=>!excluded(el)&&visible(el)&&!inDescription(el)&&!companyHeading(el));
+    if(headings.length>32)return [];
+    const candidates=[];
+    for(const heading of headings) {
+      let depth=0;
+      for(let root=heading.parentElement;root&&root!==document.body&&root!==document.documentElement&&depth++<24;root=root.parentElement) {
+        if(excluded(root)||!visible(root)||root.querySelector('form,input,textarea,select,[contenteditable]:not([contenteditable="false"]),[role="textbox"]'))continue;
+        const header=genericHeader(root);
+        if(!header)continue;
+        const subject=idsFor(root).includes(wanted)||Array.from(root.querySelectorAll('[id],[data-job-id],[data-job-detail-id],[data-entity-urn]')).some(el=>!excluded(el)&&visible(el)&&idsFor(el).includes(wanted))||!!metadata||seekSubject(root);
+        if(!subject)continue;
+        const regions=Array.from(root.querySelectorAll('section,article,div,p,[itemprop="description"]')).filter(el=>!excluded(el)&&displayed(el)&&!header.titles.some(title=>el===title||el.contains(title))&&!header.companies.some(row=>el===row.el||el.contains(row.el))&&(!companyHeading(el)||knownDescription(el))&&!el.querySelector('form,input,textarea,select,nav,aside')&&textFor(el).length>=100);
+        if(!regions.length)continue;
+        genericHeaders.set(root,header);
+        if(!candidates.includes(root))candidates.push(root);
+        break;
+      }
+    }
+    return candidates.filter(root=>!candidates.some(other=>other!==root&&root.contains(other)));
+  };
+  const knownRoots=actualRoots.filter(el=>!actualRoots.some(other=>other!==el&&other.contains(el)));
+  const distinctRoots=knownRoots.length?knownRoots:genericRoots();
   if (distinctRoots.length!==1) return {failure:distinctRoots.length>1?'description_ambiguous':'identity_unverified',nodes:[],candidates:[],allowed_actions:[]};
-  const scope=distinctRoots[0];
+  const scope=distinctRoots[0],genericHeaderEvidence=genericHeaders.get(scope)||genericHeader(scope);
   const statusText=Array.from(scope.querySelectorAll('[data-automation*="status"],[data-testid*="status"],[role="alert"]')).filter(el=>!excluded(el)&&visible(el)).map(el=>norm(el.textContent)).join(' ');
   const expired=/(job (?:has )?expired|no longer (?:available|accepting applications)|job is closed|position (?:has been )?filled)/i.test(statusText);
   const loadingSelector='[aria-busy="true"],[role="progressbar"],[data-testid*="loading"],[data-testid*="skeleton"]';
@@ -162,19 +259,6 @@
   const activeLoading=[scope,...Array.from(scope.querySelectorAll(loadingSelector))].some(el=>el.matches(loadingSelector)&&!excluded(el)&&visible(el)&&(el===scope || !populatedDescription || explicitDescriptions.some(region=>intersects(el,region)) || loadingHeaders.some(region=>intersects(el,region)))) || loadingDescriptions.some(row=>row.text.length<100 && /^loading(?:\s|\.|$)/i.test(row.text));
   const loading=activeLoading || loadingDescriptions.some(row=>!row.text);
   if(opts.mode==='status') return {expired,loading,active_loading:activeLoading};
-  let metadata=null;
-  for (const script of document.querySelectorAll('script[type="application/ld+json"]')) {
-    try {
-      const parsed=JSON.parse(script.textContent);
-      const records=Array.isArray(parsed)?parsed:(Array.isArray(parsed['@graph'])?parsed['@graph']:[parsed]);
-      for(const record of records) {
-        if(record['@type']!=='JobPosting') continue;
-        const ident=record.identifier;
-        const id=typeof ident==='string'?ident:String(ident && (ident.value || ident.name) || '');
-        if(id===wanted) {if(metadata && (metadata.title!==record.title || metadata.hiringOrganization?.name!==record.hiringOrganization?.name)) return {failure:'identity_unverified'};metadata=record;}
-      }
-    } catch(e) {}
-  }
   const expectedTitle=norm(opts.title || opts.trusted_title || metadata?.title);
   if(metadata && expectedTitle && lower(metadata.title)!==lower(expectedTitle)) return {failure:'identity_unverified'};
   const titleSelector='[data-automation="job-detail-title"],[data-testid="job-title"],[data-testid="job-detail-title"],.job-details-jobs-unified-top-card__job-title,.jobs-unified-top-card__job-title,h1';
@@ -188,14 +272,15 @@
   if(titleValues.length!==1 || (expectedTitle && lower(titleValues[0])!==lower(expectedTitle))) return {failure:'identity_unverified',nodes:[],candidates:[],allowed_actions:[]};
   const companySelector='[data-automation="advertiser-name"],[data-automation="job-detail-company-name"],[data-testid="job-detail-company-name"],[data-testid="company-name"],.job-details-jobs-unified-top-card__company-name,.jobs-unified-top-card__company-name,[aria-label^="Company,"]';
   const companies=Array.from(scope.querySelectorAll(companySelector)).filter(el=>!excluded(el) && visible(el) && !inDescription(el)).map(el=>({el,text:norm((el.getAttribute('aria-label')||'').replace(/^Company,\s*/i,'').replace(/\.$/,'') || el.textContent)}));
-  if(new Set(companies.map(row=>lower(row.text)).filter(Boolean)).size>1) return {failure:'identity_unverified'};
+  if(genericHeaderEvidence)for(const row of genericHeaderEvidence.companies)if(!companies.some(existing=>existing.el===row.el))companies.push(row);
+  if(new Set(companies.map(row=>companyKey(row.text)).filter(Boolean)).size>1) return {failure:'identity_unverified'};
   const expectedCompany=norm(opts.company || opts.trusted_company || metadata?.hiringOrganization?.name);
-  if(metadata?.hiringOrganization?.name && expectedCompany && lower(metadata.hiringOrganization.name)!==lower(expectedCompany)) return {failure:'identity_unverified'};
-  const relevantCompanies=companies.filter(row=>!expectedCompany || lower(row.text)===lower(expectedCompany));
-  const companyValues=Array.from(new Set(relevantCompanies.map(row=>row.text).filter(Boolean)));
+  if(metadata?.hiringOrganization?.name && expectedCompany && companyKey(metadata.hiringOrganization.name)!==companyKey(expectedCompany)) return {failure:'identity_unverified'};
+  const relevantCompanies=companies.filter(row=>!expectedCompany || companyKey(row.text)===companyKey(expectedCompany));
+  const companyValues=Array.from(new Set(relevantCompanies.map(row=>companyKey(row.text)).filter(Boolean)));
   if(expectedCompany && !companyValues.length && !opts.trusted_verified) return {failure:'identity_unverified',nodes:[],candidates:[],allowed_actions:[]};
   if(companyValues.length>1) return {failure:'identity_unverified',nodes:[],candidates:[],allowed_actions:[]};
-  const company=companyValues[0] || norm(opts.trusted_company || metadata?.hiringOrganization?.name);
+  const company=companyValues.length?(expectedCompany||relevantCompanies[0].text):norm(opts.trusted_company || metadata?.hiringOrganization?.name);
   const subjectFound=idsFor(scope).includes(wanted) || Array.from(scope.querySelectorAll('[id],[data-job-id],[data-job-detail-id],[data-entity-urn]')).some(el=>!excluded(el) && idsFor(el).includes(wanted));
   const seekReference=seekSubject(scope);
   if(!subjectFound && !metadata && !seekReference) return {failure:'identity_unverified',nodes:[],candidates:[],allowed_actions:[]};

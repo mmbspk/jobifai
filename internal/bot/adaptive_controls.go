@@ -10,6 +10,7 @@ import (
 	"github.com/go-rod/rod"
 	"github.com/go-rod/rod/lib/proto"
 	"github.com/user/jobifai/internal/domain"
+	"github.com/user/jobifai/internal/recovery"
 	"golang.org/x/text/language"
 	"golang.org/x/text/language/display"
 )
@@ -20,6 +21,9 @@ func fillAdaptiveControl(ctx context.Context, page *rod.Page, field SnapField, v
 	var profile *domain.ResumeProfile
 	if len(profiles) > 0 {
 		profile = profiles[0]
+	}
+	if field.BrowserField != nil && field.BrowserField.Recovered != nil {
+		return fillRecoveredFormControl(ctx, page, field, value, profile)
 	}
 	if err := verifyEducationBinding(ctx, page, field, profile); err != nil {
 		return FieldFillResult{Err: err}
@@ -49,7 +53,7 @@ func fillAdaptiveControl(ctx context.Context, page *rod.Page, field SnapField, v
 		matches = append(matches, current[i])
 	}
 	if len(matches) != 1 {
-		return FieldFillResult{Err: fmt.Errorf("adaptive: stale or ambiguous current control for %s", field.Ref)}
+		return FieldFillResult{Err: recovery.Fail(recovery.Stale, fmt.Errorf("current control for %s is absent or ambiguous", field.Ref))}
 	}
 	currentField := matches[0]
 	if currentField.Typeahead {
@@ -216,7 +220,11 @@ const jsAdaptiveTypeaheadHelpers = jsLinkedInApplyContainerFn + `
  const visible=el=>{if(!el)return false;for(let p=el;p;p=p.parentElement){const s=getComputedStyle(p);if(p.hidden||p.inert||p.getAttribute('aria-hidden')==='true'||s.display==='none'||s.visibility==='hidden')return false;}const r=el.getBoundingClientRect();return r.width>0&&r.height>0;};
  const listsFor=el=>{
   const ids=[...(el.getAttribute('aria-controls')||'').split(/\s+/),...(el.getAttribute('aria-owns')||'').split(/\s+/)].filter(Boolean);
-  if(ids.length){const lists=[...new Set(ids)].map(id=>allInDOM(document,'[id]').filter(node=>node.id===id));return lists.every(nodes=>nodes.length===1)?lists.map(nodes=>nodes[0]).filter(visible):[];}
+  if(ids.length){
+   const unique=[...new Set(ids)],lists=unique.map(id=>allInDOM(document,'[id]').filter(node=>node.id===id));
+   const owners=allInDOM(document,'input,textarea').filter(input=>unique.some(id=>[...(input.getAttribute('aria-controls')||'').split(/\s+/),...(input.getAttribute('aria-owns')||'').split(/\s+/)].includes(id)));
+   return owners.length===1&&owners[0]===el&&lists.every(nodes=>nodes.length===1)?lists.map(nodes=>nodes[0]).filter(visible):[];
+  }
   const host=el.closest('.search-basic-typeahead,[data-test-single-typeahead-entity-form-component]');
   return host&&host.querySelectorAll('input[role=combobox]').length===1?[host]:[];
  };
@@ -232,8 +240,13 @@ const jsAdaptiveTypeaheadInput = `(field)=>{` + jsAdaptiveTypeaheadHelpers + `re
 const jsAdaptiveTypeaheadSuggestion = `(field,value,element,country)=>{` + jsAdaptiveTypeaheadHelpers + `
  const input=inputFor(field);if(!input)return element?null:'missing';
  const options=[...new Set(listsFor(input).flatMap(list=>[...list.querySelectorAll('[role=option],.basic-typeahead__selectable,.search-typeahead-v2__hit')]))].filter(visible).filter(el=>el.getAttribute('aria-disabled')!=='true'&&suggestionMatches(el.textContent,value,country));
- if(element)return options.length===1?options[0]:null;
- return options.length>1?'ambiguous':options.length===1?'ready':'missing';
+ // A saved city/country may have duplicate native rows for the same complete
+ // city/state/country caption. They express one answer. Different captions,
+ // generic autocomplete duplicates and unqualified cities remain ambiguous.
+ const equivalent=country&&options.length>1&&options.every(el=>normalize(el.textContent)===normalize(options[0].textContent)&&String(el.textContent).split(',').length>=3);
+ const unique=options.length===1||equivalent;
+ if(element)return unique?options[0]:null;
+ return options.length>1&&!equivalent?'ambiguous':unique?'ready':'missing';
 }`
 const jsAdaptiveTypeaheadAccepted = `(field,value,country,selected)=>{` + jsAdaptiveTypeaheadHelpers + `
  const el=inputFor(field);return !!el&&suggestionMatches(el.value,value,country)&&normalize(el.value)===normalize(selected||value)&&el.getAttribute('aria-invalid')!=='true'&&el.checkValidity()&&(el.getAttribute('aria-expanded')==='false'||!listsFor(el).some(list=>[...list.querySelectorAll('[role=option],.basic-typeahead__selectable,.search-typeahead-v2__hit')].some(visible)));

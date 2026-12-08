@@ -61,6 +61,10 @@ func NormalizeTarget(t Target) (Target, Scope, error) {
 }
 
 func normalizeText(s string) string { return strings.ToLower(strings.Join(strings.Fields(s), " ")) }
+
+// UI labels can add a terminal separator after a legal abbreviation. Keep
+// internal punctuation and legal suffixes significant for employer identity.
+func normalizeCompanyText(s string) string { return strings.TrimRight(normalizeText(s), ".,") }
 func (s Snapshot) Node(ref string) (Node, bool) {
 	for _, n := range s.Nodes {
 		if n.Ref == ref {
@@ -87,7 +91,7 @@ func ValidateSnapshot(s Snapshot, limits Limits) error {
 	if s.Version != SnapshotVersion || s.Scope != scope || s.ID == "" || s.LayoutSignature == "" {
 		return &ReadError{Code: FailureStale}
 	}
-	if !s.Identity.Verified || s.Identity.JobID != t.JobID || len(s.Identity.HeaderRefs) == 0 || (t.Title != "" && normalizeText(t.Title) != normalizeText(s.Identity.Title)) || (t.Company != "" && normalizeText(t.Company) != normalizeText(s.Identity.Company)) {
+	if !s.Identity.Verified || s.Identity.JobID != t.JobID || len(s.Identity.HeaderRefs) == 0 || (t.Title != "" && normalizeText(t.Title) != normalizeText(s.Identity.Title)) || (t.Company != "" && normalizeCompanyText(t.Company) != normalizeCompanyText(s.Identity.Company)) {
 		return &ReadError{Code: FailureIdentity}
 	}
 	subject, header := false, false

@@ -66,6 +66,59 @@ func TestJobPageModelIndependentVerificationAndMetrics(t *testing.T) {
 	require.Equal(t, Metrics{ProposalRequests: 1, VerificationRequests: 1, HTTPAttempts: 2, InputTokens: 20, OutputTokens: 10, CostMicroUSD: 70, CostKnown: true}, s.Metrics())
 }
 
+type inheritedListingBudget struct {
+	before, usage int
+	beforeErr     error
+}
+
+func (b *inheritedListingBudget) BeforeRequest(context.Context, llm.RequestObservation) error {
+	b.before++
+	return b.beforeErr
+}
+func (b *inheritedListingBudget) ObserveUsage(context.Context, llm.UsageObservation) error {
+	b.usage++
+	return nil
+}
+
+func TestJobPageReaderRetainsInheritedRequestBudget(t *testing.T) {
+	for _, hold := range []bool{true, false} {
+		name := "usage observations"
+		if hold {
+			name = "caller hold"
+		}
+		t.Run(name, func(t *testing.T) {
+			m, calls := modelFixture(t, []string{fixturePlanJSON(), fixtureVerdictJSON()}, nil)
+			budget := &inheritedListingBudget{}
+			if hold {
+				budget.beforeErr = errors.New("caller request allowance exhausted")
+			}
+			snap := fixtureSnapshot()
+			snap.Candidates = []string{"n1"}
+			snap.Nodes[1].TextLength = len([]rune(snap.Nodes[1].Text))
+			session := m.NewSession(DefaultLimits())
+			reader := NewReader(nil, enabledReaderConfig, func(context.Context, Limits) (Model, error) { return session, nil })
+			page := &orchestrationPage{snapshot: snap}
+			ctx := llm.WithRequestBudget(context.Background(), budget)
+			result, err := reader.Read(ctx, page, snap.Target)
+			if hold {
+				require.ErrorIs(t, err, budget.beforeErr)
+				require.Zero(t, calls.Load())
+				require.Equal(t, 1, budget.before)
+				require.Zero(t, budget.usage)
+				require.Zero(t, session.Metrics().HTTPAttempts)
+				require.Zero(t, page.reads.Load())
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, SourceModel, result.Source)
+			require.EqualValues(t, 2, calls.Load())
+			require.Equal(t, 2, budget.before)
+			require.Equal(t, 2, budget.usage)
+			require.Equal(t, 2, session.Metrics().HTTPAttempts)
+		})
+	}
+}
+
 func TestJobPageModelRejectsUnsafeResponses(t *testing.T) {
 	for name, raw := range map[string]string{
 		"generated text": strings.TrimSuffix(fixturePlanJSON(), "}") + ",\"description\":\"invented\"}",

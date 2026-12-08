@@ -219,6 +219,16 @@ func (si *StepInterpreter) InterpretStep(ctx context.Context, snap StepSnapshot,
 				f.Options[i] = option.Label
 			}
 		}
+		if f.ValidationErr != "" {
+			// An independently observed rejection needs a fresh proposal, even
+			// for an otherwise valid profile binding or a warm cached answer.
+			if manualDeclaration(f) && !hasConfirmedDeclaration(profile, snap, f) {
+				result.Fields = append(result.Fields, FieldResolution{Ref: f.Ref, Source: SourceReview, Action: ActionSkip, Pending: true, Reason: PendingAmbiguous})
+			} else {
+				queueForLLM(fieldIndex, f)
+			}
+			continue
+		}
 		if f.Filled {
 			// Already has a value — skip; don't re-fill.
 			continue
@@ -367,6 +377,12 @@ func (si *StepInterpreter) InterpretStep(ctx context.Context, snap StepSnapshot,
 				return result, err
 			}
 			llmResolutions := validateLLMProposals(proposals, toLLM, snap, profile)
+			for i, resolution := range llmResolutions {
+				field, ok := snap.FieldByRef(resolution.Ref)
+				if ok && field.ValidationErr != "" && field.rejectedValue != "" && resolution.Action == ActionFill && strings.TrimSpace(resolution.Value) == strings.TrimSpace(field.rejectedValue) {
+					llmResolutions[i] = FieldResolution{Ref: resolution.Ref, Source: SourceReview, Action: ActionSkip, Pending: true, Reason: PendingInvalidOption}
+				}
+			}
 			result.Fields = append(result.Fields, llmResolutions...)
 			result.LLMUsed = true
 		}
@@ -425,6 +441,14 @@ func deterministicResolve(f SnapField, profile *domain.ResumeProfile) (FieldReso
 	}
 	if resolved, ok := resolveEducationField(f, profile); ok {
 		return resolved, true
+	}
+	if noticePeriodQuestion(f) && strings.HasPrefix(label, "how much notice ") {
+		if value, ok := noticePeriodValue(profile, f); ok {
+			res := makeText(f.Ref, value)
+			res.IntentType, res.BindingKey = FieldIntentProfile, "application_defaults.notice_period"
+			return res, true
+		}
+		return FieldResolution{Ref: f.Ref, Source: SourceReview, Action: ActionSkip, Pending: f.Required, Reason: PendingMissingProfile}, true
 	}
 	if isPhoneCallingCodeField(f) && !personalBindingContextIsQualified(contextText) && !isJobDependentQuestion(contextText) {
 		return resolvePhoneCallingCode(f, profile), true

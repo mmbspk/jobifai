@@ -2,6 +2,7 @@ import contextlib
 import io
 import json
 import os
+import re
 from pathlib import Path
 import tempfile
 import unittest
@@ -184,6 +185,52 @@ class CIPlanTests(unittest.TestCase):
         with patch('sys.argv', ['ci_plan.py', 'go-lint']), patch.dict(os.environ, {'CI_GO_PACKAGES': json.dumps(packages)}), patch.object(ci_plan.subprocess, 'check_output', return_value=module.encode()), patch.object(ci_plan, 'check') as run:
             ci_plan.main()
         run.assert_called_once_with(['golangci-lint', 'run', '.', './internal/bot', './internal/handler'], cwd=ci_plan.ROOT)
+
+    def test_bot_batches_partition_every_test_seed_and_example_and_keep_race_coverage(self):
+        packages = ['example.test/app/internal/bot', 'example.test/app/internal/handler']
+        commands = []
+        def run(command, **kwargs):
+            commands.append(command)
+            profile = next(arg.split('=', 1)[1] for arg in command if arg.startswith('-coverprofile='))
+            Path(profile).write_text('mode: atomic\napp/bot.go:1.1,2.2 1 1\n')
+        listing = b'TestZulu\nTestAlpha\nExampleBot\nExample\nFuzzAnswer\nBenchmarkBot\nok package\n'
+        with patch.object(ci_plan, 'ROOT', self.root), patch.object(ci_plan.subprocess, 'check_output', return_value=listing), patch.object(ci_plan, 'check', side_effect=run):
+            ci_plan.run_go_tests(packages)
+        batches = [command for command in commands if '-run' in command]
+        self.assertEqual(2, len(batches))
+        names = ['TestZulu', 'TestAlpha', 'ExampleBot', 'Example', 'FuzzAnswer']
+        for name in names:
+            self.assertEqual(1, sum(bool(re.fullmatch(command[command.index('-run') + 1], name)) for command in batches))
+        for command in commands:
+            self.assertIn('-race', command)
+            self.assertIn('-count=1', command)
+            self.assertIn('-timeout=45m', command)
+        self.assertEqual('mode: atomic\napp/bot.go:1.1,2.2 1 3\n', (self.root / 'coverage.out').read_text())
+
+    def test_bot_batch_failure_cannot_publish_successful_coverage(self):
+        with patch.object(ci_plan, 'ROOT', self.root), patch.object(ci_plan.subprocess, 'check_output', return_value=b'TestAlpha\nTestBeta\n'), patch.object(ci_plan, 'check', side_effect=RuntimeError('fixture failed')):
+            with self.assertRaises(RuntimeError):
+                ci_plan.run_go_tests(['example.test/app/internal/bot'])
+        self.assertFalse((self.root / 'coverage.out').exists())
+
+    def test_empty_bot_listing_is_a_failure(self):
+        with patch.object(ci_plan.subprocess, 'check_output', return_value=b'ok package\n'):
+            with self.assertRaises(ValueError):
+                ci_plan.run_go_tests(['example.test/app/internal/bot'])
+
+    def test_other_packages_keep_the_complete_existing_invocation(self):
+        packages = ['example.test/app/internal/handler']
+        with patch.object(ci_plan, 'check') as run:
+            ci_plan.run_go_tests(packages)
+        run.assert_called_once_with(['go', 'test', '-race', '-count=1', '-timeout=45m', '-coverprofile=coverage.out'] + packages, cwd=ci_plan.ROOT)
+
+    def test_coverage_merge_rejects_different_sources_and_modes(self):
+        first, second = self.root / 'first.out', self.root / 'second.out'
+        first.write_text('mode: atomic\napp/bot.go:1.1,2.2 1 1\n')
+        for contents in ['mode: set\n', 'mode: atomic\napp/bot.go:1.1,2.2 2 1\n']:
+            second.write_text(contents)
+            with self.assertRaises(ValueError):
+                ci_plan.merge_atomic_coverage([first, second], self.root / 'coverage.out')
 
 
 if __name__ == '__main__':

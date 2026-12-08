@@ -43,7 +43,7 @@ type ShadowObservation struct {
 //
 // observations is optional; when non-nil each step result is appended to it.
 // This is used by tests to assert interpreter behavior without log parsing.
-func wireShadowObserver(b *Bot, ac *AttemptContext, observations *[]ShadowObservation) {
+func wireShadowObserver(b *Bot, ac *AttemptContext, observations *[]ShadowObservation, sourceJobs ...linkedInJob) {
 	if b.cfg.AdaptiveLLM == nil {
 		log.Warn().Str("attempt_id", safeAttemptID(ac)).Msg("shadow: AdaptiveLLM not set — step observations disabled")
 		return
@@ -55,10 +55,19 @@ func wireShadowObserver(b *Bot, ac *AttemptContext, observations *[]ShadowObserv
 		shadowMapping = readOnlyMappingAdapter{b.cfg.AdaptiveMapping}
 	}
 
+	preferences := b.currentPreferences()
+	if len(sourceJobs) > 0 {
+		var prefErr error
+		preferences, prefErr = b.loadPreferencesForJob(sourceJobs[0])
+		if prefErr != nil {
+			log.Warn().Msg("shadow: current search preferences unavailable; observation disabled")
+			return
+		}
+	}
 	si := &StepInterpreter{
 		LLM:         b.cfg.AdaptiveLLM,
 		Mapping:     shadowMapping,
-		Preferences: b.currentPreferences(),
+		Preferences: preferences,
 	}
 	profile := b.currentProfile()
 
@@ -132,13 +141,13 @@ func safeAttemptID(ac *AttemptContext) string {
 // mode is shadow and AdaptiveLLM is available. The observations slice, when
 // non-nil, collects per-step results for test assertions.
 // Returns false if the observer was not wired (LLM unavailable or not shadow mode).
-func installShadowObserverIfNeeded(b *Bot, ac *AttemptContext, observations *[]ShadowObservation) bool {
+func installShadowObserverIfNeeded(b *Bot, ac *AttemptContext, observations *[]ShadowObservation, sourceJobs ...linkedInJob) bool {
 	if ac == nil || ac.Engine != domain.ApplyEngineShadow {
 		return false
 	}
 	if b.cfg.AdaptiveLLM == nil {
 		return false
 	}
-	wireShadowObserver(b, ac, observations)
-	return true
+	wireShadowObserver(b, ac, observations, sourceJobs...)
+	return b.cfg.ShadowStepFn != nil
 }
