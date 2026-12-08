@@ -78,15 +78,25 @@ SEEK compatibility recovery runs both when opening the connection and when savin
 
 ## Current application facts
 
+Legacy forms first probe owned control coverage without projecting decorative text or select catalogues. When every current control is known, structural recovery is bypassed. Native prefills are preserved by default, including a selected radio group and its native wrappers. Explicit IncludeAnsweredFields / IncludeAnsweredRadios options and current validation feedback can request revalidation. Unknown optional controls may be omitted after bounded recovery rejection, provider failure or a local timeout while the run remains active; unresolved required controls, authentication, ownership, persistence and inherited budget failures remain holds.
+
+Recovery methods have explicit account ownership in migration 071, with user-scoped lookup/invalidation and cascading deletion. The migration retires legacy unowned structural caches rather than guessing an owner; it preserves application history, profiles and documents.
+
 Automatic LinkedIn and SEEK jobs carry their original run-only search target into scoring and application answers. Current saved preferences must still contain that location and the same workplace choices. The chosen target supplies generic work-arrangement answers rather than the legacy global flags, which mirror the first location. Removing or changing the target, duplicate locations or an unavailable preference read prevents further input. Profile commute conditions remain independently guarded. Manual jobs keep their existing global preference path. Explicit owned LinkedIn header chips and SEEK location suffixes can exclude a workplace outside the chosen target; missing or conflicting metadata cannot invent a restriction.
 
 A URL-only reader can identify an already-applied LinkedIn paragraph header when current document metadata, visible title/company, exact owned listing markers and one local submitted-status card independently agree. This read-only capability cannot locate or press Apply or establish submission confirmation for an attempt without its declared metadata.
 
 ## Submission boundary
 
+The final LinkedIn dispatch check uses current native identity, facts, document and control checks without repeating a full-page recovery capture after durable intent. Missing final native evidence remains an unknown outcome and cannot authorize another press.
+
 Submit remains in trusted native code. Legacy LinkedIn and SEEK now use the same native preflight → durable SubmitGuard intent → single press boundary as the adaptive path. Legacy navigation cannot dispatch Submit through a delayed JavaScript control. Identity, current facts, documents, and control ownership are checked before intent persistence and again at the final ownership boundary. An owned LinkedIn iframe keeps its actual control document and native coordinates, while the parent listing guards identity and facts; unrelated frames, changed frame elements, wrong origins and conflicting subjects remain holds. A failure after intent persistence stays submission_unknown for reconciliation. Neither the recovery engine nor a learned method can retry an uncertain Submit.
 
 ## Qualification evidence
+
+Untranslated native filter captions are a scoped query failure when authentication has been verified. This does not waive changed geography, criteria, identity or sign-in state. Full non-English native filter/reminder support is not established by the English fixtures.
+
+Opt-in private session diagnostics remove scripts, editable values, unknown attributes and URL query tokens from saved HTML. Files use private permissions; each write prunes owned session-probe directories beyond 20 captures or 48 hours. Write/prune failures are logged. This is on-write retention, not a background cleanup schedule.
 
 Known native selects with unique IDs can compact their already-scanned option catalogues out of the model projection only when the complete current value/label list matches the scanner's list. The complete option objects, order, text, values, groups, disabled/hidden state and identities remain in execution-only freshness evidence. Selected answer changes are permitted; catalogue mutation or replacement invalidates the observation. The selects remain visible known controls and retain their complete deterministic answer options. Unknown or mismatched catalogues still use complete projected evidence and the existing node/byte bounds.
 
