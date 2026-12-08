@@ -17,30 +17,35 @@ var ErrTargetRoleInvalid = errors.New("invalid target role")
 
 func roleMembership(ctx context.Context, q interface {
 	QueryRowContext(context.Context, string, ...any) *sql.Row
-}, userID string) (string, int, error) {
+}, userID string) (string, int, bool, error) {
 	plan, status := domain.QuotaPlanTrial, ""
-	expired := false
-	err := q.QueryRowContext(ctx, `SELECT plan, stripe_subscription_status,
-  COALESCE(plan = 'trial' AND datetime(trial_ends_at) <= datetime('now'), 0)
-  FROM user_quota WHERE user_id = ?`, userID).Scan(&plan, &status, &expired)
+	expired, unlimited := false, false
+	err := q.QueryRowContext(ctx, `SELECT COALESCE(q.plan, 'trial'), COALESCE(q.stripe_subscription_status, ''),
+  COALESCE(q.plan = 'trial' AND datetime(q.trial_ends_at) <= datetime('now'), 0),
+  (u.is_admin = 1 OR u.is_tester = 1)
+  FROM users u LEFT JOIN user_quota q ON q.user_id = u.id WHERE u.id = ?`, userID).Scan(&plan, &status, &expired, &unlimited)
 	if errors.Is(err, sql.ErrNoRows) {
-		return domain.QuotaPlanTrial, 2, nil
+		return domain.QuotaPlanTrial, 2, false, nil
 	}
 	if err != nil {
-		return "", 0, err
+		return "", 0, false, err
+	}
+	if unlimited {
+		return plan, 0, true, nil
 	}
 	limit := domain.TargetRoleLimit(plan)
 	if expired || ((plan == domain.QuotaPlanStarter || plan == domain.QuotaPlanPro) && status != "" && status != "active" && status != "trialing" && status != "past_due") {
 		limit = 0
 	}
-	return plan, limit, nil
+	return plan, limit, false, nil
 }
 
 func (s *Store) decoratePreferences(ctx context.Context, userID string, p *domain.WorkPreferences) error {
 	p.NormalizeTargetRoles()
 	p.TargetRolesRevision = domain.TargetRolesRevision(p.TargetRoles)
-	plan, limit, err := roleMembership(ctx, s.db, userID)
+	plan, limit, unlimited, err := roleMembership(ctx, s.db, userID)
 	p.TargetRolePlan, p.TargetRoleLimit = plan, limit
+	p.TargetRoleUnlimited = unlimited
 	return err
 }
 
@@ -98,16 +103,17 @@ func (s *Store) savePreferencesTx(ctx context.Context, tx *sql.Tx, userID string
 			}
 		}
 	}
-	_, limit, err := roleMembership(ctx, tx, userID)
+	_, limit, unlimited, err := roleMembership(ctx, tx, userID)
 	if err != nil {
 		return err
 	}
-	if newRoles > 0 && len(p.TargetRoles) > limit {
+	if !unlimited && newRoles > 0 && len(p.TargetRoles) > limit {
 		return ErrTargetRoleLimit
 	}
 	p.NormalizeTargetRoles()
 	p.Normalize()
 	p.TargetRoleLimit, p.TargetRolePlan, p.TargetRolesRevision = 0, "", ""
+	p.TargetRoleUnlimited = false
 	raw, err := json.Marshal(p)
 	if err != nil {
 		return err
@@ -195,6 +201,7 @@ func (s *Store) SetRoleAttachment(ctx context.Context, userID, roleID, kind, ver
 	}
 	*slot = versionID
 	p.TargetRoleLimit, p.TargetRolePlan, p.TargetRolesRevision = 0, "", ""
+	p.TargetRoleUnlimited = false
 	raw, err := json.Marshal(p)
 	if err != nil {
 		return err

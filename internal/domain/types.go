@@ -534,6 +534,7 @@ type WorkPreferences struct {
 	TargetRoles         []TargetRole          `json:"target_roles,omitempty"`
 	TargetRolesRevision string                `json:"target_roles_revision,omitempty"`
 	TargetRoleLimit     int                   `json:"target_role_limit"`
+	TargetRoleUnlimited bool                  `json:"target_role_unlimited"`
 	TargetRolePlan      string                `json:"target_role_plan,omitempty"`
 	Remote              bool                  `json:"remote,omitempty"`
 	Hybrid              bool                  `json:"hybrid,omitempty"`

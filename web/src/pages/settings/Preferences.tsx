@@ -132,20 +132,20 @@ export function Preferences() {
         // Attachment completions may refresh while role titles or filters have
         // unsaved edits. Merge only the authoritative document slots/revision.
         const live = new Map(data.target_roles?.map(r => [r.id, r]))
-        return { ...f, target_role_limit: data.target_role_limit, target_role_plan: data.target_role_plan, target_roles_revision: data.target_roles_revision, target_roles: f.target_roles?.map(r => live.has(r.id) ? { ...r, resume_version_id: live.get(r.id)?.resume_version_id, cover_version_id: live.get(r.id)?.cover_version_id } : r) }
+        return { ...f, target_role_limit: data.target_role_limit, target_role_unlimited: data.target_role_unlimited, target_role_plan: data.target_role_plan, target_roles_revision: data.target_roles_revision, target_roles: f.target_roles?.map(r => live.has(r.id) ? { ...r, resume_version_id: live.get(r.id)?.resume_version_id, cover_version_id: live.get(r.id)?.cover_version_id } : r) }
       }
       if (localStructure === previousStructure) {
         serverRoleStructure.current = structure
-        return { ...f, target_roles: data.target_roles, positions: data.positions, target_roles_revision: data.target_roles_revision, target_role_limit: data.target_role_limit, target_role_plan: data.target_role_plan }
+        return { ...f, target_roles: data.target_roles, positions: data.positions, target_roles_revision: data.target_roles_revision, target_role_limit: data.target_role_limit, target_role_unlimited: data.target_role_unlimited, target_role_plan: data.target_role_plan }
       }
-      return { ...f, target_role_limit: data.target_role_limit, target_role_plan: data.target_role_plan }
+      return { ...f, target_role_limit: data.target_role_limit, target_role_unlimited: data.target_role_unlimited, target_role_plan: data.target_role_plan }
     })
   }, [data, isFetching, user])
 
   async function refreshRoleDocuments() {
     const latest = await settingsApi.preferences.get()
     serverRoleStructure.current = JSON.stringify(latest.target_roles?.map(r => [r.id, r.title]))
-    setForm(f => ({ ...f, target_roles: latest.target_roles ?? [], positions: latest.positions ?? [], target_roles_revision: latest.target_roles_revision, target_role_limit: latest.target_role_limit, target_role_plan: latest.target_role_plan }))
+    setForm(f => ({ ...f, target_roles: latest.target_roles ?? [], positions: latest.positions ?? [], target_roles_revision: latest.target_roles_revision, target_role_limit: latest.target_role_limit, target_role_unlimited: latest.target_role_unlimited, target_role_plan: latest.target_role_plan }))
     qc.setQueryData(['settings-preferences'], latest)
   }
 
@@ -154,7 +154,7 @@ export function Preferences() {
     const latest = await settingsApi.preferences.get()
     originalPreferences.current = normalizePrefs(latest)
     serverRoleStructure.current = JSON.stringify(latest.target_roles?.map(r => [r.id, r.title]))
-    setForm(f => ({ ...f, target_roles: latest.target_roles ?? [], positions: latest.positions ?? [], target_roles_revision: latest.target_roles_revision, target_role_limit: latest.target_role_limit, target_role_plan: latest.target_role_plan }))
+    setForm(f => ({ ...f, target_roles: latest.target_roles ?? [], positions: latest.positions ?? [], target_roles_revision: latest.target_roles_revision, target_role_limit: latest.target_role_limit, target_role_unlimited: latest.target_role_unlimited, target_role_plan: latest.target_role_plan }))
     qc.setQueryData(['settings-preferences'], latest)
     if (user) clearPreferencesDraft(user.id)
     return latest
@@ -165,7 +165,7 @@ export function Preferences() {
     await settingsApi.preferences.set({ ...latest, target_roles: form.target_roles, positions: form.positions, target_roles_revision: form.target_roles_revision })
     const savedRoles = await settingsApi.preferences.get()
     serverRoleStructure.current = JSON.stringify(savedRoles.target_roles?.map(r => [r.id, r.title]))
-    const draft = { ...form, target_roles: savedRoles.target_roles, positions: savedRoles.positions, target_roles_revision: savedRoles.target_roles_revision, target_role_limit: savedRoles.target_role_limit, target_role_plan: savedRoles.target_role_plan }
+    const draft = { ...form, target_roles: savedRoles.target_roles, positions: savedRoles.positions, target_roles_revision: savedRoles.target_roles_revision, target_role_limit: savedRoles.target_role_limit, target_role_unlimited: savedRoles.target_role_unlimited, target_role_plan: savedRoles.target_role_plan }
     if (user) savePreferencesDraft(user.id, draft, originalPreferences.current)
     setForm(draft)
     qc.setQueryData(['settings-preferences'], savedRoles)

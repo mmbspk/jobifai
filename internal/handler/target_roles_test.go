@@ -68,6 +68,7 @@ func TestTargetRoleMembershipBoundaries(t *testing.T) {
 			p = rolePreferences(t, router, token)
 			p.TargetRoles = append(p.TargetRoles, domain.TargetRole{ID: "extra", Title: "Another role"})
 			p.TargetRoleLimit = 999
+			p.TargetRoleUnlimited = true
 			p.TargetRolePlan = "pro"
 			require.Equal(t, 422, authPost(t, router, "/api/settings/preferences", token, p).Code)
 			_, err = db.Exec("UPDATE user_quota SET plan='trial' WHERE user_id=?", user.ID)
@@ -78,6 +79,57 @@ func TestTargetRoleMembershipBoundaries(t *testing.T) {
 			require.Equal(t, 200, authPost(t, router, "/api/settings/preferences", token, p).Code)
 			require.Len(t, rolePreferences(t, router, token).TargetRoles, tc.limit)
 		})
+	}
+}
+
+func TestTargetRoleAdminAndTesterEntitlements(t *testing.T) {
+	for _, account := range []string{"admin", "tester"} {
+		for _, quota := range []string{"missing", "expired", "canceled"} {
+			t.Run(account+"/"+quota, func(t *testing.T) {
+				svc, db := newTestServices(t)
+				router := handler.NewRouter(svc)
+				email := account + "-" + quota + "@roles.test"
+				token := registerAndLogin(t, router, email, "password123")
+				user, err := svc.Users.ByEmail(email)
+				require.NoError(t, err)
+				if account == "admin" {
+					setUserAdmin(t, db, email)
+				} else {
+					setUserTester(t, db, email)
+				}
+				if quota != "missing" {
+					plan, status := "trial", ""
+					if quota == "canceled" {
+						plan, status = "pro", "canceled"
+					}
+					_, err = db.Exec("INSERT INTO user_quota(user_id,plan,stripe_subscription_status,trial_ends_at) VALUES(?,?,?,datetime('now','-1 day'))", user.ID, plan, status)
+					require.NoError(t, err)
+				}
+				prefs := rolePreferences(t, router, token)
+				require.True(t, prefs.TargetRoleUnlimited)
+				require.Zero(t, prefs.TargetRoleLimit)
+				for i := 0; i < 12; i++ {
+					prefs.TargetRoles = append(prefs.TargetRoles, domain.TargetRole{ID: fmt.Sprint(i), Title: fmt.Sprintf("Role %d", i)})
+				}
+				// The server ignores client-supplied entitlement metadata in both directions.
+				prefs.TargetRoleUnlimited = false
+				require.Equal(t, 200, authPost(t, router, "/api/settings/preferences", token, prefs).Code)
+				prefs = rolePreferences(t, router, token)
+				require.True(t, prefs.TargetRoleUnlimited)
+				require.Len(t, prefs.TargetRoles, 12)
+				// Demotion takes effect with the same token; saved roles remain editable.
+				_, err = db.Exec("UPDATE users SET is_admin=0,is_tester=0 WHERE id=?", user.ID)
+				require.NoError(t, err)
+				prefs = rolePreferences(t, router, token)
+				require.False(t, prefs.TargetRoleUnlimited)
+				prefs.TargetRoles[0].Title = "Updated role"
+				require.Equal(t, 200, authPost(t, router, "/api/settings/preferences", token, prefs).Code)
+				prefs = rolePreferences(t, router, token)
+				prefs.TargetRoles = append(prefs.TargetRoles, domain.TargetRole{ID: "extra", Title: "Another role"})
+				prefs.TargetRoleUnlimited = true
+				require.Equal(t, 422, authPost(t, router, "/api/settings/preferences", token, prefs).Code)
+			})
+		}
 	}
 }
 

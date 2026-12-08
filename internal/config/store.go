@@ -38,8 +38,9 @@ func (s *Store) GetTx(ctx context.Context, tx *sql.Tx, userID, key string, dst a
 	if p, ok := dst.(*domain.WorkPreferences); ok {
 		p.NormalizeTargetRoles()
 		p.TargetRolesRevision = domain.TargetRolesRevision(p.TargetRoles)
-		plan, limit, err := roleMembership(ctx, tx, userID)
+		plan, limit, unlimited, err := roleMembership(ctx, tx, userID)
 		p.TargetRolePlan, p.TargetRoleLimit = plan, limit
+		p.TargetRoleUnlimited = unlimited
 		return err
 	}
 	return nil

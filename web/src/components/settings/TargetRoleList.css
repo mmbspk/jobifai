@@ -1,0 +1,64 @@
+.target-role-card {
+  container: target-role / inline-size;
+}
+
+.target-role-document-row {
+  display: grid;
+  grid-template-columns: minmax(118px, 1fr) 196px 192px 136px;
+  align-items: center;
+  gap: 14px;
+  padding: 10px 14px;
+  border-radius: var(--radius-sm);
+  background: var(--color-surface-2);
+}
+
+.target-role-upload,
+.target-role-document-action {
+  width: 100%;
+  min-width: 0;
+  min-height: 44px;
+  white-space: nowrap;
+}
+
+.target-role-generate {
+  justify-content: flex-start;
+}
+
+.target-role-saved {
+  justify-content: flex-end;
+}
+
+@container target-role (max-width: 820px) {
+  .target-role-document-row {
+    grid-template-columns: 188px 180px minmax(0, 1fr);
+    gap: 8px 10px;
+  }
+
+  .target-role-document-details {
+    grid-column: 1 / -1;
+  }
+}
+
+@container target-role (max-width: 600px) {
+  .target-role-document-row {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 10px 8px;
+    padding: 12px;
+  }
+
+  .target-role-upload {
+    grid-column: 1 / -1;
+  }
+
+  .target-role-document-action {
+    justify-content: center;
+    border: 1px solid var(--color-border-subtle);
+    background: var(--color-surface);
+    height: auto;
+    white-space: normal;
+  }
+
+  .target-role-document-action svg {
+    flex-shrink: 0;
+  }
+}

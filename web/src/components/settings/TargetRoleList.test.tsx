@@ -14,9 +14,9 @@ import { settingsApi } from '../../api/settings'
 
 const persist = vi.fn()
 const refresh = vi.fn()
-function fixture(roles: TargetRole[], limit = 2) {
+function fixture(roles: TargetRole[], limit = 2, unlimited = false) {
   function Harness() {
-    const [preferences, setPreferences] = useState<WorkPreferences>({ target_roles: roles, target_role_limit: limit, target_role_plan: 'trial' })
+    const [preferences, setPreferences] = useState<WorkPreferences>({ target_roles: roles, target_role_limit: limit, target_role_unlimited: unlimited, target_role_plan: 'trial' })
     persist.mockImplementation(async () => preferences)
     return <TargetRoleList preferences={preferences} policies={{ resume_mode: 'default', cover_mode: 'general_default' }} onChange={target_roles => setPreferences(p => ({ ...p, target_roles }))} persist={persist} refresh={refresh} onBusyChange={() => {}} />
   }
@@ -33,6 +33,16 @@ beforeEach(() => {
 })
 
 describe('Target Role document controls', () => {
+  it('allows unlimited accounts to add roles beyond the ordinary cap without an upgrade prompt', async () => {
+    const user = userEvent.setup()
+    fixture([{ id: 'pm', title: 'Product Manager' }, { id: 'ba', title: 'Business Analyst' }], 0, true)
+    expect(screen.getByText('2 roles · Unlimited')).toBeInTheDocument()
+    await user.type(screen.getByRole('textbox', { name: 'New Target Role' }), 'Operations Manager')
+    await user.click(screen.getByRole('button', { name: 'Add role' }))
+    expect(screen.getByText('3 roles · Unlimited')).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'View plans' })).not.toBeInTheDocument()
+    expect(screen.getByRole('textbox', { name: 'New Target Role' })).toBeEnabled()
+  })
   it('adds a role, enforces the membership cap, and retains editable role controls', async () => {
     const user = userEvent.setup()
     fixture([{ id: 'pm', title: 'Product Manager' }])
