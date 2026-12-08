@@ -96,7 +96,7 @@ func TestReviewSmoke_SelectionChangePrepareApproveFixture(t *testing.T) {
 	require.Equal(t, http.StatusOK, wGet1.Code)
 	var pre1 struct {
 		Preflight struct {
-			Prepared bool   `json:"prepared"`
+			Prepared  bool `json:"prepared"`
 			Selection struct {
 				ResumeVersionID string `json:"resume_version_id"`
 				CoverSkip       bool   `json:"cover_skip"`
@@ -108,7 +108,7 @@ func TestReviewSmoke_SelectionChangePrepareApproveFixture(t *testing.T) {
 	require.False(t, pre1.Preflight.Prepared)
 	require.Equal(t, sel.ResumeVersionID, pre1.Preflight.Selection.ResumeVersionID)
 	require.True(t, pre1.Preflight.Selection.CoverSkip)
-	require.Contains(t, pre1.Preflight.PackHoldReason, "prepare again")
+	require.Contains(t, pre1.Preflight.PackHoldReason, "Prepare again")
 
 	resumePath := "job_applications/" + userID + "/" + jobID + "/resume.pdf"
 	simulatePrepareFixture(t, db, jobID, userID, resumeBody.ContentVersionID, resumePath, "", sel)

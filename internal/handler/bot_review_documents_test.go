@@ -70,7 +70,7 @@ func TestReviewPutDocuments_InvalidatesPrepareAndValidatesKind(t *testing.T) {
 	assert.Empty(t, coverPath)
 	parsed := documents.ParseApplicationPackJSON(refs)
 	assert.False(t, parsed.Prepared)
-	assert.Contains(t, parsed.HoldReason, "prepare again")
+	assert.Contains(t, parsed.HoldReason, "Prepare again")
 }
 
 func TestReviewDocuments_SiteSkipPutGetRoundTrip(t *testing.T) {
