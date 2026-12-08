@@ -67,10 +67,14 @@ func (b *Bot) holdApplicationResult(ctx context.Context, ac *AttemptContext, err
 			unknown = true
 		}
 	}
-	if !unknown && !readerHold && !searchGlobalHold(ctx, err) && !isSeekSessionExpiredError(err) {
+	documentHold := errors.Is(err, errDocumentWorkGuard)
+	if !unknown && !readerHold && !documentHold && !searchGlobalHold(ctx, err) && !isSeekSessionExpiredError(err) {
 		return false
 	}
 	outcome, stage, reason := OutcomeBlocked, "recovery_hold", sourceReason
+	if documentHold && code == "" {
+		reason = errDocumentWorkGuard.Error()
+	}
 	if unknown {
 		outcome, stage, reason = OutcomeSubmissionUnknown, "confirmation", "submit_dispatch_uncertain"
 		switch {

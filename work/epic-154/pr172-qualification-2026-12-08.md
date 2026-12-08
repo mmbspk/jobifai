@@ -12,7 +12,7 @@ The final target-preference fixture rerun passed in 54.045s after correcting a m
 
 Read-only checks on the committed candidate verified current descriptions for both sites without model requests. A LinkedIn search diagnostic collected more than one page under the saved filters with zero permitted model requests and no applications. Earlier application confirmations span multiple builds and runs and do not qualify one uninterrupted batch on the final head.
 
-The PR remains draft pending final-head CI, review corrections, and a fresh uninterrupted live application qualification under an explicitly authorized allowance. No merge or production deployment is established by these checks.
+The PR remains draft pending final-head CI, independent re-review, and a fresh uninterrupted live application qualification under an explicitly authorized allowance. No merge or production deployment is established by these checks.
 
 ## Review corrections
 
@@ -21,3 +21,7 @@ The blocking review findings are addressed by anonymizing the current public evi
 Account-isolation and migration race checks passed (recovery 17.496s, database 31.750s, authentication 67.851s). Session diagnostics and handler regressions passed in 3.346s and 7.510s. The affected 449.543s invocation completed all four uninterrupted workers and submit-boundary cases without a reported failure, but was an overall failure because a projection fixture assumed the old unconditional structural capture. The corrected projection/known-form/optional-failure/dispatch checks passed in 23.315s. The final focused guard/prompt checks passed in 15.801s. Final pinned-toolchain lint reported zero issues.
 
 The earlier pushed head passed full CI, including race/coverage in 42m2s. That success does not qualify these subsequent review corrections. Final-head CI and fresh live application qualification remain required. Unsupported native filter captions are scoped query failures when authentication is verified; no complete localization support is claimed. No new live applications were submitted during these fixes.
+
+CI on 9aa4368 reported two deterministic bot-test failures: the stale-prefill fixture did not opt into the new explicit revalidation contract, and a denied document work guard fell through to Cannot Apply. The fixture now opts in; guard denial explicitly retains the job and stops before opening either platform. Cancellation, local deadline and ordinary guard rejection are covered with persisted attempts and zero skipped/applied records. The six-case focused race invocation passed in 21.022s using Go 1.25.4, and pinned lint passed. An initial sandbox-blocked test invocation was terminated and is not counted as passing.
+
+Additional custom-widget checks passed with projection regressions in 35.358s. Unresolved required widgets hold the step; optional widgets are omitted with their native proxies, preserving unrelated known fields. Explicit accessible names retain recipient and qualifier context. The earlier proxy regression failed by filling the applicant email into a referee input; the corrected checks verify that this value stays empty in both required and optional cases. Full CI must still qualify the pushed corrected head.

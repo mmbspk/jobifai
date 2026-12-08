@@ -374,6 +374,9 @@ func (b *Bot) stopForRecovery(err error) {
 	code := string(recovery.ErrorCode(err))
 	if code == "" {
 		code = "automation_canceled"
+		if errors.Is(err, errDocumentWorkGuard) {
+			code = errDocumentWorkGuard.Error()
+		}
 	}
 	b.log.Error().Str("failure_code", code).Msg("automation: recovery hold stopped the run")
 	b.mu.Lock()

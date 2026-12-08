@@ -132,7 +132,11 @@ const jsCaptureOwnedFormStructure = `(known,preserveNativePrefill=false)=>{` + j
   const role=el.getAttribute('role')||'',tag=el.tagName.toLowerCase(),type=el.isContentEditable?'contenteditable':el.type||'';
   const options=roleOptions(el).filter(n=>!n.disabled&&n.getAttribute('aria-disabled')!=='true'&&!n.querySelector('input:disabled')),proxyInputs=[...el.querySelectorAll('input:not([type=hidden]),textarea')].filter(n=>refs.has(n));
   const proxy=['textbox','combobox','radio','checkbox'].includes(role)&&proxyInputs.length===1?proxyInputs[0]:null;
-  const group=ownerGroup(el),groupCaption=groupLabel(group),ownLabel=labelFor(el)||groupLabel(el);
+  const group=ownerGroup(el),groupCaption=groupLabel(group);
+  // Explicit accessible names outrank inferred child captions. A generic
+  // native proxy label cannot erase the widget's recipient or qualifiers.
+  const explicitName=clean(el.getAttribute('aria-label')||'');
+  const ownLabel=el.getAttribute('aria-labelledby')?labelFor(el):explicitName?null:labelFor(el)||groupLabel(el);
   let label=ownLabel?text(ownLabel):clean(el.getAttribute('aria-label')||'');
   if(!label&&(['radio','checkbox','option'].includes(role)||tag==='option'))label=text(el);
   if(!label&&el.matches('input,textarea'))label=clean(el.getAttribute('placeholder')||'');

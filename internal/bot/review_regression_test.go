@@ -163,3 +163,30 @@ func TestReviewSubmitDoesNotRepeatHeavyRecoveryGuardAfterIntent(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, 1, value.Value.Int())
 }
+
+func TestReviewUnresolvedWidgetCannotReuseItsNativeProxyAsAnApplicantAnswer(t *testing.T) {
+	for _, required := range []bool{false, true} {
+		t.Run(fmt.Sprint(required), func(t *testing.T) {
+			constraint := ""
+			if required {
+				constraint = " required"
+			}
+			markup := `<main data-job-id=72345678><h1>Engineer</h1><div class=job-details-jobs-unified-top-card__company-name>Acme</div><button>Easy Apply</button></main><section class=jobs-easy-apply-modal><h2>Apply to Acme</h2><label for=name>First name</label><input id=name><div role=textbox aria-label="Referee email"><label for=ref>Email address</label><input id=ref type=email` + constraint + `></div></section>`
+			br := workerFixtureBrowser(t, func(string) string { return markup })
+			page := navigateAndWait(t, br, "https://www.linkedin.com/jobs/view/72345678")
+			b := New(Config{UserID: "proxy-guard", Platform: domain.PlatformLinkedIn, Profile: basicProfile(), ApplicationAnswers: &answerRecorderStub{}, RecoveryModel: &formStructureFixtureModel{reject: true}, RecoveryStore: &recovery.MemoryStore{}})
+			lazy := &lazyDocGen{b: b, job: linkedInJob{ID: "72345678", URL: "https://www.linkedin.com/jobs/view/72345678", Title: "Engineer", Company: "Acme"}}
+			_, _, err := b.fillFormStepOnce(t.Context(), page, lazy)
+			state, probeErr := page.Eval(`()=>({name:document.getElementById('name').value,email:document.getElementById('ref').value})`)
+			require.NoError(t, probeErr)
+			require.Empty(t, state.Value.Get("email").String(), "a rejected referee widget cannot inherit the applicant's personal email")
+			if required {
+				require.Error(t, err)
+				require.Empty(t, state.Value.Get("name").String())
+			} else {
+				require.NoError(t, err)
+				require.Equal(t, "Fatima", state.Value.Get("name").String())
+			}
+		})
+	}
+}

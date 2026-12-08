@@ -113,7 +113,17 @@ func (b *Bot) recoverCurrentForm(ctx context.Context, page *rod.Page, known []fo
 	fields, err := b.recoverFormStructure(ctx, page, known, job, preserve)
 	if err != nil && ctx.Err() == nil && !preflight.RequiredUnknown && (optionalFormRecoveryFailure(err) || errors.Is(err, context.DeadlineExceeded)) {
 		b.log.Warn().Str("failure_code", string(recovery.ErrorCode(err))).Msg("form: optional unknown controls omitted after bounded recovery")
-		return known, nil
+		excluded := make(map[int]bool, len(preflight.ExcludedKnown))
+		for _, index := range preflight.ExcludedKnown {
+			excluded[index] = true
+		}
+		var retained []formField
+		for index, field := range known {
+			if !excluded[index] {
+				retained = append(retained, field)
+			}
+		}
+		return retained, nil
 	}
 	return fields, err
 }

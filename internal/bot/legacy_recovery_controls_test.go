@@ -13,7 +13,7 @@ func TestLegacyPlansReplaceStaleSitePrefillsWithCurrentFacts(t *testing.T) {
 	page := rodTestPage(t, `<form data-testid="quick-apply-form"><label for="name">First name</label><input id="name" value="Old saved name" required></form>`)
 	b := New(Config{Profile: profile, Platform: domain.PlatformLinkedIn, ApplicationAnswers: &answerRecorderStub{}})
 	lazy := &lazyDocGen{b: b, ctx: context.Background(), job: linkedInJob{ID: "12345678", Title: "Engineer", Company: "Fixture"}}
-	ready, has, err := b.fillFormStep(t.Context(), page, lazy)
+	ready, has, err := b.fillFormStep(t.Context(), page, lazy, FillFormStepOpts{IncludeAnsweredFields: true})
 	require.NoError(t, err)
 	require.True(t, ready)
 	require.True(t, has)
