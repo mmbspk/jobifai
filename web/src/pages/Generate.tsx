@@ -71,10 +71,11 @@ export function Generate() {
   const [params] = useSearchParams()
   const { user } = useAuth()
   const requestedTab = params.get('tab')
+  const documentCreation = params.get('source') === 'documents'
   useEffect(() => {
-    if (isGenerateTab(requestedTab)) rememberGenerateTab(user?.id, requestedTab)
-  }, [requestedTab, user?.id])
-  if (params.get('source') === 'documents') return <DocumentCreation flowId={params.get('flow') || ''} kind={params.get('tab') === 'cover' ? 'cover_letter' : 'resume'} />
+    if (!documentCreation && isGenerateTab(requestedTab)) rememberGenerateTab(user?.id, requestedTab)
+  }, [documentCreation, requestedTab, user?.id])
+  if (documentCreation) return <DocumentCreation flowId={params.get('flow') || ''} kind={params.get('tab') === 'cover' ? 'cover_letter' : 'resume'} />
   return <GenerateTools />
 }
 

@@ -6,6 +6,9 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { Generate } from './Generate'
 import { settingsApi } from '../api/settings'
 import { botApi, type ApplyTask } from '../api/bot'
+import { lastGenerateTab, rememberGenerateTab } from '../state/generateNavigation'
+
+vi.mock('../components/documents/DocumentCreation', () => ({ DocumentCreation: ({ kind }: { kind: string }) => <p>Document creation: {kind}</p> }))
 
 vi.mock('../contexts/AuthContext', () => ({ useAuth: () => ({ user: { id: 'test-user' } }) }))
 vi.mock('../api/bot', () => ({ botApi: {
@@ -37,6 +40,34 @@ beforeEach(() => {
 })
 
 describe('AI Apply retries and background work', () => {
+  it.each([['resume', 'resume'], ['cover', 'cover_letter']])('keeps ordinary tab memory while visiting %s document creation', async (tab, kind) => {
+    const user = userEvent.setup()
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(<QueryClientProvider client={qc}><MemoryRouter initialEntries={['/generate?tab=questions']}>
+      <Link to={'/generate?source=documents&tab=' + tab + '&flow=creation'}>Create document</Link>
+      <Link to="/generate">Return to Generate</Link>
+      <Generate />
+    </MemoryRouter></QueryClientProvider>)
+    expect(screen.getByRole('button', { name: 'Questions' })).toHaveAttribute('aria-pressed', 'true')
+    await user.click(screen.getByText('Create document'))
+    expect(screen.getByText('Document creation: ' + kind)).toBeInTheDocument()
+    expect(lastGenerateTab('test-user')).toBe('questions')
+    await user.click(screen.getByText('Return to Generate'))
+    expect(screen.getByRole('button', { name: 'Questions' })).toHaveAttribute('aria-pressed', 'true')
+  })
+
+  it('remembers an ordinary tab when only the document source parameter changes', async () => {
+    rememberGenerateTab('test-user', 'questions')
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(<QueryClientProvider client={qc}><MemoryRouter initialEntries={['/generate?source=documents&tab=resume&flow=creation']}>
+      <Link to="/generate?tab=resume">Other Generate tools</Link><Generate />
+    </MemoryRouter></QueryClientProvider>)
+    expect(lastGenerateTab('test-user')).toBe('questions')
+    await userEvent.setup().click(screen.getByText('Other Generate tools'))
+    expect(screen.getByRole('button', { name: 'Resume' })).toHaveAttribute('aria-pressed', 'true')
+    expect(lastGenerateTab('test-user')).toBe('resume')
+  })
+
   it('shows background application activity without switching away from Resume', async () => {
     vi.mocked(botApi.currentApplyTask).mockResolvedValue({ task: { id: 'background-task', url: 'https://www.seek.com.au/job/12345678', market: '', force: false, state: 'running', started_at: '' } })
     renderGenerate('resume')
