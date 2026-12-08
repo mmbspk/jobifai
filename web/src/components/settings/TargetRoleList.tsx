@@ -9,6 +9,7 @@ import { Button } from '../ui/button'
 import { DialogContent, DialogRoot } from '../ui/dialog'
 import { inputClassName } from '../ui/input'
 import { downloadBlob } from '../../lib'
+import './TargetRoleList.css'
 
 type Kind = 'resume' | 'cover_letter'
 const keyOf = (title: string) => title.trim().replace(/\s+/g, ' ').toLowerCase()
@@ -37,8 +38,9 @@ export function TargetRoleList({ preferences, policies, disabled, onChange, pers
   const [removeRole, setRemoveRole] = useState<TargetRole | null>(null)
   const roles = preferences.target_roles ?? []
   const limit = preferences.target_role_limit
+  const unlimited = preferences.target_role_unlimited === true
   const locked = disabled || busy !== null
-  const atLimit = limit !== undefined && roles.length >= limit
+  const atLimit = !unlimited && limit !== undefined && roles.length >= limit
   const plan = preferences.target_role_plan ?? ''
 
   useEffect(() => { onBusyChange(busy !== null); return () => onBusyChange(false) }, [busy, onBusyChange])
@@ -103,8 +105,8 @@ export function TargetRoleList({ preferences, policies, disabled, onChange, pers
   return <div className="space-y-4">
     <div className="flex flex-wrap items-center justify-between gap-3">
       <p className="text-sm text-[var(--color-text-muted)]">
-        <span className="font-semibold text-[var(--color-text)]">{roles.length} of {limit ?? '…'} roles</span>
-        {plan && <span className="ml-2 capitalize">{plan === 'trial' ? 'Free trial' : plan}</span>}
+        <span className="font-semibold text-[var(--color-text)]">{unlimited ? roles.length + ' roles · Unlimited' : roles.length + ' of ' + (limit ?? '…') + ' roles'}</span>
+        {plan && !unlimited && <span className="ml-2 capitalize">{plan === 'trial' ? 'Free trial' : plan}</span>}
       </p>
       {atLimit && <Link to="/settings/plan" className="text-sm text-[var(--color-accent)] underline">{plan === 'pro' ? 'View plan' : 'View plans'}</Link>}
     </div>
@@ -119,7 +121,7 @@ export function TargetRoleList({ preferences, policies, disabled, onChange, pers
     {status && <p role="status" className="text-xs text-[var(--color-success)]">{status}</p>}
     {!roles.length && <p className="py-4 text-sm text-[var(--color-text-dim)]">Add a role to choose the documents you want to use for those applications.</p>}
     <div className="divide-y divide-[var(--color-border-subtle)]">
-      {roles.map((role, index) => <div key={role.id} id={`target-role-${role.id}`} className="space-y-3 py-4 first:pt-0 last:pb-0">
+      {roles.map((role, index) => <div key={role.id} id={`target-role-${role.id}`} className="target-role-card space-y-3 py-4 first:pt-0 last:pb-0">
         <div className="flex items-center justify-between gap-3">
           <h3 className="min-w-0 break-words text-sm font-semibold text-[var(--color-text)]">{role.title}</h3>
           <div className="flex shrink-0 items-center">
@@ -136,24 +138,21 @@ export function TargetRoleList({ preferences, policies, disabled, onChange, pers
           const label = kindLabel(kind)
           const mode = kind === 'resume' ? policies?.resume_mode ?? 'default' : policies?.cover_mode ?? 'when_required'
           const active = kind === 'resume' ? mode === 'default' : mode === 'general_default'
-          return <div key={kind} className="grid gap-2 sm:grid-cols-[100px_minmax(0,1fr)] sm:items-start">
-            <p className="pt-2 text-xs font-medium capitalize text-[var(--color-text-muted)]">{label}</p>
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded-[var(--radius-sm)] bg-[var(--color-surface-2)] px-3 py-2">
-              <div className="min-w-0 flex-1 basis-40">
-                <p className="flex items-center gap-2 text-sm"><FileText size={14} className="shrink-0 text-[var(--color-text-dim)]" /><span className="truncate" title={doc?.title}>{versionId ? doc?.title ?? 'Saved document' : `No role ${label}`}</span></p>
-                <p className="mt-1 text-xs text-[var(--color-text-dim)]">{versionId ? `${version ? 'Version ' + version.version_number + '. ' : ''}${active ? 'Used under Default policy' : 'Saved; current policy uses ' + mode.replaceAll('_', ' ')}` : 'Uses your existing default when available'}</p>
-              </div>
-              <div className="flex flex-wrap items-center gap-1">
-                {versionId && <Button size="sm" className="min-h-11" variant="ghost" disabled={locked} aria-label={`Preview ${label} for ${role.title}`} onClick={() => void openPreview(versionId, doc?.title ?? label + '.pdf', version?.content_kind === 'original_file_ref')}>Preview</Button>}
-                <label className={`relative inline-flex min-h-11 items-center gap-1.5 rounded-[var(--radius-sm)] border border-[var(--color-border)] px-3 text-xs font-medium focus-within:ring-2 focus-within:ring-[var(--color-accent)] ${locked ? 'opacity-50' : 'cursor-pointer hover:bg-[var(--color-surface-3)]'}`}>
-                  {busy === `${role.id}:${kind}` ? <Loader2 size={13} className="animate-spin" /> : <Upload size={13} />}
-                  {versionId ? 'Replace' : `Upload ${label}`}
-                  <input type="file" accept=".pdf,.docx,.txt" aria-label={`Upload ${label} for ${role.title}`} disabled={locked} className="absolute inset-0 w-full cursor-pointer opacity-0" onChange={e => { const file = e.target.files?.[0]; e.target.value = ''; if (file) void changeDocument(role, kind, undefined, file) }} />
-                </label>
-                {!versionId && <Button size="sm" className="min-h-11" variant="ghost" disabled={locked} aria-label={'Generate ' + label + ' for ' + role.title} leftIcon={<WandSparkles size={13} />} onClick={() => void generateDocument(role, kind)}>Generate {label}</Button>}
-                <Button size="sm" className="min-h-11" variant="ghost" disabled={locked} aria-label={versionId ? `Manage ${label} for ${role.title}` : `Choose saved ${label} for ${role.title}`} onClick={() => setPicker({ role, kind })}>{versionId ? <MoreHorizontal size={16} /> : 'Choose saved'}</Button>
-              </div>
+          return <div key={kind} role="group" aria-label={role.title + ' ' + label} className="target-role-document-row">
+            <div className="target-role-document-details min-w-0">
+              <p className="text-xs font-medium capitalize text-[var(--color-text-muted)]">{label}</p>
+              <p className="mt-1 flex min-w-0 items-center gap-2 text-sm"><FileText size={14} className="shrink-0 text-[var(--color-text-dim)]" /><span className="truncate" title={doc?.title}>{versionId ? doc?.title ?? 'Saved document' : 'No role ' + label}</span></p>
+              <p className="mt-1 text-xs text-[var(--color-text-dim)]">{versionId ? (version ? 'Version ' + version.version_number + '. ' : '') + (active ? 'Used under Default policy' : 'Saved; current policy uses ' + mode.replaceAll('_', ' ')) : 'Uses your existing default when available'}</p>
             </div>
+            <label className={'target-role-upload relative inline-flex items-center justify-center gap-1.5 rounded-[var(--radius-sm)] border border-[var(--color-border)] bg-[var(--color-surface)] px-3 text-xs font-medium focus-within:ring-2 focus-within:ring-[var(--color-accent)] ' + (locked ? 'opacity-50' : 'cursor-pointer hover:bg-[var(--color-surface-3)]')}>
+              {busy === role.id + ':' + kind ? <Loader2 size={13} className="animate-spin" /> : <Upload size={13} />}
+              {versionId ? 'Replace' : 'Upload ' + label}
+              <input type="file" accept=".pdf,.docx,.txt" aria-label={'Upload ' + label + ' for ' + role.title} disabled={locked} className="absolute inset-0 h-full w-full cursor-pointer opacity-0" onChange={e => { const file = e.target.files?.[0]; e.target.value = ''; if (file) void changeDocument(role, kind, undefined, file) }} />
+            </label>
+            {versionId
+              ? <Button size="sm" className="target-role-document-action target-role-generate" variant="ghost" disabled={locked} aria-label={'Preview ' + label + ' for ' + role.title} onClick={() => void openPreview(versionId, doc?.title ?? label + '.pdf', version?.content_kind === 'original_file_ref')}>Preview</Button>
+              : <Button size="sm" className="target-role-document-action target-role-generate" variant="ghost" disabled={locked} aria-label={'Generate ' + label + ' for ' + role.title} leftIcon={<WandSparkles size={13} />} onClick={() => void generateDocument(role, kind)}>Generate {label}</Button>}
+            <Button size="sm" className="target-role-document-action target-role-saved" variant="ghost" disabled={locked} aria-label={versionId ? 'Manage ' + label + ' for ' + role.title : 'Choose saved ' + label + ' for ' + role.title} onClick={() => setPicker({ role, kind })}>{versionId ? <MoreHorizontal size={16} /> : 'Choose saved'}</Button>
           </div>
         })}
       </div>)}

@@ -410,6 +410,7 @@ export interface WorkPreferences {
   target_roles?: TargetRole[]
   target_roles_revision?: string
   target_role_limit?: number
+  target_role_unlimited?: boolean
   target_role_plan?: string
   remote?: boolean
   hybrid?: boolean
