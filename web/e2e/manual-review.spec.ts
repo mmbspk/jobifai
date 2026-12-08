@@ -4,6 +4,9 @@ import { registerAndInjectTokens, persistManualReview } from './helpers/auth'
 test('off hides desktop review, gates the route and preserves independent lists', async ({ page, request }) => {
   const user = await registerAndInjectTokens(page, request)
   const headers = { Authorization: 'Bearer ' + user.accessToken }
+  // The helper opens Dashboard with the initial settings. Close that document
+  // before configuring review-off so its queued requests cannot enter this assertion.
+  await page.goto('about:blank')
   await persistManualReview(request, user, false)
   expect((await request.post('/api/e2e/seed-jobs', { headers })).ok()).toBeTruthy()
   // Isolate the waiting state without starting a real bot run.
