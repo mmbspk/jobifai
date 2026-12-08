@@ -25,7 +25,7 @@ describe('Confirmed answer meaning', () => {
     const user = userEvent.setup()
     vi.mocked(settingsApi.applicationAnswers.confirm).mockResolvedValue({ value: {}, revision: 'saved' })
     render(wrap(item))
-    await user.click(screen.getByRole('button', { name: 'Set meaning and reuse scope' }))
+    await user.click(screen.getByRole('button', { name: 'Add answer' }))
     await user.selectOptions(screen.getByLabelText('Answer for future use'), 'Yes, I consent')
     await user.clear(screen.getByLabelText('What this answer means'))
     await user.type(screen.getByLabelText('What this answer means'), 'I allow ID and facial verification for hiring.')

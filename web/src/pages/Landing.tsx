@@ -16,7 +16,7 @@ const faqs = [
   },
   {
     "question": "How does Jobifai work?",
-    "answer": "Upload your resume, confirm your profile, set your target roles and locations, and connect LinkedIn or SEEK. Jobifai scores opportunities out of 10 and prepares tailored resumes, cover letters, and answers—with review-before-submit or configurable daily limits."
+    "answer": "Upload your resume, confirm your profile, set your target roles and locations, and connect LinkedIn or SEEK. Jobifai scores opportunities out of 10 and prepares tailored resumes, cover letters, and answers; with review-before-submit or configurable daily limits."
   },
   {
     "question": "Can I control what gets submitted?",

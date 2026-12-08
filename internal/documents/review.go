@@ -248,7 +248,7 @@ func SelectionFromPack(pack ApplicationDocumentPack, resumeCol, coverCol string)
 func PackAfterSelectionChange(sel ApplicationDocumentSelection) ApplicationDocumentPack {
 	return ApplicationDocumentPack{
 		Selection:  sel,
-		HoldReason: "Document selection changed — prepare again to preview",
+		HoldReason: "Document selection changed. Prepare again to preview",
 	}
 }
 

@@ -220,7 +220,7 @@ function CredentialsCard({ platform, hasCreds }: CredentialsCardProps) {
                 <p className="text-xs text-[var(--color-text-dim)]">Sign in using the browser panel below, then save.</p>
               ) : (
                 <p className="text-xs text-[var(--color-text-dim)]">
-                  This deployment has no embedded browser panel. On Linux production, run the official Docker image (Xvfb + noVNC). Locally, Chrome opens on your machine — if you closed it, use <strong>Open new browser window</strong> above.
+                  This deployment has no embedded browser panel. On Linux production, run the official Docker image (Xvfb + noVNC). Locally, Chrome opens on your machine. If you closed it, use <strong>Open new browser window</strong> above.
                 </p>
               )}
             </div>
@@ -326,7 +326,7 @@ function TesterAIProviderSection() {
           value={provider}
           onChange={e => setProvider(e.target.value)}
         >
-          <option value="">— same as admin default —</option>
+          <option value="">Use admin default</option>
           <option value="claude">Claude (Anthropic)</option>
           <option value="openai">OpenAI</option>
           <option value="gemini">Gemini (Google)</option>

@@ -87,7 +87,7 @@ func resolveResume(in ResolveInput) ResolvedDocument {
 	}
 	if in.Overrides.ResumeUseSite {
 		if in.Caps.SiteResumeAmbiguous {
-			return holdDoc(kind, "site resume selection is ambiguous — verify manually", "application_override")
+			return holdDoc(kind, "site resume selection is ambiguous. Verify manually", "application_override")
 		}
 		if in.Caps.Detected && !in.Caps.SiteResumePresent {
 			return holdDoc(kind, "job-site resume mode but no site resume is attached", "application_override")
@@ -102,12 +102,12 @@ func resolveResume(in ResolveInput) ResolvedDocument {
 		mode = domain.ResumeDocumentModeDefault
 	}
 	if needsLocalResume(mode) && !in.Caps.Detected {
-		return holdDoc(kind, "form document requirements unknown — scan apply form before preparing resume", string(mode))
+		return holdDoc(kind, "form document requirements unknown. Scan apply form before preparing resume", string(mode))
 	}
 	switch mode {
 	case domain.ResumeDocumentModeSiteHosted:
 		if in.Caps.SiteResumeAmbiguous {
-			return holdDoc(kind, "site resume selection is ambiguous — verify manually", string(mode))
+			return holdDoc(kind, "site resume selection is ambiguous. Verify manually", string(mode))
 		}
 		if !in.Caps.SiteResumePresent {
 			return holdDoc(kind, "job-site resume mode but no site resume is attached", string(mode))
@@ -161,7 +161,7 @@ func resolveCover(in ResolveInput) ResolvedDocument {
 	}
 	want, needCaps := coverIntent(mode, in.Caps)
 	if needCaps && !in.Caps.Detected {
-		return holdDoc(kind, "form document requirements unknown — scan apply form before preparing cover letter", string(mode))
+		return holdDoc(kind, "form document requirements unknown. Scan apply form before preparing cover letter", string(mode))
 	}
 	if !want {
 		return ResolvedDocument{Kind: kind, Outcome: domain.DocumentOutcomeSkipped, Skip: true, PolicyMode: string(mode)}

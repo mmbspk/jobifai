@@ -50,7 +50,7 @@ type RecRow = {
 
 function localTime(value: unknown): string {
   const date = new Date(String(value ?? ''))
-  return Number.isNaN(date.getTime()) ? '—' : date.toLocaleString()
+  return Number.isNaN(date.getTime()) ? 'Not available' : date.toLocaleString()
 }
 
 export function AdminModelsPage() {
@@ -169,12 +169,12 @@ export function AdminModelsPage() {
                     <td className="p-2">
                       {r.provider}/{r.model}
                     </td>
-                    <td className="p-2">{r.effort || '—'}</td>
+                    <td className="p-2">{r.effort || 'Not available'}</td>
                     <td className="p-2">
                       <Badge variant={override ? 'admin' : 'muted'}>{override ? 'Approved policy' : r.source || 'Global'}</Badge>
                     </td>
                     <td className="p-2 font-mono text-xs">
-                      tok {r.max_tokens || '—'} · {r.timeout_sec || '—'}s · ${r.max_cost_usd || '—'}
+                      {r.max_tokens ? 'tok ' + r.max_tokens : 'No token cap'} · {r.timeout_sec ? r.timeout_sec + 's' : 'No timeout'} · {r.max_cost_usd ? '$' + r.max_cost_usd : 'No cost cap'}
                     </td>
                   </tr>
                 )
@@ -204,10 +204,10 @@ export function AdminModelsPage() {
                 return (
                   <tr key={r.task} className="border-t border-[var(--color-border-subtle)]">
                     <td className="p-2 font-mono text-xs">{r.task}</td>
-                    <td className="p-2">{r.model || '—'}</td>
-                    <td className="p-2 text-xs">{d?.previous_state ?? '—'}</td>
-                    <td className="p-2 text-xs">{d?.approved_by || '—'}</td>
-                    <td className="p-2 font-mono text-xs">{d?.eval_run_id?.slice(0, 8) ?? '—'}</td>
+                    <td className="p-2">{r.model || 'Not available'}</td>
+                    <td className="p-2 text-xs">{d?.previous_state ?? 'Not available'}</td>
+                    <td className="p-2 text-xs">{d?.approved_by || 'Not available'}</td>
+                    <td className="p-2 font-mono text-xs">{d?.eval_run_id?.slice(0, 8) ?? 'Not available'}</td>
                     <td className="p-2">
                       {d?.rollback_available && (
                         <button type="button" className="text-xs text-[var(--color-admin)] underline" onClick={() => openRollback(r.task)}>
@@ -319,7 +319,7 @@ export function AdminModelsPage() {
           </button>
         </div>
         <p className="mb-2 text-xs text-[var(--color-text-muted)]">
-          Source: {catalog.data?.discovery_source ?? '—'} · last refresh: {catalog.data?.last_refresh_at || 'never'} · staged:{' '}
+          Source: {catalog.data?.discovery_source ?? 'Not available'} · last refresh: {catalog.data?.last_refresh_at || 'never'} · staged:{' '}
           {catalog.data?.candidates?.length ?? 0}
         </p>
       </section>
@@ -357,7 +357,7 @@ export function AdminModelsPage() {
                   <td className="px-3 py-2 text-xs">{row.previous}</td>
                   <td className="px-3 py-2 text-xs">{row.new}</td>
                   <td className="px-3 py-2 font-mono text-xs max-w-[100px] truncate" title={row.eval_run_id}>
-                    {row.eval_run_id?.slice(0, 8) ?? '—'}
+                    {row.eval_run_id?.slice(0, 8) ?? 'Not available'}
                   </td>
                 </tr>
               ))}

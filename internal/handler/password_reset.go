@@ -135,6 +135,6 @@ func (h *PasswordResetHandlers) ResetPassword(w http.ResponseWriter, r *http.Req
 	}
 
 	log.Info().Msg("password reset successfully")
-	okMsg(w, "password reset successfully — please sign in with your new password")
+	okMsg(w, "password reset successfully. Please sign in with your new password")
 }
 

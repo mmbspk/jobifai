@@ -25,7 +25,7 @@ export const SETUP_STEP_DEFS: SetupStepDef[] = [
       'Open Settings → Profile and upload a file (PDF, DOCX, TXT, or YAML) or fill in the sections manually.',
       'Exported Jobifai profile YAML re-imports directly without AI credits; other YAML files may fall back to metered extraction.',
       'Include at least a summary or work history so roles can be scored accurately.',
-      'Save the profile — automation cannot start until it is stored on the server.',
+      'Save the profile. Automation cannot start until it is stored on the server.',
     ],
     to: '/settings/resume',
     cta: 'Open profile',
@@ -49,7 +49,7 @@ export const SETUP_STEP_DEFS: SetupStepDef[] = [
     id: 'platform',
     order: 3,
     title: 'Sign in to a job board',
-    summary: 'Automation runs in a real browser session on LinkedIn or Seek — you need an active login saved.',
+    summary: 'Automation runs in a real browser session on LinkedIn or Seek. You need an active login saved.',
     instructions: [
       'Go to Settings → Platforms and choose LinkedIn or Seek (match the platform you pick on Home).',
       'Use Connect browser to log in, then save the session when you see your account.',
@@ -65,7 +65,7 @@ export const SETUP_STEP_DEFS: SetupStepDef[] = [
     title: 'Set up your documents',
     summary: 'Create a default resume so the bot has a ready-made document to attach to each application.',
     instructions: [
-      'Go to Documents and click "Resume from profile" — it generates a formatted resume instantly with no AI credits.',
+      'Go to Documents and click "Resume from profile". It generates a formatted resume instantly with no AI credits.',
       'Set it as your default resume; the bot uses it when the application policy selects it.',
       'To use your own file, upload it under Settings → Profile; it will then appear here to set as a default.',
     ],
@@ -93,7 +93,7 @@ export const SETUP_STEP_DEFS: SetupStepDef[] = [
     title: 'Review application behaviour',
     summary: 'Choose how aggressively Jobifai applies and whether you approve each submission first.',
     instructions: [
-      'Set your suitability threshold — roles below this score are skipped.',
+      'Set your suitability threshold. Roles below this score are skipped.',
       'Turn on “Review before submission” if you want to approve each application.',
       'Pick a default resume market if you target a specific region.',
       'Set a cover letter tone (formal, conversational, or confident) to shape AI-written cover letters.',

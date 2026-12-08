@@ -64,7 +64,7 @@ export function JobPageSettings() {
           {recipe.state !== 'retired' ? <Button variant="secondary" disabled={retire.isPending} onClick={() => retire.mutate(recipe.id)}>Retire method</Button> : null}
         </div>) : <p className="text-sm text-muted-foreground">No verified methods yet. Successful recovery adds reusable methods here.</p>}
         {retire.isError ? <p role="alert">Could not retire this method.</p> : null}
-        {events.isError ? <p role="alert">Could not load recent reads.</p> : events.data?.events.slice(0, 8).map(event => <p key={event.id} className="text-sm">{event.scope.platform} — {event.failure_code || event.source} · {event.metrics.http_attempts} AI requests · {(event.metrics.latency_ms / 1000).toFixed(1)}s · {event.metrics.cost_known ? '$' + (event.metrics.cost_micro_usd / 1000000).toFixed(4) : 'Cost unavailable'}</p>)}
+        {events.isError ? <p role="alert">Could not load recent reads.</p> : events.data?.events.slice(0, 8).map(event => <p key={event.id} className="text-sm">{event.scope.platform}. {event.failure_code || event.source} · {event.metrics.http_attempts} AI requests · {(event.metrics.latency_ms / 1000).toFixed(1)}s · {event.metrics.cost_known ? '$' + (event.metrics.cost_micro_usd / 1000000).toFixed(4) : 'Cost unavailable'}</p>)}
       </div>
     </details>
     <details>

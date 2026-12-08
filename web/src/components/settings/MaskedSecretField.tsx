@@ -87,7 +87,7 @@ export function MaskedSecretField({ configured, label, helper, onSave, onDelete 
         </Button>
         <Button variant="ghost" size="sm" onClick={() => setEditing(false)}>Cancel</Button>
       </div>
-      <p className="text-xs text-[var(--color-text-dim)]">Stored securely — the previous value is never shown again.</p>
+      <p className="text-xs text-[var(--color-text-dim)]">Stored securely. The previous value is never shown again.</p>
     </div>
   )
 }

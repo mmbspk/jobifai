@@ -111,7 +111,7 @@ export function SetupGuide({ steps, ready, progress, nextStep, loading, onRefres
       >
         <ListChecks size={18} className="shrink-0 text-[var(--color-accent)]" />
         <span className="text-sm text-[var(--color-text)]">
-          Setup guide — {progress.done} of {progress.total} required steps done
+          Setup guide. {progress.done} of {progress.total} required steps done
         </span>
         <ChevronRight size={16} className="ml-auto text-[var(--color-text-dim)]" />
       </button>

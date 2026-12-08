@@ -43,7 +43,7 @@ function importedSources(draft: ApplicationProfileDraft, saved?: ApplicationDefa
       ? item.value.every(imported => current.some(value => JSON.stringify(value) === JSON.stringify(imported)))
       : JSON.stringify(current) === JSON.stringify(item.value)
     if (!matched || JSON.stringify(current) === JSON.stringify(saved?.[key])) continue
-    sources[item.topic_id] = { source: 'cv', label: saved?.[key] ? 'From profile and CV' : 'From CV — review before saving', evidence: item.evidence.map(e => e.quote) }
+    sources[item.topic_id] = { source: 'cv', label: saved?.[key] ? 'From profile and CV' : 'From CV. Review before saving', evidence: item.evidence.map(e => e.quote) }
   }
   return sources
 }

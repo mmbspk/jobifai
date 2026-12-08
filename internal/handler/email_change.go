@@ -132,7 +132,7 @@ func (h *EmailChangeHandlers) VerifyEmailChange(w http.ResponseWriter, r *http.R
 	}
 	if errors.Is(err, auth.ErrEmailChangeTokenExpired) {
 		writeJSON(w, http.StatusGone, map[string]string{
-			"message": "this verification link has expired — please request a new email change",
+			"message": "this verification link has expired. Please request a new email change",
 			"code":    "expired",
 		})
 		return
@@ -175,7 +175,7 @@ func (h *EmailChangeHandlers) VerifyEmailChange(w http.ResponseWriter, r *http.R
 	}()
 
 	writeJSON(w, http.StatusOK, map[string]string{
-		"message": "email address updated successfully — please sign in with your new address",
+		"message": "email address updated successfully. Please sign in with your new address",
 		"code":    "success",
 	})
 }

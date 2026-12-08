@@ -112,7 +112,7 @@ export function Review() {
           {(prepare.error as Error | undefined)?.message
             ?? (approve.error as Error | undefined)?.message
             ?? (reject.error as Error | undefined)?.message
-            ?? 'Something went wrong — try again.'}
+            ?? 'Something went wrong. Try again.'}
         </p>
       )}
 

@@ -66,7 +66,7 @@ func (h *BotHandlers) Start(w http.ResponseWriter, r *http.Request) {
 		if st.Blocked {
 			writeJSON(w, http.StatusPaymentRequired, map[string]string{
 				"code":    st.BlockCode,
-				"message": "AI usage limit reached — subscribe to continue",
+				"message": "AI usage limit reached. Subscribe to continue",
 			})
 			return
 		}
@@ -346,7 +346,7 @@ func (h *BotHandlers) ReviewApprove(w http.ResponseWriter, r *http.Request) {
 	if err := h.svc.Bot.SubmitSync(r.Context(), userID, req); err != nil {
 		if errors.Is(err, quota.ErrExceeded) {
 			log.Warn().Str("user_id", userID).Str("job_id", jobID).Msg("review approve: quota exceeded")
-			writeJSON(w, http.StatusPaymentRequired, map[string]string{"message": "insufficient credits — top up your balance and try again"})
+			writeJSON(w, http.StatusPaymentRequired, map[string]string{"message": "insufficient credits. Top up your balance and try again"})
 			return
 		}
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"message": err.Error()})
@@ -423,7 +423,7 @@ func (h *BotHandlers) ApplyURL(w http.ResponseWriter, r *http.Request) {
 		if errors.Is(err, context.DeadlineExceeded) || errors.Is(ctx.Err(), context.DeadlineExceeded) {
 			log.Warn().Str("user_id", userID).Str("url", req.URL).Msg("apply-url: AI Apply timed out after 4 minutes")
 			writeJSON(w, http.StatusGatewayTimeout, map[string]string{
-				"message": "AI Apply timed out after 4 minutes — try again, or confirm the job has Easy Apply / Quick Apply",
+				"message": "AI Apply timed out after 4 minutes. Try again, or confirm the job has Easy Apply / Quick Apply",
 			})
 			return
 		}
@@ -448,7 +448,7 @@ func (h *BotHandlers) ApplyURL(w http.ResponseWriter, r *http.Request) {
 		}
 		if errors.Is(err, quota.ErrExceeded) {
 			log.Warn().Str("user_id", userID).Str("url", req.URL).Msg("apply-url: quota exceeded")
-			writeJSON(w, http.StatusPaymentRequired, map[string]string{"message": "insufficient credits — top up your balance and try again"})
+			writeJSON(w, http.StatusPaymentRequired, map[string]string{"message": "insufficient credits. Top up your balance and try again"})
 			return
 		}
 		log.Error().Err(err).Str("user_id", userID).Str("url", req.URL).Str("company", res.Company).Str("role", res.Role).Msg("apply-url: AI Apply failed")

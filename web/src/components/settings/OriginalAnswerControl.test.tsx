@@ -18,15 +18,42 @@ function mount(review = item) {
 }
 beforeEach(() => { vi.clearAllMocks(); vi.mocked(settingsApi.applicationAnswers.confirm).mockResolvedValue({ value: {}, revision: 'saved' }) })
 
+it('reviews reusable meaning in the normal confirmation flow without saving on the first click', async () => {
+  mount({ ...item, question: 'Have you built REST APIs?', status: 'suggested', suggested_answer: 'Yes', field: { version: 1, type: 'radio', options: ['Yes', 'No'] }, job_company: 'Example', job_url: 'https://www.linkedin.com/jobs/view/123/' })
+  const user = userEvent.setup()
+  const link = screen.getByRole('link', { name: 'View job description' })
+  expect(link).toHaveAttribute('href', 'https://www.linkedin.com/jobs/view/123/')
+  expect(link).toHaveAttribute('target', '_blank')
+  expect(screen.queryByRole('link', { name: 'Link to this question' })).not.toBeInTheDocument()
+  await user.click(screen.getByRole('button', { name: 'Confirm for future use' }))
+  expect(settingsApi.applicationAnswers.confirm).not.toHaveBeenCalled()
+  expect(screen.getByLabelText('Where to reuse it')).toHaveValue('equivalent')
+  await user.click(screen.getByRole('radio', { name: 'No' }))
+  expect(screen.getByLabelText('What this answer means')).toHaveValue(['Question: Have you built REST APIs?', 'Confirmed answer: No'].join(String.fromCharCode(10)))
+  await user.clear(screen.getByLabelText('What this answer means'))
+  await user.type(screen.getByLabelText('What this answer means'), 'I have built REST APIs for production services.')
+  await user.click(screen.getByRole('radio', { name: 'Yes' }))
+  expect(screen.getByLabelText('What this answer means')).toHaveValue('I have built REST APIs for production services.')
+  await user.click(screen.getByRole('button', { name: 'Save and confirm for future use' }))
+  await waitFor(() => expect(settingsApi.applicationAnswers.confirm).toHaveBeenCalledWith('fixture', { answer: 'Yes', revision: 1, reuse: { scope: 'equivalent', meaning: { kind: 'fact', statement: 'I have built REST APIs for production services.' } } }))
+})
+
+it('shows profile-backed answers as history without offering another confirmation', () => {
+  mount({ ...item, status: 'used', source: 'profile_information', lifecycle: 'resolved', answer_used: 'Yes' })
+  expect(screen.getByText('Answered from your profile')).toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: 'Confirm for future use' })).not.toBeInTheDocument()
+})
+
 it('uses original consent choices and confirms the exact selected label', async () => {
   mount()
   const user = userEvent.setup()
   await user.click(screen.getByRole('button', { name: 'Add answer' }))
-  expect(screen.queryByRole('textbox')).not.toBeInTheDocument()
+  expect(screen.queryByRole('textbox', { name: 'Answer for future use' })).not.toBeInTheDocument()
+  expect(screen.getByLabelText('Where to reuse it')).toHaveValue('question')
   expect(screen.getByRole('button', { name: 'Save and confirm for future use' })).toBeDisabled()
   await user.selectOptions(screen.getByLabelText('Answer for future use'), 'No, I do not consent')
   await user.click(screen.getByRole('button', { name: 'Save and confirm for future use' }))
-  await waitFor(() => expect(settingsApi.applicationAnswers.confirm).toHaveBeenCalledWith('fixture', { answer: 'No, I do not consent', revision: 1 }))
+  await waitFor(() => expect(settingsApi.applicationAnswers.confirm).toHaveBeenCalledWith('fixture', expect.objectContaining({ answer: 'No, I do not consent', revision: 1 })))
 })
 
 it('renders radio choices and checkbox groups using the runtime CSV contract', async () => {
@@ -35,14 +62,14 @@ it('renders radio choices and checkbox groups using the runtime CSV contract', a
   await user.click(screen.getByRole('button', { name: 'Add answer' }))
   await user.click(screen.getByRole('radio', { name: 'Later' }))
   await user.click(screen.getByRole('button', { name: 'Save and confirm for future use' }))
-  await waitFor(() => expect(settingsApi.applicationAnswers.confirm).toHaveBeenCalledWith('fixture', { answer: 'Later', revision: 1 }))
+  await waitFor(() => expect(settingsApi.applicationAnswers.confirm).toHaveBeenCalledWith('fixture', expect.objectContaining({ answer: 'Later', revision: 1 })))
   view.unmount()
   mount({ ...item, field: { version: 1, type: 'checkbox', options: ['Finance, operations', 'Engineering'] } })
   await user.click(screen.getByRole('button', { name: 'Add answer' }))
   await user.click(screen.getByRole('checkbox', { name: 'Finance, operations' }))
   await user.click(screen.getByRole('checkbox', { name: 'Engineering' }))
   await user.click(screen.getByRole('button', { name: 'Save and confirm for future use' }))
-  await waitFor(() => expect(settingsApi.applicationAnswers.confirm).toHaveBeenLastCalledWith('fixture', { answer: '"Finance, operations",Engineering', revision: 1 }))
+  await waitFor(() => expect(settingsApi.applicationAnswers.confirm).toHaveBeenLastCalledWith('fixture', expect.objectContaining({ answer: '"Finance, operations",Engineering', revision: 1 })))
 })
 
 it('keeps edit-time choices/revision until an explicit conflict refresh and preserves the draft', async () => {
@@ -56,7 +83,7 @@ it('keeps edit-time choices/revision until an explicit conflict refresh and pres
   expect(screen.getByRole('option', { name: 'Yes, I consent' })).toBeInTheDocument()
   vi.mocked(settingsApi.applicationAnswers.confirm).mockRejectedValueOnce(new ApiError(409, 'Review changed'))
   await user.click(screen.getByRole('button', { name: 'Save and confirm for future use' }))
-  await waitFor(() => expect(settingsApi.applicationAnswers.confirm).toHaveBeenCalledWith('fixture', { answer: 'Yes, I consent', revision: 1 }))
+  await waitFor(() => expect(settingsApi.applicationAnswers.confirm).toHaveBeenCalledWith('fixture', expect.objectContaining({ answer: 'Yes, I consent', revision: 1 })))
   vi.mocked(settingsApi.applicationAnswers.review).mockResolvedValue(fresh)
   await user.click(await screen.findByRole('button', { name: 'Refresh review before retrying' }))
   expect(await screen.findByRole('option', { name: 'Allow verification' })).toBeInTheDocument()

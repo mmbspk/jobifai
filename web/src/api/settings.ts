@@ -64,6 +64,8 @@ export interface ApplicationAnswerReview {
   platform?: string
   job_title?: string
   job_id?: string
+  job_url?: string
+  job_company?: string
   profile_revision?: string
   use_status?: 'not_used' | 'filled' | 'replaced' | 'submitted' | 'submission_unknown'
   lifecycle?: string

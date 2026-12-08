@@ -324,13 +324,13 @@ function GenerateTools() {
   } else if (tab === 'resume') {
     tabDesc = hasJobInput
       ? 'AI-tailored to a job posting'
-      : 'Generate from your saved profile — add a job URL or description to tailor it'
+      : 'Generate from your saved profile. Add a job URL or description to tailor it'
   } else if (tab === 'cover') {
     tabDesc = hasJobInput
       ? 'AI-written cover letter tailored to a job posting'
-      : 'Write a cover letter from your saved profile — add a job posting to tailor it'
+      : 'Write a cover letter from your saved profile. Add a job posting to tailor it'
   } else if (tab === 'apply') {
-    tabDesc = 'Paste a LinkedIn or Seek job URL — AI will score it, check for Easy / Quick Apply, and submit on your behalf'
+    tabDesc = 'Paste a LinkedIn or Seek job URL. AI will score it, check for Easy / Quick Apply, and submit on your behalf'
   } else {
     tabDesc = TABS.find(t => t.key === tab)?.desc ?? ''
   }
@@ -471,7 +471,7 @@ function GenerateTools() {
           {/* Job URL — optional for resume tab */}
           <div>
             <p className="text-xs text-[var(--color-text-dim)] mb-2">
-              Job Posting URL <span className="opacity-50">(optional — add to tailor your resume)</span>
+              Job Posting URL <span className="opacity-50">(optional, for tailoring your resume)</span>
             </p>
             <input value={f.jobUrl} onChange={e => { formStore.setForm({ jobUrl: e.target.value }); generationStore.setUrlAlert(genTab ?? 'resume', false) }}
               placeholder="https://linkedin.com/jobs/view/…"
@@ -499,7 +499,7 @@ function GenerateTools() {
           {/* Job Description — optional */}
           <div>
             <p className="text-xs text-[var(--color-text-dim)] mb-2">
-              Job Description <span className="opacity-50">(optional — paste if URL is inaccessible)</span>
+              Job Description <span className="opacity-50">(optional, if the URL is inaccessible)</span>
             </p>
             <textarea value={f.jobDesc} onChange={e => { formStore.setForm({ jobDesc: e.target.value }); generationStore.setUrlAlert(genTab ?? 'resume', false) }} rows={5}
               placeholder="Paste the full job description here…"
@@ -707,7 +707,7 @@ function GenerateTools() {
               <p className="text-sm font-medium text-[var(--color-text-muted)]">No Easy Apply</p>
               <p className="text-sm text-[var(--color-text-dim)] mt-1">
                 {applyResponse.role && applyResponse.company
-                  ? <><strong>{applyResponse.role}</strong> at <strong>{applyResponse.company}</strong> — </>
+                  ? <><strong>{applyResponse.role}</strong> at <strong>{applyResponse.company}</strong>. </>
                   : null}
                 {applyResponse.message ?? 'This job does not support Easy Apply / Quick Apply. It has been added to your Top Matches for manual application.'}
               </p>

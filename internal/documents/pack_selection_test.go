@@ -15,7 +15,7 @@ func TestParseApplicationPackJSON_PreservesSelectionAfterPickerChange(t *testing
 	got := ParseApplicationPackJSON(raw)
 	require.True(t, got.Selection.ResumeUseSite)
 	require.True(t, got.Selection.CoverSkip)
-	require.Contains(t, got.HoldReason, "prepare again")
+	require.Contains(t, got.HoldReason, "Prepare again")
 }
 
 func TestMarkPrepared_ClearsStalePickerHold(t *testing.T) {

@@ -79,7 +79,7 @@ describe('FormMappingReview', () => {
   it('keeps a mapping with a missing saved answer unconfirmed', async () => {
     vi.mocked(settingsApi.resume.get).mockResolvedValue({ personal_information: { name: 'Jane' }, application_defaults: { notice_period: '' } } as ResumeProfile)
     renderReview()
-    await screen.findByText(/Missing — update your profile/)
+    await screen.findByText(/Missing. Update your profile/)
     await userEvent.click(screen.getByRole('checkbox'))
     expect(screen.getByRole('button', { name: 'Confirm question mapping' })).toBeDisabled()
     expect(settingsApi.formMappings.confirm).not.toHaveBeenCalled()

@@ -18,7 +18,7 @@ function actionLabel(action: string): string {
     case 'skip':
       return 'Skip cover'
     case 'hold':
-      return 'Blocked — review required'
+      return 'Blocked. Review required'
     case 'unknown':
       return 'Unknown until Prepare'
     default:
@@ -232,7 +232,7 @@ function ReviewDocumentsForm({
       )}
       {pf.prepared && (
         <p className="text-[11px] text-[var(--color-success)]">
-          Prepared — preview links above match what approval will submit.
+          Prepared. Preview links above match what approval will submit.
         </p>
       )}
     </div>

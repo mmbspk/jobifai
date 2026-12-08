@@ -73,7 +73,7 @@ export async function apiPost<T>(path: string, body?: unknown, opts?: number | A
   } catch (e: unknown) {
     if (isAbortError(e)) throw e
     if (e instanceof DOMException && e.name === 'TimeoutError') {
-      throw new ApiError(504, 'Request timed out — try again')
+      throw new ApiError(504, 'Request timed out. Try again')
     }
     throw e
   }

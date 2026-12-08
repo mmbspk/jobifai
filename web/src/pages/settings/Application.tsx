@@ -165,7 +165,7 @@ export function ApplicationSettingsPage() {
             <option value="skip_optional">Skip optional cover letters</option>
           </SettingsSelect>
         </SettingsField>
-        <SettingsField label="Cover letter tone" sub="Writing style for AI-generated cover letters — adjust word choice and formality">
+        <SettingsField label="Cover letter tone" sub="Writing style for AI-generated cover letters. Adjust word choice and formality">
           <SettingsSelect
             value={form.cover_letter_tone ?? ''}
             onChange={e => set('cover_letter_tone', e.target.value)}

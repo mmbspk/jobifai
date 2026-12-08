@@ -48,7 +48,7 @@ export function ResumeVersionEditor({ profile, onChange }: {
       <TextListField label="Skills" values={profile.skills} onChange={skills => onChange({ ...profile, skills })} />
       {(profile.experience_details ?? []).map((role, index) => (
         <fieldset key={index} className="border border-[var(--color-border)] rounded-lg p-3 space-y-3">
-          <legend className="text-sm font-medium px-1">Experience {index + 1}{role.company ? ` — ${role.company}` : ''}</legend>
+          <legend className="text-sm font-medium px-1">Experience {index + 1}{role.company ? `. ${role.company}` : ''}</legend>
           {(['position', 'company', 'employment_period', 'location'] as const).map(field => (
             <label key={field} className="block text-sm">
               {{ position: 'Job title', company: 'Employer', employment_period: 'Employment dates', location: 'Location' }[field]}
