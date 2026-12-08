@@ -192,8 +192,9 @@ html[data-theme='light'] {
 .daily-progress-track > div { height: 100%; border-radius: inherit; background: linear-gradient(90deg, var(--feature-sky-ink), var(--pastel-mint)); }
 .automation-credit-note { margin-top: 10px; font-size: 10px; line-height: 15px; color: var(--color-text-dim); }
 
-/* Sticky right rail is independent of the dashboard's content height. */
-.dashboard-logs { height: 580px; max-height: calc(100dvh - var(--app-topbar-height) - 40px); min-height: 380px; position: sticky; top: calc(var(--app-topbar-height) + 18px); scroll-margin-top: calc(var(--app-topbar-height) + 20px); }
+/* Desktop logs end at Top matches, including after content or viewport changes. */
+.dashboard-logs { height: var(--dashboard-log-height, 580px); min-height: 0; scroll-margin-top: calc(var(--app-topbar-height) + 20px); }
+.log-panel:focus { outline: 2px solid var(--color-accent); outline-offset: 3px; }
 .log-heading { padding: 16px 14px 12px; flex-shrink: 0; align-items: flex-start; }
 .log-connection { display: inline-flex; align-items: center; gap: 5px; font-size: 10px; line-height: 16px; color: var(--color-text-dim); text-transform: capitalize; }
 .log-connection[data-connected='true'] { color: var(--color-success); }

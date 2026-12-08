@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
 import { ChevronRight } from 'lucide-react'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { useBot } from '../hooks/useBot'
@@ -14,7 +14,7 @@ import { useManualReview, usePendingReviews } from '../hooks/useManualReview'
 import type { Platform } from '../types'
 import { useAuth } from '../contexts/AuthContext'
 import { ScorePill } from '../components/ScorePill'
-import { DashboardOverview, DashboardDocuments } from '../components/dashboard/WorkspacePanels'
+import { DashboardOverview } from '../components/dashboard/WorkspacePanels'
 import { SetupGuide } from '../components/onboarding/SetupGuide'
 import { useSetupReadiness } from '../hooks/useSetupReadiness'
 import { useQuota } from '../hooks/useQuota'
@@ -22,13 +22,29 @@ import { quotaBlockMessage } from '../lib/quotaMessages'
 
 function focusLogs() {
   const panel = document.getElementById('logs')
-  panel?.scrollIntoView({ block: 'nearest' })
+  panel?.scrollIntoView({ block: 'start' })
   panel?.querySelector<HTMLElement>('[role="region"]')?.focus({ preventScroll: true })
 }
 
 export function Dashboard() {
   const navigate = useNavigate()
   const location = useLocation()
+  const primaryRef = useRef<HTMLDivElement>(null)
+  const [logsHeight, setLogsHeight] = useState<number>()
+  useLayoutEffect(() => {
+    const primary = primaryRef.current
+    if (!primary) return
+    const measure = () => {
+      const height = primary.getBoundingClientRect().height
+      if (height > 0) setLogsHeight(Math.ceil(height))
+    }
+    measure()
+    const observer = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(measure)
+    observer?.observe(primary)
+    window.addEventListener('resize', measure)
+    return () => { observer?.disconnect(); window.removeEventListener('resize', measure) }
+  }, [])
+  function viewLogs() { navigate('/#logs'); focusLogs() }
   useEffect(() => {
     if (location.hash === '#logs') focusLogs()
   }, [location.hash])
@@ -99,7 +115,7 @@ export function Dashboard() {
         eyebrow="Your workspace"
         title={greeting}
         description={description}
-        actions={<Button variant="secondary" size="sm" onClick={() => navigate('/settings/application')}>Search settings</Button>}
+        actions={<Button variant="secondary" size="sm" onClick={() => navigate('/settings/application')}>Application settings</Button>}
       />
 
       <SetupGuide
@@ -112,9 +128,9 @@ export function Dashboard() {
       />
 
       <div className="dashboard-grid">
-        <div className="dashboard-primary">
+        <div className="dashboard-primary" ref={primaryRef}>
           <BotStatusCard
-            onViewLogs={focusLogs}
+            onViewLogs={viewLogs}
             status={status}
             state={state}
             platform={platform}
@@ -147,7 +163,7 @@ export function Dashboard() {
                 <h2 id="matches-heading">Your top matches</h2>
                 <p>Roles worth a closer look.</p>
               </div>
-              <Link to="/generate" className="workspace-control">Bring a job URL ↗</Link>
+              <Link to="/generate?tab=evaluate" className="workspace-control">Evaluate a job ↗</Link>
             </div>
             <table className="workspace-match-table">
               <thead><tr><th scope="col">Role &amp; employer</th><th scope="col" className="match-location">Location</th><th scope="col">Fit</th></tr></thead>
@@ -164,16 +180,14 @@ export function Dashboard() {
             </table>
             {topMatches.length === 0 && <div className="workspace-empty">
               <p>No strong manual matches yet.</p>
-              <Link to="/generate">Evaluate a role</Link>
+              <Link to="/generate?tab=evaluate">Evaluate a role</Link>
             </div>}
             {topMatches.length > 0 && <Link to="/jobs/top-matches" className="workspace-panel-footer">View all matches <ChevronRight size={12} /></Link>}
           </section>
 
-          <DashboardDocuments />
-
         </div>
 
-        <div className="dashboard-logs" data-tone="sky" id="logs">
+        <div className="dashboard-logs" data-tone="sky" id="logs" style={{ '--dashboard-log-height': logsHeight ? logsHeight + 'px' : undefined } as CSSProperties}>
           <LogPanel lines={lines} connected={connected} hasHistory={hasHistory} onClear={wipe} currentJob={status?.current_job} searchAlwaysVisible className="h-full" />
         </div>
       </div>

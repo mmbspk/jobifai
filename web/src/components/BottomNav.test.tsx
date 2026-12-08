@@ -6,7 +6,8 @@ import { vi } from 'vitest'
 import { BottomNav } from './BottomNav'
 import { botApi } from '../api/bot'
 
-vi.mock('../contexts/AuthContext', () => ({ useAuth: () => ({ user: { id: 'test-user' }, loading: false }) }))
+const auth = vi.hoisted(() => ({ user: { id: 'test-user', is_admin: false }, loading: false }))
+vi.mock('../contexts/AuthContext', () => ({ useAuth: () => auth }))
 
 vi.mock('../api/bot', () => ({
   botApi: {
@@ -27,7 +28,16 @@ function Wrapper({ children }: Readonly<{ children: React.ReactNode }>) {
 }
 
 beforeEach(() => {
+  auth.user.is_admin = false
   mockedReviewPending.mockResolvedValue([])
+})
+
+test('offers admin settings through the mobile Settings menu only for admins', async () => {
+  auth.user.is_admin = true
+  render(<BottomNav />, { wrapper: Wrapper })
+  await userEvent.setup().click(screen.getByRole('button', { name: 'Settings' }))
+  expect(screen.getByRole('button', { name: 'Admin settings' })).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: 'Application settings' })).toBeInTheDocument()
 })
 
 test('renders all navigation labels', () => {

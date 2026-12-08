@@ -4,6 +4,9 @@ import { registerAndInjectTokens, persistManualReview } from './helpers/auth'
 test('off hides desktop review, gates the route and preserves independent lists', async ({ page, request }) => {
   const user = await registerAndInjectTokens(page, request)
   const headers = { Authorization: 'Bearer ' + user.accessToken }
+  // The helper opens Dashboard with the initial settings. Close that document
+  // before configuring review-off so its queued requests cannot enter this assertion.
+  await page.goto('about:blank')
   await persistManualReview(request, user, false)
   expect((await request.post('/api/e2e/seed-jobs', { headers })).ok()).toBeTruthy()
   // Isolate the waiting state without starting a real bot run.
@@ -17,7 +20,7 @@ test('off hides desktop review, gates the route and preserves independent lists'
   await expect(page.getByRole('button', { name: 'Pause', exact: true })).toHaveCount(0)
   await expect(page.getByRole('heading', { name: 'Ready for your review' })).toHaveCount(0)
   await expect(page.locator('a[href="/review"]')).toHaveCount(0)
-  await expect(page.getByRole('link', { name: 'View library →' })).toBeVisible()
+  await expect(page.locator('aside').getByRole('link', { name: 'Documents', exact: true })).toBeVisible()
   for (const name of ['Applied', 'Skipped', 'Cannot Apply', 'Top Matches']) {
     await expect(page.locator('aside').getByRole('link', { name, exact: true })).toBeVisible()
   }

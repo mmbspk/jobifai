@@ -1,7 +1,4 @@
-import { useQuery } from '@tanstack/react-query'
 import { Link } from 'react-router-dom'
-import { FileText } from 'lucide-react'
-import { documentsApi } from '../../api/documents'
 import type { JobStats, PendingReview } from '../../types'
 
 export function DashboardOverview({ stats, pending, reviewEnabled }: {
@@ -42,31 +39,4 @@ export function DashboardOverview({ stats, pending, reviewEnabled }: {
       </div>
     </section>
   </div>
-}
-
-export function DashboardDocuments() {
-  const { data, isPending, isError } = useQuery({ queryKey: ['documents'], queryFn: documentsApi.list, staleTime: 60_000 })
-  const defaults = [data?.defaults.resume_version_id, data?.defaults.cover_letter_version_id].filter(Boolean)
-  // Prefer the user's explicitly selected defaults, then their most recent work.
-  const documents = [...(data?.documents ?? [])].sort((a, b) => {
-    const aDefault = a.versions?.some(v => defaults.includes(v.id)) ? 1 : 0
-    const bDefault = b.versions?.some(v => defaults.includes(v.id)) ? 1 : 0
-    return bDefault - aDefault || b.updated_at.localeCompare(a.updated_at)
-  }).slice(0, 2)
-  return <section className="feature-panel dashboard-documents" data-tone="rose" aria-labelledby="documents-heading">
-    <div className="workspace-panel-head">
-      <h2 id="documents-heading">Your documents</h2>
-      <Link to="/documents" className="workspace-text-action">View library →</Link>
-    </div>
-    {documents.map(doc => {
-      const selected = doc.versions?.find(v => defaults.includes(v.id))
-      const latest = selected ?? doc.versions?.slice().sort((a, b) => b.version_number - a.version_number)[0]
-      return <div className="workspace-document-row" key={doc.id}>
-        <span className="workspace-document-icon" aria-hidden="true"><FileText size={15} strokeWidth={1.75} /></span>
-        <div><strong>{doc.title || 'Untitled document'}</strong><span>{latest ? 'Version ' + latest.version_number : doc.kind.replaceAll('_', ' ')}{selected ? ' · Default' : ''}</span></div>
-        <Link to={'/documents#document-' + doc.id} className="workspace-control" aria-label={'View ' + (doc.title || 'document')}>View</Link>
-      </div>
-    })}
-    {documents.length === 0 && <p className="workspace-empty">{isPending ? 'Loading documents…' : isError ? 'Could not load documents. Open your library to retry.' : 'Your saved resumes and cover letters will appear here.'}</p>}
-  </section>
 }

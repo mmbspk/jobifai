@@ -5,6 +5,7 @@ import { cn } from '../../lib'
 import { useManualReview, usePendingReviews } from '../../hooks/useManualReview'
 import { DialogRoot, DialogTrigger, DialogContent } from '../ui/dialog'
 import { featureToneForPath } from '../../lib/featureTheme'
+import { useAuth } from '../../contexts/AuthContext'
 
 const TABS = [
   { to: '/', icon: LayoutDashboard, label: 'Dashboard', end: true },
@@ -24,6 +25,8 @@ const JOB_LINKS = [
 
 export function AppBottomNav() {
   const [jobsOpen, setJobsOpen] = useState(false)
+  const [settingsOpen, setSettingsOpen] = useState(false)
+  const { user } = useAuth()
   const location = useLocation()
   const navigate = useNavigate()
   const review = useManualReview()
@@ -39,6 +42,26 @@ export function AppBottomNav() {
     >
       <div className="flex max-w-lg mx-auto">
         {TABS.filter(tab => !('to' in tab) || tab.to !== '/review' || review.enabled).map(tab => {
+          if ('to' in tab && tab.to === '/settings' && user?.is_admin) {
+            const active = location.pathname.startsWith('/settings') || location.pathname.startsWith('/admin')
+            return <DialogRoot key="settings" open={settingsOpen} onOpenChange={setSettingsOpen}>
+              <DialogTrigger asChild>
+                <button type="button" data-tone={featureToneForPath('/settings')} aria-current={active ? 'page' : undefined}
+                  className={cn('flex-1 flex flex-col items-center justify-center gap-1 py-2 min-h-[56px] text-[0.65rem] transition-colors', active ? 'text-[var(--color-accent)]' : 'text-[var(--color-text-dim)]')}>
+                  <Settings size={20} strokeWidth={active ? 2.2 : 1.8} />Settings
+                </button>
+              </DialogTrigger>
+              <DialogContent title="Settings" description="Your application settings and administration.">
+                <ul className="space-y-1">{[
+                  { to: '/settings/application', label: 'Application settings' },
+                  { to: '/admin/overview', label: 'Admin settings' },
+                ].map(link => <li key={link.to}>
+                  <button type="button" className="w-full text-left px-3 py-3 rounded-[var(--radius-md)] text-sm font-medium text-[var(--color-text)] hover:bg-[var(--color-surface-2)]"
+                    onClick={() => { setSettingsOpen(false); navigate(link.to) }}>{link.label}</button>
+                </li>)}</ul>
+              </DialogContent>
+            </DialogRoot>
+          }
           if ('key' in tab && tab.key === 'jobs') {
             return (
               <DialogRoot key="jobs" open={jobsOpen} onOpenChange={setJobsOpen}>
