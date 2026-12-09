@@ -29,6 +29,7 @@ func nativeCardSearchHTML(cards string) string {
 type nativeCardRecoveryModel struct {
 	searchFixtureModel
 	badRootFirst bool
+	wrapperFirst bool
 }
 
 func stripVersionThreeSearchSelectorFeatures(method *searchRecoveryMethod) {
@@ -88,6 +89,13 @@ func (m *nativeCardRecoveryModel) Propose(ctx context.Context, _ recovery.Reques
 	}
 	if m.badRootFirst && attempt == 1 {
 		p.TitleRef = p.CardRef
+	}
+	if m.wrapperFirst && attempt == 1 {
+		for _, node := range data.Nodes {
+			if node.Attributes["data-testid"] == "pair" {
+				p.CardRef = node.Ref
+			}
+		}
 	}
 	raw, _ := json.Marshal(p)
 	return recovery.Plan{SnapshotID: snapshot.ID, Data: raw}, nil
@@ -193,6 +201,50 @@ func TestSearchRecovery_NativeCardIdentityAndCompletenessHolds(t *testing.T) {
 			require.Zero(t, model.verifications.Load())
 		})
 	}
+}
+
+func TestSearchCardSpansListings(t *testing.T) {
+	div := func(ref, parent, id string) searchRecoveryNode {
+		return searchRecoveryNode{Ref: ref, ParentRef: parent, Tag: "div", JobID: id}
+	}
+	for _, tc := range []struct {
+		name  string
+		nodes []searchRecoveryNode
+		want  bool
+	}{
+		{"separate listings", []searchRecoveryNode{div("n0", "", ""), div("n1", "n0", "111"), div("n2", "n0", "222")}, true},
+		{"nested contradictory marker", []searchRecoveryNode{div("n0", "", ""), div("n1", "n0", "111"), div("n2", "n1", "999")}, false},
+		{"marker beside foreign link", []searchRecoveryNode{div("n0", "", "111"), {Ref: "n1", ParentRef: "n0", Tag: "a", Href: "https://www.linkedin.com/jobs/view/999/"}}, false},
+		{"same listing twice", []searchRecoveryNode{div("n0", "", ""), div("n1", "n0", "111"), div("n2", "n0", "111")}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			data := searchRecoveryData{Nodes: tc.nodes}
+			data.nodeIndex = indexSearchNodes(data.Nodes)
+			require.Equal(t, tc.want, searchCardSpansListings(data, tc.nodes[0]))
+		})
+	}
+}
+
+func TestSearchRecovery_MultiListingCardIsRepairableNotARunHold(t *testing.T) {
+	err := (&searchRecoveryAdapter{}).rejectPlan("card_owns_multiple_listings")
+	require.Equal(t, recovery.InvalidPlan, recovery.ErrorCode(err))
+	require.True(t, recovery.Recoverable(err))
+	require.False(t, searchGlobalHold(t.Context(), err))
+	require.True(t, searchGlobalHold(t.Context(), recovery.Fail(recovery.IdentityConflict, nil)))
+}
+
+func TestSearchRecovery_NativeWrapperAroundTwoListingsIsRepaired(t *testing.T) {
+	model := &nativeCardRecoveryModel{wrapperFirst: true}
+	b := New(Config{UserID: "wrapper-card", RecoveryModel: model, RecoveryStore: &recovery.MemoryStore{}})
+	html := nativeCardSearchHTML(`<div data-testid="pair">` + nativeCardRecoveryHTML("111", "First engineer", "First employer") + nativeCardRecoveryHTML("112", "Second engineer", "Second employer") + `</div>`)
+	br := workerFixtureBrowser(t, func(string) string { return html })
+	req := searchFixtureRequest("linkedin")
+	page := navigateAndWait(t, br, req.ExpectedURL)
+	result, err := b.recoverSearch(t.Context(), page, req)
+	require.NoError(t, err)
+	require.Len(t, result.Jobs, 2)
+	require.EqualValues(t, 2, model.proposals.Load())
+	require.EqualValues(t, 1, model.verifications.Load())
 }
 
 func TestSearchRecovery_NativeCardFullPageWithinCaptureBudget(t *testing.T) {

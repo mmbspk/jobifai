@@ -62,7 +62,7 @@ type searchRecoveryNode struct {
 	Attributes     map[string]string `json:"attributes,omitempty"`
 	Href           string            `json:"href,omitempty"`
 	JobID          string            `json:"job_id,omitempty"`
-	CardPath       string            `json:"card_path,omitempty"`
+	CardPath       string            `json:"card_path,omitempty"` // tag/sibling path inside the outer native card
 	Truncated      bool              `json:"truncated,omitempty"`
 	CanScroll      bool              `json:"can_scroll,omitempty"`
 	DocumentScroll bool              `json:"document_scroll,omitempty"`
@@ -110,9 +110,6 @@ type searchRecoveryPlan struct {
 	ControlRef  string                   `json:"control_ref,omitempty"`
 	Amount      int                      `json:"amount,omitempty"`
 }
-
-// CardPath is observed relative to the outer native card marker and contains
-// only tag/sibling positions, including omitted neutral wrappers.
 
 type searchRecoverySelector struct {
 	Tag          string            `json:"tag"`
@@ -935,6 +932,26 @@ func normalizeRecoveredLinkedInTitle(raw string) string {
 	return title
 }
 
+// searchCardSpansListings reports whether a card contains native ID markers with
+// different IDs in separate subtrees, i.e. it wraps several listings. A marker
+// nested inside another marker, or a marker beside a foreign link, is not this.
+func searchCardSpansListings(data searchRecoveryData, card searchRecoveryNode) bool {
+	var markers []searchRecoveryNode
+	for _, node := range data.Nodes {
+		if node.JobID != "" && searchWithin(data, node.Ref, card.Ref) {
+			markers = append(markers, node)
+		}
+	}
+	for i, x := range markers {
+		for _, y := range markers[i+1:] {
+			if x.JobID != y.JobID && !searchWithin(data, x.Ref, y.Ref) && !searchWithin(data, y.Ref, x.Ref) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func (a *searchRecoveryAdapter) extract(data searchRecoveryData, p searchRecoveryPlan) ([]linkedInJob, error) {
 	method, err := compileSearchMethod(data, p)
 	if err != nil {
@@ -970,6 +987,11 @@ func (a *searchRecoveryAdapter) extract(data searchRecoveryData, p searchRecover
 				continue
 			}
 			if len(ownedIDs) != 1 {
+				// A wrapper around several separate listings is a repairable plan
+				// error; contradictory evidence inside one listing stays a hold.
+				if searchCardSpansListings(data, card) {
+					return nil, a.rejectPlan("card_owns_multiple_listings")
+				}
 				return nil, recovery.Fail(recovery.IdentityConflict, nil)
 			}
 			values := map[string]searchRecoveryNode{}
