@@ -207,7 +207,7 @@ func (s *Service) MarkFilled(ctx context.Context, userID, encounterID, answer st
 const reviewSelect = `SELECT r.id,r.question,CASE WHEN e.use_status IN ('filled','replaced') THEN 'used' WHEN e.proposed_answer='' THEN 'required' ELSE 'suggested' END,r.revision,r.profile_revision,r.topic_id,r.country,r.employer,r.platform,r.lifecycle,r.created_at,r.updated_at,
  (SELECT COUNT(*) FROM application_answer_encounters WHERE review_id=r.id AND user_id=r.user_id),
  COALESCE(e.proposed_answer,''),COALESCE(e.answer_used,''),COALESCE(e.evidence_json,'[]'),COALESCE(e.reason,''),COALESCE(e.source,''),COALESCE(NULLIF(e.job_title,''),NULLIF(a.role,''),NULLIF(ja.role,''),NULLIF(js.role,''),NULLIF(jp.role,''),jq.role,''),COALESCE(e.job_id,''),
- COALESCE(NULLIF(a.url,''),NULLIF(ja.link,''),NULLIF(js.link,''),NULLIF(jp.link,''),jq.link,''),COALESCE(NULLIF(a.company,''),NULLIF(ja.company,''),NULLIF(js.company,''),NULLIF(jp.company,''),jq.company,''),
+ COALESCE(NULLIF(ja.link,''),NULLIF(js.link,''),NULLIF(jp.link,''),NULLIF(jq.link,''),a.url,''),COALESCE(NULLIF(a.company,''),NULLIF(ja.company,''),NULLIF(js.company,''),NULLIF(jp.company,''),jq.company,''),
  CASE WHEN e.use_status='filled' AND a.outcome='submitted_confirmed' THEN 'submitted' WHEN e.use_status='filled' AND a.outcome='submission_unknown' THEN 'submission_unknown' ELSE COALESCE(e.use_status,'not_used') END,
  COALESCE(NULLIF(e.field_schema_json,''),m.field_conditions_json,''),r.context_key,r.confirmed_answer
  FROM application_answer_reviews r

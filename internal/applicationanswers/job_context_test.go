@@ -1,16 +1,17 @@
 package applicationanswers_test
 
 import (
+	"testing"
+
 	"github.com/stretchr/testify/require"
 	"github.com/user/jobifai/internal/applicationanswers"
 	"github.com/user/jobifai/internal/domain"
-	"testing"
 )
 
 func TestReviewJobContextIsOwnedAndDoesNotDuplicateReviews(t *testing.T) {
 	svc, _, database := setup(t)
 	ctx := t.Context()
-	_, err := database.Exec(`INSERT INTO apply_attempts(id,user_id,platform,job_id,url,role,company) VALUES('own','candidate','linkedin','123','https://www.linkedin.com/jobs/view/123/','Engineer','Example'),('foreign','other','linkedin','456','https://private.example/job','Private role','Private employer')`)
+	_, err := database.Exec(`INSERT INTO apply_attempts(id,user_id,platform,job_id,url,role,company) VALUES('own','candidate','linkedin','123','https://ats.example/application/123','Engineer','Example'),('foreign','other','linkedin','456','https://private.example/job','Private role','Private employer')`)
 	require.NoError(t, err)
 	_, err = database.Exec(`INSERT INTO jobs_applied(id,user_id,platform,role,company,link) VALUES('123','candidate','linkedin','Engineer','Example','https://www.linkedin.com/jobs/view/123/'),('456','other','linkedin','Private role','Private employer','https://private.example/job')`)
 	require.NoError(t, err)
@@ -65,4 +66,18 @@ func TestProfileBackedEncounterNeedsCurrentFactsAndCreatesNoConfirmation(t *test
 	e.Evidence = nil
 	_, err = svc.RecordEncounter(ctx, "candidate", e)
 	require.ErrorIs(t, err, applicationanswers.ErrInvalidInput)
+}
+
+func TestProfileBackedEncounterRejectsRequiredStatusWithoutWriting(t *testing.T) {
+	svc, cfg, database := setup(t)
+	p := domain.ResumeProfile{Summary: "I build APIs."}
+	require.NoError(t, cfg.Set("candidate", "resume_profile", p))
+	e := domain.ApplicationAnswerEncounter{ID: "required-profile", FieldSignature: "api", Question: "Have you built APIs?", Status: "required", Source: "profile_information", ProposedAnswer: "Yes", Evidence: []string{"I build APIs."}, ProfileRevision: applicationanswers.ProfileRevision(&p)}
+	_, err := svc.RecordEncounter(t.Context(), "candidate", e)
+	require.ErrorIs(t, err, applicationanswers.ErrInvalidInput)
+	for _, table := range []string{"application_answer_reviews", "application_answer_encounters", "confirmed_application_answers"} {
+		var count int
+		require.NoError(t, database.QueryRow("SELECT COUNT(*) FROM "+table+" WHERE user_id='candidate'").Scan(&count))
+		require.Zero(t, count, table)
+	}
 }

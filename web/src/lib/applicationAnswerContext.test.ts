@@ -16,10 +16,12 @@ describe('application answer context', () => {
     }
     expect(answerJobContext({ ...item, job_id: 'internal-uuid' }).url).toBeUndefined()
     expect(answerJobContext({ ...item, platform: 'other' }).url).toBeUndefined()
+    expect(answerJobContext({ ...item, platform: 'seek', country: 'New Zealand' }).url).toBeUndefined()
+    expect(answerJobContext({ ...item, platform: 'seek', job_url: 'https://www.seek.co.nz/job/123' }).url).toBe('https://www.seek.co.nz/job/123')
   })
-  it('suggests broader fact reuse while keeping permissions and employer answers narrow', () => {
-    expect(answerMeaningDraft('Do you have REST API experience?', 'Yes')).toEqual({ scope: 'equivalent', meaning: { kind: 'fact', statement: ['Question: Do you have REST API experience?', 'Confirmed answer: Yes'].join(String.fromCharCode(10)) } })
-    for (const question of ['Do you consent to identity verification?', 'Were you referred by an employee?', 'Have you been employed at Example?', 'Why this role?']) {
+  it('starts all drafts in question scope until the user explicitly widens it', () => {
+    expect(answerMeaningDraft('Do you have REST API experience?', 'Yes')).toEqual({ scope: 'question', meaning: { kind: 'fact', statement: ['Question: Do you have REST API experience?', 'Confirmed answer: Yes'].join(String.fromCharCode(10)) } })
+    for (const question of ['Do you consent to identity verification?', 'Were you referred by an employee?', 'Have you been employed at Example?', 'Why this role?', 'Have you previously worked for us?', 'Have you applied to this position before?', 'Are you willing to relocate for this position?', 'What salary do you expect?', 'What is your notice period?', 'When can you start?']) {
       expect(answerMeaningDraft(question, 'Answer').scope).toBe('question')
     }
   })

@@ -22,9 +22,8 @@ semantic runtime learning (#177), and qualification (#178).
 
 Choose **Confirm for future use**, **Edit for future use** or **Add answer** beside
 an encountered question. The normal editor includes the original form answer,
-the information it establishes and the reuse scope. General facts suggest
-equivalent-question reuse; employer-specific answers and permissions suggest
-question scope. Nothing is saved until **Save and confirm for future use**.
+the information it establishes and the reuse scope. Every draft starts in
+question scope; the user explicitly chooses any broader reuse. Nothing is saved until **Save and confirm for future use**.
 Select this
 question/application, equivalent questions from the employer, or equivalent
 questions across applications. Country, purpose, recipient, timing, units and
