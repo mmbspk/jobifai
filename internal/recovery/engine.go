@@ -207,7 +207,11 @@ func (e Engine) Recover(ctx context.Context, request Request, adapter Adapter) (
 			if !Recoverable(err) {
 				return out, err
 			}
-			rejected[fingerprint] = true
+			// Search verdict schema failures provide no semantic verdict. They may
+			// be repaired within the same request/round budget before any action.
+			if ErrorCode(err) != InvalidVerdict {
+				rejected[fingerprint] = true
+			}
 			lastFailure = ErrorCode(err)
 			request.Failure.Diagnostic = errorDiagnostic(err)
 			copy := clonePlan(plan)

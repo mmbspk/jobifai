@@ -105,6 +105,30 @@ func TestAutomationRecoveryModel_CancellationAndMalformedEnvelope(t *testing.T) 
 	require.Error(t, decodeRecoveryJSON(`{"snapshot_id":"epoch","data":{},"execute_js":"forbidden"}`, &p))
 }
 
+func TestAutomationRecoveryModel_SearchVerdictFormatIsNotSemanticRejection(t *testing.T) {
+	for _, tc := range []struct {
+		name, raw string
+		stage     recovery.Stage
+		code      recovery.Code
+	}{
+		{"search prose", `Looking at the current page, it is supported.`, recovery.Search, recovery.InvalidVerdict},
+		{"search extra property", `{"supported":true,"complete":true,"reason":"owned","plan":{}}`, recovery.Search, recovery.InvalidVerdict},
+		{"search semantic rejection", `{"supported":false,"complete":false,"reason":"wrong card"}`, recovery.Search, recovery.Rejected},
+		{"form unchanged", `Looking at the current page, it is supported.`, recovery.Form, recovery.Rejected},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server := newCountingServer(t, func([]byte) string { return tc.raw })
+			client := server.newClient(t)
+			model := &automationRecoveryModel{client: func(recovery.Stage) (*llm.Client, error) { return client, nil }}
+			request := recovery.Request{Scope: recovery.Scope{Stage: tc.stage, Platform: "linkedin", Origin: "https://www.linkedin.com", UserID: "verdict-user"}}
+			snapshot := recovery.Snapshot{ID: "verdict", Scope: request.Scope, Signature: "shape", EvidenceKey: "evidence", Data: json.RawMessage(`{"nodes":[]}`)}
+			err := model.Verify(t.Context(), request, snapshot, recovery.Plan{SnapshotID: snapshot.ID, Data: json.RawMessage(`{}`)})
+			require.Equal(t, tc.code, recovery.ErrorCode(err))
+			require.EqualValues(t, 1, server.requests.Load())
+		})
+	}
+}
+
 func TestRecoveryJSONAcceptsOnlyCompleteStrictJSONFence(t *testing.T) {
 	valid := `{"snapshot_id":"epoch","data":{"mode":"wait"}}`
 	var plan recovery.Plan

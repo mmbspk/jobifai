@@ -63,6 +63,7 @@ func (m *automationRecoveryModel) Verify(ctx context.Context, r recovery.Request
 	schema := formRecoveryVerificationSchema
 	if r.Scope.Stage == recovery.Search {
 		schema = searchRecoveryVerificationSchema
+		schema += " Your entire response must be exactly one verdict object with only supported, complete and reason. Do not include analysis, prose, a snapshot_id/data envelope, a plan or a corrected plan."
 	}
 	schema += ` Return {"supported":true,"complete":true,"reason":"brief evidence diagnosis"}. Set either boolean false if ownership, meaning, complete coverage or requested search state is unsupported. A positive verdict requires the current snapshot itself, not the previous plan or previous model opinion.`
 	raw, err := m.ask(ctx, r, s, schema, &p)
@@ -75,7 +76,11 @@ func (m *automationRecoveryModel) Verify(ctx context.Context, r recovery.Request
 		Reason    string `json:"reason"`
 	}
 	if err = decodeRecoveryJSON(raw, &verdict); err != nil {
-		return recoverySchemaFailure(recovery.Rejected, "invalid_recovery_verdict", err)
+		code := recovery.Rejected
+		if r.Scope.Stage == recovery.Search {
+			code = recovery.InvalidVerdict // A malformed verdict is not a semantic rejection.
+		}
+		return recoverySchemaFailure(code, "invalid_recovery_verdict", err)
 	}
 	if !verdict.Supported || !verdict.Complete {
 		if len(verdict.Reason) > 512 {

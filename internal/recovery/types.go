@@ -62,6 +62,7 @@ const (
 	InvalidScope      Code = "scope_unverified"
 	Stale             Code = "stale_observation"
 	InvalidPlan       Code = "invalid_plan"
+	InvalidVerdict    Code = "invalid_verdict"
 	Rejected          Code = "plan_rejected"
 	NoProgress        Code = "no_progress"
 	Unchanged         Code = "unchanged_rejected_plan"
@@ -105,7 +106,7 @@ func ErrorCode(err error) Code {
 }
 func Recoverable(err error) bool {
 	switch ErrorCode(err) {
-	case Unrecognized, Stale, InvalidPlan, Rejected, NoProgress, Unchanged:
+	case Unrecognized, Stale, InvalidPlan, InvalidVerdict, Rejected, NoProgress, Unchanged:
 		return true
 	}
 	return false

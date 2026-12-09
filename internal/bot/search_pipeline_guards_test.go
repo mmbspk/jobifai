@@ -74,6 +74,49 @@ func TestSearchPipelineGuards_NativeInventoryIncludesIncompleteRows(t *testing.T
 	}
 }
 
+func TestSearchPipelineGuards_ConflictingSameNodeMarkersCannotBypassRecovery(t *testing.T) {
+	req := searchFixtureRequest("linkedin")
+	html := strings.Replace(
+		pipelineGuardKnownHTML("linkedin"),
+		"data-job-id=\"111\" componentkey=\"job-card-component-ref-111\"",
+		"data-job-id=\"111\" componentkey=\"job-card-component-ref-999\"",
+		1,
+	)
+	model := &searchFixtureModel{}
+	b := New(Config{UserID: "native-conflict-guard", RecoveryModel: model})
+	br := workerFixtureBrowser(t, func(string) string { return html })
+	page := navigateAndWait(t, br, req.ExpectedURL)
+	native := fetchLinkedInSearchJobs(page, "Adelaide")
+	require.NotEmpty(t, native, "known extraction alone would return the conflicting card")
+
+	jobs, empty, err := b.readSearchBatch(t.Context(), page, req, "Adelaide")
+	require.Error(t, err)
+	require.Equal(t, recovery.IdentityConflict, recovery.ErrorCode(err))
+	require.Empty(t, jobs)
+	require.False(t, empty)
+	require.Zero(t, model.proposals.Load())
+	require.Zero(t, model.verifications.Load())
+}
+
+func TestSearchPipelineGuards_NonSurfaceMarkerConflictDoesNotPoisonInventory(t *testing.T) {
+	for _, conflict := range []string{
+		`<article style="display:none" data-job-id="222" componentkey="job-card-component-ref-999"><p>Hidden recycled row</p></article>`,
+		`<aside><article data-job-id="222" componentkey="job-card-component-ref-999"><p>Blocked recommendation</p></article></aside>`,
+	} {
+		req := searchFixtureRequest("linkedin")
+		html := strings.Replace(pipelineGuardKnownHTML("linkedin"), "</section>", conflict+"</section>", 1)
+		model := &searchFixtureModel{}
+		b := New(Config{UserID: "non-surface-conflict-guard", RecoveryModel: model})
+		br := workerFixtureBrowser(t, func(string) string { return html })
+		page := navigateAndWait(t, br, req.ExpectedURL)
+
+		jobs, empty, err := b.readSearchBatch(t.Context(), page, req, "Adelaide")
+		require.NoError(t, err)
+		require.Len(t, jobs, 1)
+		require.False(t, empty)
+	}
+}
+
 func TestSearchPipelineGuards_NativeNextNeverDispatchesAfterLostOwnership(t *testing.T) {
 	for _, variant := range []string{"stopped", "query drift", "authentication lost", "aside control"} {
 		t.Run(variant, func(t *testing.T) {

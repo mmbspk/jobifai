@@ -203,6 +203,55 @@ func TestEngineRecaptureCannotReapproveUnchangedRejectedEvidence(t *testing.T) {
 	require.Empty(t, methods)
 }
 
+func TestEngineSearchMalformedVerdictRetriesWithinOriginalBudget(t *testing.T) {
+	for _, neverValid := range []bool{false, true} {
+		t.Run(fmt.Sprint(neverValid), func(t *testing.T) {
+			adapter := newFixtureAdapter()
+			adapter.capture = func(n int, r Request) (Snapshot, error) {
+				return Snapshot{ID: fmt.Sprint(n), Scope: r.Scope, Signature: "layout", EvidenceKey: "unchanged-evidence", Data: json.RawMessage(`{}`)}, nil
+			}
+			model := &fixtureModel{verify: func(n int, _ Request, _ Snapshot, _ Plan) error {
+				require.Zero(t, adapter.executions, "no action precedes a valid verdict")
+				if neverValid || n == 1 {
+					return Fail(InvalidVerdict, errors.New("malformed search verdict"))
+				}
+				return nil
+			}}
+			result, err := (Engine{Model: model, Store: &MemoryStore{}}).Recover(t.Context(), Request{Scope: fixtureScope()}, adapter)
+			if neverValid {
+				require.Equal(t, Exhausted, ErrorCode(err))
+				require.Equal(t, 3, model.proposals)
+				require.Equal(t, 3, model.verifications)
+				require.Zero(t, adapter.executions)
+				require.False(t, result.Metrics.Learned)
+			} else {
+				require.NoError(t, err)
+				require.Equal(t, 2, model.proposals)
+				require.Equal(t, 2, model.verifications)
+				require.Equal(t, 1, adapter.executions)
+				require.True(t, result.Metrics.Learned)
+			}
+		})
+	}
+}
+
+func TestEngineSearchInvalidPlanVerdictRemainsRejected(t *testing.T) {
+	adapter := newFixtureAdapter()
+	adapter.capture = func(n int, r Request) (Snapshot, error) {
+		return Snapshot{ID: fmt.Sprint(n), Scope: r.Scope, Signature: "layout", EvidenceKey: "unchanged-evidence", Data: json.RawMessage([]byte("{\"node\":\"same\"}"))}, nil
+	}
+	model := &fixtureModel{verify: func(int, Request, Snapshot, Plan) error {
+		return Fail(InvalidPlan, errors.New("verifier rejected the plan structure"))
+	}}
+	result, err := (Engine{Model: model, Store: &MemoryStore{}}).Recover(t.Context(), Request{Scope: fixtureScope()}, adapter)
+	require.Equal(t, Exhausted, ErrorCode(err))
+	require.Equal(t, Unchanged, ErrorCode(errors.Unwrap(err)))
+	require.Equal(t, 3, model.proposals)
+	require.Equal(t, 1, model.verifications)
+	require.Zero(t, adapter.executions)
+	require.False(t, result.Metrics.Learned)
+}
+
 func TestEngineChangedObservedFactsCanVerifyPreviouslyRejectedMethod(t *testing.T) {
 	adapter := newFixtureAdapter()
 	adapter.capture = func(n int, r Request) (Snapshot, error) {

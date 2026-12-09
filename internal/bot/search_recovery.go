@@ -62,6 +62,7 @@ type searchRecoveryNode struct {
 	Attributes     map[string]string `json:"attributes,omitempty"`
 	Href           string            `json:"href,omitempty"`
 	JobID          string            `json:"job_id,omitempty"`
+	CardPath       string            `json:"card_path,omitempty"`
 	Truncated      bool              `json:"truncated,omitempty"`
 	CanScroll      bool              `json:"can_scroll,omitempty"`
 	DocumentScroll bool              `json:"document_scroll,omitempty"`
@@ -110,12 +111,19 @@ type searchRecoveryPlan struct {
 	Amount      int                      `json:"amount,omitempty"`
 }
 
+// CardPath is observed relative to the outer native card marker and contains
+// only tag/sibling positions, including omitted neutral wrappers.
+
 type searchRecoverySelector struct {
-	Tag        string            `json:"tag"`
-	Role       string            `json:"role,omitempty"`
-	Attributes map[string]string `json:"attributes,omitempty"`
-	ParentTag  string            `json:"parent_tag,omitempty"`
-	ParentRole string            `json:"parent_role,omitempty"`
+	Tag          string            `json:"tag"`
+	Role         string            `json:"role,omitempty"`
+	Attributes   map[string]string `json:"attributes,omitempty"`
+	ParentTag    string            `json:"parent_tag,omitempty"`
+	ParentRole   string            `json:"parent_role,omitempty"`
+	NativeJobID  bool              `json:"native_job_id,omitempty"`
+	OwnsListings bool              `json:"owns_listings,omitempty"`
+	CanNext      bool              `json:"can_next,omitempty"`
+	CardPath     string            `json:"card_path,omitempty"`
 }
 type searchRecoveryMethod struct {
 	Templates []map[string]searchRecoverySelector `json:"templates,omitempty"`
@@ -142,6 +150,7 @@ type searchRecoveryAdapter struct {
 }
 
 var searchListingID = regexp.MustCompile(`^/(?:jobs/view|job)/([0-9]+)(?:/|$)`)
+var searchNumericJobID = regexp.MustCompile(`^[0-9]+$`)
 var searchRefPattern = regexp.MustCompile(`^n[0-9]{1,4}$`)
 var searchStableValue = regexp.MustCompile(`^[A-Za-z][A-Za-z _.-]{0,95}$`)
 
@@ -415,6 +424,10 @@ func (a *searchRecoveryAdapter) Capture(ctx context.Context, request recovery.Re
 		return out, recovery.Fail(recovery.IdentityConflict, nil)
 	}
 	data := captured.searchRecoveryData
+	// Selector compilation asks ancestry questions for many nodes. Share the
+	// immutable index across those checks instead of rebuilding it for each
+	// pass-by-value searchRecoveryData copy.
+	data.nodeIndex = indexSearchNodes(data.Nodes)
 	a.lastCapture = data
 	data.URL = sanitizedSearchURL(info.URL)
 	data.NavigationPending = a.navigationPending
@@ -543,7 +556,7 @@ func searchScrollOwnsListings(data searchRecoveryData, scroll searchRecoveryNode
 	return false
 }
 func searchSelector(data searchRecoveryData, node searchRecoveryNode) searchRecoverySelector {
-	selector := searchRecoverySelector{Tag: node.Tag, Role: node.Role, Attributes: map[string]string{}}
+	selector := searchRecoverySelector{Tag: node.Tag, Role: node.Role, Attributes: map[string]string{}, NativeJobID: node.JobID != "", OwnsListings: searchNodeOwnsListings(data, node), CanNext: node.CanNext, CardPath: node.CardPath}
 	letters := func(value string) string {
 		return strings.Map(func(r rune) rune {
 			if r >= 'A' && r <= 'Z' {
@@ -580,6 +593,18 @@ func searchSelectorMatches(data searchRecoveryData, selector searchRecoverySelec
 	if selector.Tag == "" || node.Tag != selector.Tag || node.Role != selector.Role {
 		return false
 	}
+	if selector.NativeJobID && node.JobID == "" {
+		return false
+	}
+	if selector.OwnsListings && !searchNodeOwnsListings(data, node) {
+		return false
+	}
+	if selector.CanNext && !node.CanNext {
+		return false
+	}
+	if selector.CardPath != "" && selector.CardPath != node.CardPath {
+		return false
+	}
 	for key, value := range selector.Attributes {
 		if node.Attributes[key] != value {
 			return false
@@ -592,6 +617,15 @@ func searchSelectorMatches(data searchRecoveryData, selector searchRecoverySelec
 		}
 	}
 	return true
+}
+
+func searchNodeOwnsListings(data searchRecoveryData, node searchRecoveryNode) bool {
+	for _, candidate := range data.Nodes {
+		if (candidate.JobID != "" || candidate.Href != "") && searchWithin(data, candidate.Ref, node.Ref) {
+			return true
+		}
+	}
+	return false
 }
 func searchMatches(data searchRecoveryData, selector searchRecoverySelector, within string) []searchRecoveryNode {
 	var matches []searchRecoveryNode
@@ -625,7 +659,7 @@ func searchPlanRefs(p searchRecoveryPlan) map[string]string {
 	return refs
 }
 func compileSearchMethod(data searchRecoveryData, plan searchRecoveryPlan) (searchRecoveryMethod, error) {
-	method := searchRecoveryMethod{Version: 2, Mode: plan.Mode, Amount: plan.Amount, Selectors: map[string]searchRecoverySelector{}}
+	method := searchRecoveryMethod{Version: 3, Mode: plan.Mode, Amount: plan.Amount, Selectors: map[string]searchRecoverySelector{}}
 	for key, ref := range map[string]string{"list": plan.ListRef, "zero": plan.ZeroRef, "end": plan.EndRef, "control": plan.ControlRef} {
 		if ref == "" {
 			continue
@@ -725,7 +759,7 @@ func (a *searchRecoveryAdapter) Bind(_ context.Context, snapshot recovery.Snapsh
 	if err := searchDecode(method.Definition, &definition); err != nil {
 		return recovery.Plan{}, err
 	}
-	if definition.Version != 1 && definition.Version != 2 {
+	if definition.Version != 1 && definition.Version != 2 && definition.Version != 3 {
 		return recovery.Plan{}, recovery.Fail(recovery.InvalidPlan, nil)
 	}
 	data, err := searchData(snapshot)
@@ -810,10 +844,14 @@ func (a *searchRecoveryAdapter) Validate(ctx context.Context, snapshot recovery.
 			if t.CardRef == "" || t.TitleRef == "" || t.CompanyRef == "" || t.LinkRef == "" || t.TitleRef == t.CompanyRef || t.CardRef == p.ListRef || !searchWithin(data, t.CardRef, p.ListRef) {
 				return a.rejectPlan("card_not_owned_by_list")
 			}
-			for _, ref := range []string{t.TitleRef, t.CompanyRef, t.LinkRef, t.LocationRef} {
+			for _, ref := range []string{t.TitleRef, t.CompanyRef, t.LocationRef} {
 				if ref != "" && (ref == t.CardRef || !searchWithin(data, ref, t.CardRef)) {
 					return a.rejectPlan("field_not_owned_by_card")
 				}
+			}
+			link, _ := searchNode(data, t.LinkRef)
+			if !searchWithin(data, t.LinkRef, t.CardRef) || t.LinkRef == t.CardRef && !a.nativeCardLink(data, link) {
+				return a.rejectPlan("field_not_owned_by_card")
 			}
 		}
 		jobs, err := a.extract(data, p)
@@ -865,6 +903,21 @@ func (a *searchRecoveryAdapter) Validate(ctx context.Context, snapshot recovery.
 	return nil
 }
 
+// A card root can stand in for its listing link only when the current capture
+// independently observed a numeric native ID and its matching LinkedIn URL.
+// This exception grants reading only; application controls have their own guards.
+func (a *searchRecoveryAdapter) nativeCardLink(data searchRecoveryData, node searchRecoveryNode) bool {
+	if a.request.Platform != "linkedin" || node.JobID == "" {
+		return false
+	}
+	current, err := url.Parse(data.URL)
+	if err != nil {
+		return false
+	}
+	origin, err := searchOrigin("linkedin", data.URL)
+	return err == nil && origin == a.scope.Origin && node.Href == current.Scheme+"://"+current.Host+"/jobs/view/"+node.JobID+"/" && searchNumericJobID.MatchString(node.JobID)
+}
+
 func (a *searchRecoveryAdapter) extract(data searchRecoveryData, p searchRecoveryPlan) ([]linkedInJob, error) {
 	method, err := compileSearchMethod(data, p)
 	if err != nil {
@@ -884,7 +937,10 @@ func (a *searchRecoveryAdapter) extract(data searchRecoveryData, p searchRecover
 		for _, card := range searchMatches(data, selectors["card"], p.ListRef) {
 			ownedIDs := map[string]bool{}
 			for _, node := range data.Nodes {
-				if node.Href != "" && searchWithin(data, node.Ref, card.Ref) {
+				if searchWithin(data, node.Ref, card.Ref) {
+					if node.JobID != "" {
+						ownedIDs[node.JobID] = true
+					}
 					u, _ := url.Parse(node.Href)
 					if u != nil {
 						if m := searchListingID.FindStringSubmatch(u.Path); len(m) == 2 {
@@ -897,7 +953,7 @@ func (a *searchRecoveryAdapter) extract(data searchRecoveryData, p searchRecover
 				continue
 			}
 			if len(ownedIDs) != 1 {
-				return nil, recovery.Fail(recovery.Rejected, nil)
+				return nil, recovery.Fail(recovery.IdentityConflict, nil)
 			}
 			values := map[string]searchRecoveryNode{}
 			valid := true
@@ -908,6 +964,10 @@ func (a *searchRecoveryAdapter) extract(data searchRecoveryData, p searchRecover
 				}
 				matches := searchMatches(data, selector, card.Ref)
 				if len(matches) != 1 || matches[0].Truncated {
+					valid = false
+					break
+				}
+				if matches[0].Ref == card.Ref && (key != "link" || !a.nativeCardLink(data, matches[0])) {
 					valid = false
 					break
 				}

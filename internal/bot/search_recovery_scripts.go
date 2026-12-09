@@ -24,11 +24,16 @@ const jsSearchRecoveryHelpers = `
   }
   return false;
  };
+ const nativeDisplayCard=el=>{
+  const card=el.closest('[data-job-id],[componentkey^="job-card-component-ref-"]');
+  return !!card&&!!nativeHref(card,'linkedin')&&!el.closest('a,button,input,textarea,select');
+ };
+ const nativeDecorativeSpan=el=>el.tagName==='SPAN'&&!!el.closest('p')&&nativeDisplayCard(el);
  const styledVisible=el=>{
   if(!el||!el.isConnected)return false;
   for(let node=el;node;node=parentOf(node)){
    const style=getComputedStyle(node);
-   if(node.hidden||node.getAttribute('aria-hidden')==='true'||style.display==='none'||style.visibility==='hidden'||style.visibility==='collapse'||Number(style.opacity)===0)return false;
+   if(node.hidden||node.getAttribute('aria-hidden')==='true'&&!nativeDecorativeSpan(node)||style.display==='none'||style.visibility==='hidden'||style.visibility==='collapse'||Number(style.opacity)===0)return false;
   }
   return true;
  };
@@ -41,8 +46,20 @@ const jsSearchRecoveryHelpers = `
   if(platform==='seek'&&['nz.seek.com','www.seek.co.nz','seek.co.nz'].includes(host))return 'seek_nz';
   return '';
  };
+ const nativeMarker=el=>{
+  const dataID=el.getAttribute('data-job-id')||'';
+  const componentID=((el.getAttribute('componentkey')||'').match(/^job-card-component-ref-(\d+)$/)||[])[1]||'';
+  return {dataID,componentID,id:dataID||componentID,conflict:!!dataID&&!!componentID&&dataID!==componentID};
+ };
  const nativeHref=(el,platform)=>{
-  if(el.tagName!=='A'||!el.getAttribute('href'))return '';
+  if(el.tagName!=='A'||!el.getAttribute('href')){
+   // Modern LinkedIn cards are clickable ID-marked wrappers without anchors.
+   // Derive a read-only listing destination from the observed marker and host,
+   // never from a model-supplied URL or a marker on another platform.
+   const marker=nativeMarker(el);
+   if(platform!=='linkedin'||location.protocol!=='https:'||location.port||family(location.hostname,platform)!=='linkedin'||!/^\d+$/.test(marker.id)||marker.conflict)return '';
+   return location.origin+'/jobs/view/'+marker.id+'/';
+  }
   try{const url=new URL(el.getAttribute('href'),location.href);const expected=family(location.hostname,platform);
    const path=platform==='linkedin'?/^\/jobs\/view\/(\d+)(?:\/|$)/:/^\/job\/(\d+)(?:\/|$)/;
    const match=url.pathname.match(path);
@@ -58,10 +75,33 @@ const jsSearchRecoveryHelpers = `
   }
   return out;
  };
+ const nativeCardPath=(el,platform)=>{
+  if(platform!=='linkedin')return '';
+  let root=null;
+  for(let node=el;node&&node!==document.body;node=parentOf(node)){
+   if(node.matches('[data-job-id],[componentkey^="job-card-component-ref-"]'))root=node;
+  }
+  if(!root||root===el)return '';
+  const path=[];
+  for(let node=el;node&&node!==root;node=parentOf(node)){
+   const parent=parentOf(node);if(!parent||path.length>=32)return '';
+   const siblings=[...parent.children,...(parent.shadowRoot?[...parent.shadowRoot.children]:[])].filter(child=>child.tagName===node.tagName);
+   const index=siblings.indexOf(node);if(index<0)return '';
+   path.unshift(node.tagName.toLowerCase()+':'+index);
+  }
+  return path.join('/');
+ };
  const textFor=el=>{
   const children=[...el.children,...(el.shadowRoot?[...el.shadowRoot.children]:[])];
-  if(children.length&&!['A','BUTTON','H1','H2','H3','H4','H5','H6'].includes(el.tagName)&&!['heading','status','alert'].includes(el.getAttribute('role')))return '';
-  const walker=document.createTreeWalker(el,NodeFilter.SHOW_TEXT),parts=[];let child;while(child=walker.nextNode()){const owner=child.parentElement;if(owner&&visible(owner)&&!owner.closest('input,textarea,select,option,script,style,template'))parts.push(child.textContent)}return norm(parts.join(' '));
+  const nativeParagraph=el.tagName==='P'&&nativeDisplayCard(el)&&!el.querySelector('a,button,input,textarea,select');
+  if(children.length&&!nativeParagraph&&!['A','BUTTON','H1','H2','H3','H4','H5','H6'].includes(el.tagName)&&!['heading','status','alert'].includes(el.getAttribute('role')))return '';
+  const walker=document.createTreeWalker(el,NodeFilter.SHOW_TEXT),parts=[],decorative=[];let child;
+  while(child=walker.nextNode()){const owner=child.parentElement;if(owner&&visible(owner)&&!owner.closest('input,textarea,select,option,script,style,template,svg')){
+   const bucket=nativeParagraph&&owner.closest('span[aria-hidden="true"]')?decorative:parts;bucket.push(child.textContent);
+  }}
+  // Prefer accessible text when present so a decorative duplicate is not
+  // appended. Some current titles exist only in the visible decorative span.
+  const text=norm(parts.join(' '));return text||norm(decorative.join(' '));
  };
  const nextName=value=>/^(?:view\s+)?next(?:\s+page)?$|^(?:load|show|view)\s+more(?:\s+(?:jobs|results))?$|^more\s+(?:jobs|results)$|^(?:forward|weiter)$|^advance\s+(?:results|page)$/i.test(norm(value));
  const searchDestination=(raw,platform)=>{
@@ -89,14 +129,14 @@ const jsSearchRecoveryHelpers = `
   const documentScroll=el===documentRoot&&!!scroller&&scroller.scrollHeight>innerHeight+8&&!/(hidden|clip)/.test(getComputedStyle(scroller).overflowY)&&!/(hidden|clip)/.test(getComputedStyle(document.body).overflowY);
   const canScroll=documentScroll||el.scrollHeight>el.clientHeight+8&&el.clientHeight>0&&/(auto|scroll)/.test(style.overflowY);
   const scrollTarget=documentScroll?scroller:el;
-  const id=el.getAttribute('data-job-id')||((el.getAttribute('componentkey')||'').match(/^job-card-component-ref-(\d+)$/)||[])[1]||'';
+  const id=nativeMarker(el).id;
   const zero=/^(?:no (?:matching )?(?:jobs|vacancies|(?:search )?results)(?: found| available)?(?: for .*)?|0 (?:jobs|results)(?: found)?|we (?:could not|couldn't|did not|didn't) find (?:any )?(?:matching )?(?:jobs|results)(?:.*)?)$/i.test(text);
   const loadingName=/^(?:(?:loading|searching)(?:\s+(?:for\s+)?(?:(?:new|more|matching)\s+)?(?:jobs|results|listings))?|please wait)[.… ]*$/i;
   const loadingStatus=['status','alert','progressbar'].includes(role)&&/^(?:loading|searching|fetching|retrieving|updating)\b/i.test(name);
   const indeterminateProgress=role==='progressbar'&&!cardOwner(el)&&!name&&!el.hasAttribute('aria-valuenow');
   const loading=el.getAttribute('aria-busy')==='true'||loadingName.test(text)||loadingName.test(norm(el.getAttribute('aria-label')))||loadingStatus||indeterminateProgress;
   const end=/^(?:no more (?:jobs|results)|you(?:'|’)ve reached the end(?: of (?:the )?results)?)[.! ]*$/i.test(text)||(canNext&&disabled);
-  return {ref:'n'+index,parent_ref:parent?'n'+refs.get(parent):'',tag,role,text:text.slice(0,180),attributes:safeAttributes(el),href:nativeHref(el,platform),job_id:/^\d+$/.test(id)?id:'',truncated:text.length>180,can_scroll:canScroll,document_scroll:documentScroll,can_next:canNext,disabled,zero_results:zero,loading,end_results:end,scroll_top:canScroll?scrollTarget.scrollTop:0,scroll_height:canScroll?scrollTarget.scrollHeight:0,client_height:canScroll?(documentScroll?innerHeight:scrollTarget.clientHeight):0};
+  return {ref:'n'+index,parent_ref:parent?'n'+refs.get(parent):'',tag,role,text:text.slice(0,180),attributes:safeAttributes(el),href:nativeHref(el,platform),job_id:/^\d+$/.test(id)?id:'',card_path:nativeCardPath(el,platform),truncated:text.length>180,can_scroll:canScroll,document_scroll:documentScroll,can_next:canNext,disabled,zero_results:zero,loading,end_results:end,scroll_top:canScroll?scrollTarget.scrollTop:0,scroll_height:canScroll?scrollTarget.scrollHeight:0,client_height:canScroll?(documentScroll?innerHeight:scrollTarget.clientHeight):0};
  };
  const searchAuth=platform=>{
   // SEEK reuses sign-in-register for its authenticated avatar container.
@@ -131,11 +171,12 @@ const jsSearchRecoveryHelpers = `
   };
   for(const root of selected)walk(root,0);
   const refs=new Map(elements.map((el,index)=>[el,index])),nodes=elements.map((el,index)=>descriptor(el,index,refs,platform,selected[0]));
+  const identityConflict=platform==='linkedin'&&elements.some(el=>nativeMarker(el).conflict);
   const {authenticated,application}=searchAuth(platform);
   const url=new URL(location.href);for(const key of ['origin','refId','trackingId','ref','referrer','refresh','currentJobId','referralSearchId'])url.searchParams.delete(key);url.hash='';
   const data={url:url.href,nodes,loading:nodes.some(n=>n.loading),truncated,capture_nodes:visited,capture_depth:captureDepth,truncation_reason:truncationReason};
   const sourceKeys=elements.map((el,index)=>nodes[index].can_next?(el.getAttribute('href')||''):'');
-  return {epoch,platform,elements,data,authenticated,application,sourceKeys};
+  return {epoch,platform,elements,data,authenticated,application,sourceKeys,identityConflict};
  };
  // Native pagination needs an execution-only observation, independent of
  // the model projection's wrapper/node caps. Inventory every owned native ID
@@ -143,10 +184,21 @@ const jsSearchRecoveryHelpers = `
  const captureNativeSearch=(epoch,platform)=>{
   const roots=[...document.querySelectorAll('main,[role="main"]')].filter(visible),selected=roots.length?roots:[document.body];
   const ids=new Map(),sources=[],sourceKeys=[],seen=new Set(),controls=[];let identityConflict=false,truncated=false,visited=0,loading=false,captureDepth=0;
+  const onSearchSurface=el=>{
+   if(!styledVisible(el)||blocked(el))return false;
+   if(physical(el))return true;
+   for(let node=parentOf(el);node&&node!==document.body&&!node.matches('main,[role="main"]');node=parentOf(node)){if(physical(node))return true;}
+   return false;
+  };
   const owned=el=>{if(!styledVisible(el)||blocked(el))return false;if(physical(el))return true;if(!nativeHref(el,platform)||!cardOwner(el))return false;for(let node=parentOf(el);node&&node!==document.body&&!node.matches('main,[role="main"]');node=parentOf(node)){if(physical(node))return true;}return false;};
-  const subjectFor=el=>el.getAttribute('data-job-id')||((el.getAttribute('componentkey')||'').match(/^job-card-component-ref-([0-9]+)$/)||[])[1]||'';
+  const subjectFor=el=>nativeMarker(el).id;
   const inspect=el=>{
-   if(seen.has(el))return;seen.add(el);if(!owned(el))return;
+   if(seen.has(el))return;seen.add(el);
+   // Check before nativeHref rejects the mismatch, but only for a current,
+   // visible search-surface witness. Hidden recycled cards and blocked detail
+   // or recommendation regions are outside the owned inventory.
+   if(platform==='linkedin'&&nativeMarker(el).conflict&&onSearchSurface(el))identityConflict=true;
+   if(!owned(el))return;
    const subject=subjectFor(el),href=nativeHref(el,platform);
    if(subject&&/^[0-9]+$/.test(subject)&&!ids.has(subject))ids.set(subject,{el,href:''});
    const state=descriptor(el,0,new Map(),platform,null),busy=state.loading;
@@ -224,7 +276,7 @@ const jsSearchRecoveryHelpers = `
 
 const jsCaptureSearchRecovery = `(epoch,platform)=>{` + jsSearchRecoveryHelpers + `
  const frame=captureSearch(epoch,platform);globalThis.__jobifaiSearchRecoveryV1=frame;
- return JSON.stringify({...frame.data,authenticated:frame.authenticated,application:frame.application});
+ return JSON.stringify({...frame.data,authenticated:frame.authenticated,application:frame.application,identity_conflict:frame.identityConflict});
 }`
 const jsCheckSearchRecovery = `epoch=>{` + jsSearchRecoveryHelpers + ` return !!currentSearch(epoch); }`
 const jsSearchRecoveryElement = `(epoch,ref)=>{` + jsSearchRecoveryHelpers + `
@@ -252,7 +304,7 @@ const jsVerifySearchRecoveryScroll = `(epoch,ref,before,amount)=>{` + jsSearchRe
  return Math.abs(top-node.scroll_top)<1&&top>before&&top<=before+amount+1;
 }`
 
-const searchRecoveryProposalSchema = `The search plan data has mode ('results','empty','end','next','scroll','wait') and only these optional properties: templates, list_ref, card_ref, title_ref, company_ref, location_ref, link_ref, zero_ref, end_ref, control_ref (all observed node-ref strings), amount (integer). For results choose the actual results container, one representative card and that card's title, employer, native listing link and optional location. Follow parent_ref chains: card_ref MUST be a strict descendant of list_ref; every title/company/link/location ref MUST be a strict descendant of that same card_ref, never the card itself or a sibling card/detail pane. A field_not_owned_by_card rejection requires correcting the card/field ancestry, not only changing output formatting. For mixed layouts instead supply templates: an array of up to eight objects containing card_ref,title_ref,company_ref,link_ref and optional location_ref, one representative per observed layout under list_ref. Do not mix templates with top-level card/title/company/link/location refs. Together those observed tag/role/attribute relationships must cover every captured native listing, never omit an incomplete or unfamiliar card. Optional control_ref denotes an observed next-page control, never Apply. For empty select zero_ref only when the visible current search explicitly reports no results; missing cards alone are not zero results. End needs an observed end_ref, never merely a missing button. Next/scroll are permitted only when request.context.action is advance; choose an observed navigation/scroll ref. Scroll/wait amount is bounded; wait is allowed only during observed loading or navigation_pending. Do not return selectors, code, literals for jobs, query changes, applicant values or credentials. All other unused properties must be omitted.`
+const searchRecoveryProposalSchema = `The search plan data has mode ('results','empty','end','next','scroll','wait') and only these optional properties: templates, list_ref, card_ref, title_ref, company_ref, location_ref, link_ref, zero_ref, end_ref, control_ref (all observed node-ref strings), amount (integer). For results choose the actual results container, one representative card and that card's title, employer, native listing link and optional location. Follow parent_ref chains: card_ref MUST be a strict descendant of list_ref; title/company/location refs MUST be strict descendants of that same card_ref, never the card itself or a sibling card/detail pane. link_ref must also belong to that card; it may equal card_ref ONLY when that node carries an observed numeric job_id and the matching native LinkedIn href. Modern clickable LinkedIn cards may expose this ID-derived href without an anchor. A field_not_owned_by_card rejection requires correcting the card/field ancestry, not only changing output formatting. For mixed layouts instead supply templates: an array of up to eight objects containing card_ref,title_ref,company_ref,link_ref and optional location_ref, one representative per observed layout under list_ref. Do not mix templates with top-level card/title/company/link/location refs. Prefer an observed enclosing display paragraph when it contains the complete title and gives consistent ownership across plain and decorated inline variants. card_path is browser-observed tag/sibling structure within a native card, not model-supplied code. Together those observed tag/role/attribute/path relationships must cover every captured native listing, never omit an incomplete or unfamiliar card. Optional control_ref denotes an observed next-page control, never Apply. For empty select zero_ref only when the visible current search explicitly reports no results; missing cards alone are not zero results. End needs an observed end_ref, never merely a missing button. Next/scroll are permitted only when request.context.action is advance; choose an observed navigation/scroll ref. Scroll/wait amount is bounded; wait is allowed only during observed loading or navigation_pending. Do not return selectors, code, literals for jobs, query changes, applicant values or credentials. All other unused properties must be omitted.`
 
 const searchRecoveryVerificationSchema = `Independently verify that the plan describes the current authenticated requested search, preserves its keyword, location and filters, excludes detail/recommendation/hidden regions, and maps titles/employers/native URLs to the same observed cards with complete coverage of the selected results list. Card IDs must agree with trusted native listing URLs. Empty/end/loading states require affirmative observed evidence. Navigation must be an observed search-only forward control; an applicant or login action is never supported. The snapshot itself supplies every fact; previous model approval is not evidence. Reject ambiguous field relationships or a model-invented card/status/query.`
 
