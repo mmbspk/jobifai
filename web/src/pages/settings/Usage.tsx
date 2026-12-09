@@ -18,9 +18,9 @@ function fmtPeriod(start: string, end: string): string {
   try {
     const s = new Date(start).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
     const e = new Date(end).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })
-    return `${s} – ${e}`
+    return `${s} to ${e}`
   } catch {
-    return `${start} – ${end}`
+    return `${start} to ${end}`
   }
 }
 

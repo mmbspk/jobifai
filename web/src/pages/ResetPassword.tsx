@@ -41,7 +41,7 @@ export function ResetPassword() {
       await userApi.resetPassword(token, password)
       navigate('/login', { state: { resetSuccess: true } })
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Reset failed — please try again')
+      setError(err instanceof Error ? err.message : 'Reset failed. Please try again')
     } finally {
       setBusy(false)
     }

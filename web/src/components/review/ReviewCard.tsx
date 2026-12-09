@@ -136,7 +136,7 @@ export function ReviewCard({ review, halalEnabled, onPrepare, prepareLoading, on
           <PlatformBadge platform={review.platform} />
           <h2 className="mt-1.5 text-lg font-semibold leading-tight tracking-tight text-[var(--color-text)] sm:text-xl">{review.role}</h2>
           <p className="mt-1 text-sm text-[var(--color-text-muted)]">
-            {review.company || '—'}{review.location ? ` · ${review.location}` : ''}
+            {review.company || 'Not available'}{review.location ? ` · ${review.location}` : ''}
           </p>
         </div>
         {hasScore ? <ScorePill score={review.suitability_score!} showLabel /> : null}

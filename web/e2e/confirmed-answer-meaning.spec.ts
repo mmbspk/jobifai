@@ -9,7 +9,7 @@ test('persists original consent plus confirmed meaning, corrects and revokes thr
   const { review_id: id } = await seed.json()
   await page.setViewportSize({ width: 390, height: 844 })
   await page.goto('/settings/resume?view=application-answers&answers=confirmation&review=' + id)
-  await page.getByRole('button', { name: 'Set meaning and reuse scope' }).click()
+  await page.getByRole('button', { name: 'Add answer' }).click()
   await page.getByLabel('Answer for future use').selectOption('Yes, I consent')
   await page.getByLabel('What this answer means').fill('I allow ID and facial verification for hiring identity checks.')
   await page.getByLabel('Where to reuse it').selectOption('equivalent')

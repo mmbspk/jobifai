@@ -191,12 +191,12 @@ export function AdminQuotaPage() {
                 <tr key={u.user_id} className="border-t border-[var(--color-border)]">
                   <td className="px-3 py-2">{u.email}</td>
                   <td className="px-3 py-2">{u.plan}</td>
-                  <td className="px-3 py-2">{u.stripe_subscription_status || '—'}</td>
+                  <td className="px-3 py-2">{u.stripe_subscription_status || 'Not available'}</td>
                   <td className="px-3 py-2 tabular-nums">
                     {u.period_used_credits}/{u.allowance_credits}
                     {u.topup_credits_remaining > 0 ? ` +${u.topup_credits_remaining} top-up` : ''}
                   </td>
-                  <td className="px-3 py-2 font-mono text-[10px]">{u.stripe_customer_id || '—'}</td>
+                  <td className="px-3 py-2 font-mono text-[10px]">{u.stripe_customer_id || 'Not available'}</td>
                   <td className="px-3 py-2">
                     <Button
                       size="sm"
@@ -255,8 +255,8 @@ export function AdminQuotaPage() {
                   <td className="px-3 py-2">{ev.event_type}</td>
                   <td className="px-3 py-2">{ev.status}</td>
                   <td className="px-3 py-2">{ev.attempt_count}</td>
-                  <td className="px-3 py-2 font-mono text-[10px]">{ev.user_id || ev.stripe_customer_id || '—'}</td>
-                  <td className="px-3 py-2 text-[var(--color-text-dim)]">{ev.error_code || '—'}</td>
+                  <td className="px-3 py-2 font-mono text-[10px]">{ev.user_id || ev.stripe_customer_id || 'Not available'}</td>
+                  <td className="px-3 py-2 text-[var(--color-text-dim)]">{ev.error_code || 'Not available'}</td>
                 </tr>
               ))}
             </tbody>
@@ -295,7 +295,7 @@ export function AdminQuotaPage() {
         </SettingsField>
       </SettingsSection>
 
-      <SettingsSection title="Trial" description="New accounts receive trial credits and a time limit — whichever runs out first blocks AI.">
+      <SettingsSection title="Trial" description="New accounts receive trial credits and a time limit. Whichever runs out first blocks AI.">
         <SettingsField label="Trial credits">
           <SettingsNumberInput value={def.trial_credits} min={0} onChange={v => setDef({ ...def, trial_credits: v })} />
         </SettingsField>
@@ -332,7 +332,7 @@ export function AdminQuotaPage() {
             onChange={v => setDef({ ...def, subscriber_grace_credits: v })}
           />
         </SettingsField>
-        <SettingsField label="Stripe price — Starter" layout="column">
+        <SettingsField label="Stripe price: Starter" layout="column">
           <input
             className={inputClassName}
             value={def.stripe_price_starter ?? ''}
@@ -340,7 +340,7 @@ export function AdminQuotaPage() {
             placeholder="price_…"
           />
         </SettingsField>
-        <SettingsField label="Stripe price — Pro" layout="column">
+        <SettingsField label="Stripe price: Pro" layout="column">
           <input
             className={inputClassName}
             value={def.stripe_price_pro ?? ''}
@@ -352,7 +352,7 @@ export function AdminQuotaPage() {
 
       <SettingsSection title="Top-up packs" description="One-time Stripe prices; purchased credits expire at the subscriber’s current period end.">
         {packs.map((p, i) => (
-          <SettingsField key={p.credits} label={`${p.label ?? p.credits} — Stripe price ID`} layout="column">
+          <SettingsField key={p.credits} label={`${p.label ?? p.credits}. Stripe price ID`} layout="column">
             <input
               className={inputClassName}
               value={p.stripe_price_id ?? ''}
@@ -416,7 +416,7 @@ export function AdminQuotaPage() {
                   />
                   {meteringData && <p className="text-xs text-[var(--color-text-dim)] mt-1">≈ {meteringData.browser_credits_per_minute.toFixed(2)} credits/minute</p>}
                 </SettingsField>
-                <SettingsField label="Billing increment (seconds)" sub="How often a new billable bucket is opened. Valid range: 5–300." layout="column">
+                <SettingsField label="Billing increment (seconds)" sub="How often a new billable bucket is opened. Valid range: 5-300." layout="column">
                   <input
                     type="number"
                     min="5"

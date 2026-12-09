@@ -92,6 +92,8 @@ type ApplicationAnswerReview struct {
 	Platform        string                       `json:"platform,omitempty"`
 	JobTitle        string                       `json:"job_title,omitempty"`
 	JobID           string                       `json:"job_id,omitempty"`
+	JobURL          string                       `json:"job_url,omitempty"`
+	JobCompany      string                       `json:"job_company,omitempty"`
 	Evidence        []string                     `json:"evidence,omitempty"`
 	Reason          string                       `json:"reason"`
 	Source          string                       `json:"source"`

@@ -399,7 +399,7 @@ func (s *Service) NotePreferredStyle(ctx context.Context, userID, styleName stri
 	}
 	meta = CoalesceDefaultsMeta(meta)
 	preferred := NormalizeStyleName(styleName)
-	const reason = "preferred document style changed — review your default documents"
+	const reason = "preferred document style changed. Review your default documents"
 
 	changed := false
 	if def.ResumeVersionID != "" && !styleNamesEqual(meta.ResumeStyle, preferred) {

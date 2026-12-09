@@ -70,7 +70,7 @@ func (h *AuthHandlers) LaunchBrowser(w http.ResponseWriter, r *http.Request) {
 		if id, ok := h.svc.BrowserMgr.PendingSession(userID, req.Platform); ok {
 			writeJSON(w, http.StatusOK, map[string]string{
 				"session_id": id,
-				"message":    "Browser already open — finish signing in, then click Save session. If you closed the window, click Connect browser again to open a fresh one.",
+				"message":    "Browser already open. Finish signing in, then click Save session. If you closed the window, click Connect browser again to open a fresh one.",
 			})
 			return
 		}
@@ -84,7 +84,7 @@ func (h *AuthHandlers) LaunchBrowser(w http.ResponseWriter, r *http.Request) {
 
 	writeJSON(w, http.StatusOK, map[string]string{
 		"session_id": sess,
-		"message":    "Chrome opened — log in manually, then click Save session",
+		"message":    "Chrome opened. Log in manually, then click Save session",
 	})
 }
 
@@ -126,7 +126,7 @@ func (h *AuthHandlers) SaveSession(w http.ResponseWriter, r *http.Request) {
 	}
 	if errors.Is(err, domain.ErrNotLoggedIn) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{
-			"message": "not logged in yet — finish signing in to " + req.Platform + " in the browser window (and complete any MFA), then click Save session again",
+			"message": "not logged in yet. Finish signing in to " + req.Platform + " in the browser window (and complete any MFA), then click Save session again",
 		})
 		return
 	}

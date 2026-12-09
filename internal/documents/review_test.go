@@ -15,13 +15,13 @@ func TestResolveReviewPreflight_ReuseZeroCredits(t *testing.T) {
 	t.Parallel()
 	in := documents.ResolveReviewInput{
 		Policies: domain.DocumentPolicies{
-			ResumeMode: domain.ResumeDocumentModeDefault,
-			CoverMode:  domain.CoverDocumentModeSkipOptional,
+			ResumeMode:         domain.ResumeDocumentModeDefault,
+			CoverMode:          domain.CoverDocumentModeSkipOptional,
 			OnboardingComplete: true,
 		},
-		Defaults: documents.DefaultsView{ResumeVersionID: "rv1"},
+		Defaults:                 documents.DefaultsView{ResumeVersionID: "rv1"},
 		EffectiveResumeVersionID: "rv1",
-		Selection: documents.ApplicationDocumentSelection{CoverSkip: true},
+		Selection:                documents.ApplicationDocumentSelection{CoverSkip: true},
 		Caps: documents.FormDocumentCapabilities{
 			Detected: true, ResumeFileSlots: 1, CoverOptional: true,
 		},
@@ -61,7 +61,7 @@ func TestValidateUserVersionKind_WrongKind(t *testing.T) {
 func TestPackAfterSelectionChange_ClearsPrepared(t *testing.T) {
 	t.Parallel()
 	pack := documents.PackAfterSelectionChange(documents.ApplicationDocumentSelection{ResumeVersionID: "a"})
-	require.Contains(t, pack.HoldReason, "prepare again")
+	require.Contains(t, pack.HoldReason, "Prepare again")
 	require.False(t, pack.Prepared)
 }
 
@@ -69,11 +69,11 @@ func TestResolveReviewPreflight_AIEstimateUsesEstimator(t *testing.T) {
 	t.Parallel()
 	in := documents.ResolveReviewInput{
 		Policies: domain.DocumentPolicies{
-			ResumeMode: domain.ResumeDocumentModeTailorJob,
-			CoverMode:  domain.CoverDocumentModeWhenRequired,
+			ResumeMode:         domain.ResumeDocumentModeTailorJob,
+			CoverMode:          domain.CoverDocumentModeWhenRequired,
 			OnboardingComplete: true,
 		},
-		Caps: documents.FormDocumentCapabilities{Detected: true, ResumeFileSlots: 1, CoverRequired: true},
+		Caps:                documents.FormDocumentCapabilities{Detected: true, ResumeFileSlots: 1, CoverRequired: true},
 		HasConfirmedProfile: true,
 		DefaultResumeExists: true,
 		CreditEstimator: func(task string) (int64, bool) {
@@ -93,9 +93,9 @@ func TestResolver_FrozenIgnoresPolicyChange(t *testing.T) {
 	t.Parallel()
 	var r documents.Resolver
 	res := r.Resolve(documents.ResolveInput{
-		Policies: domain.DocumentPolicies{ResumeMode: domain.ResumeDocumentModeTailorJob, CoverMode: domain.CoverDocumentModeWhenRequired},
-		Overrides: documents.ApplicationDocumentOverrides{Frozen: true, ResumeVersionID: "saved-v1", CoverVersionID: ""},
-		Caps: documents.FormDocumentCapabilities{Detected: true, ResumeFileSlots: 1, CoverRequired: true},
+		Policies:            domain.DocumentPolicies{ResumeMode: domain.ResumeDocumentModeTailorJob, CoverMode: domain.CoverDocumentModeWhenRequired},
+		Overrides:           documents.ApplicationDocumentOverrides{Frozen: true, ResumeVersionID: "saved-v1", CoverVersionID: ""},
+		Caps:                documents.FormDocumentCapabilities{Detected: true, ResumeFileSlots: 1, CoverRequired: true},
 		HasConfirmedProfile: true,
 	})
 	require.False(t, res.Resume.NeedTailor)
@@ -106,9 +106,9 @@ func TestResolver_ApplicationOverrideSiteAndSkip(t *testing.T) {
 	t.Parallel()
 	var r documents.Resolver
 	res := r.Resolve(documents.ResolveInput{
-		Policies: domain.DocumentPolicies{ResumeMode: domain.ResumeDocumentModeDefault, CoverMode: domain.CoverDocumentModeWhenRequired},
-		Overrides: documents.ApplicationDocumentOverrides{ResumeUseSite: true, CoverSkip: true},
-		Caps: documents.FormDocumentCapabilities{Detected: true, SiteResumePresent: true, CoverOptional: true},
+		Policies:            domain.DocumentPolicies{ResumeMode: domain.ResumeDocumentModeDefault, CoverMode: domain.CoverDocumentModeWhenRequired},
+		Overrides:           documents.ApplicationDocumentOverrides{ResumeUseSite: true, CoverSkip: true},
+		Caps:                documents.FormDocumentCapabilities{Detected: true, SiteResumePresent: true, CoverOptional: true},
 		HasConfirmedProfile: true,
 		DefaultResumeExists: true,
 	})

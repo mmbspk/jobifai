@@ -142,7 +142,7 @@ func TestApplicationAnswerWarmReuseRecordsSeparateImmutableAttemptUses(t *testin
 	}
 	firstAttempt := fillAttempt(cold, OutcomeSubmittedConfirmed)
 	require.Equal(t, int32(2), server.requests.Load(), "one proposal and one independent verification request")
-	page, err := svc.ListReviews(ctx, "candidate", "", "active", 20)
+	page, err := svc.ListReviews(ctx, "candidate", "", "history", 20)
 	require.NoError(t, err)
 	require.Len(t, page.Items, 1)
 	reviewID := page.Items[0].ID
@@ -156,7 +156,7 @@ func TestApplicationAnswerWarmReuseRecordsSeparateImmutableAttemptUses(t *testin
 	secondAttempt := fillAttempt(warm, OutcomeSubmissionUnknown)
 	require.NotEqual(t, firstAttempt, secondAttempt)
 	require.Equal(t, int32(2), server.requests.Load(), "warm fill and recording add no provider requests")
-	page, err = svc.ListReviews(ctx, "candidate", "", "active", 20)
+	page, err = svc.ListReviews(ctx, "candidate", "", "history", 20)
 	require.NoError(t, err)
 	require.Len(t, page.Items, 1)
 	require.Zero(t, page.UnreadCount, "the same unresolved decision does not send another notification")
@@ -171,11 +171,13 @@ func TestApplicationAnswerWarmReuseRecordsSeparateImmutableAttemptUses(t *testin
 	for _, e := range history.Encounters {
 		require.Equal(t, cold.Fields[0].Value, e.AnswerUsed)
 	}
-	_, err = svc.Confirm(ctx, "candidate", reviewID, domain.ApplicationAnswerConfirmation{Answer: "I coordinate projects and scheduling.", Revision: page.Items[0].Revision})
-	require.NoError(t, err)
+	profile.Summary = "Changed profile facts"
+	require.NoError(t, cfg.Set("candidate", "resume_profile", profile))
 	after, err := svc.GetReview(ctx, "candidate", reviewID)
 	require.NoError(t, err)
-	require.Equal(t, history.Encounters, after.Encounters, "a future correction cannot relabel or rewrite either past attempt")
+	require.Equal(t, history.Encounters, after.Encounters, "profile edits cannot rewrite either past attempt")
+	require.Equal(t, "resolved", after.Lifecycle)
+	require.Nil(t, after.Confirmation)
 }
 
 func TestApplicationAnswerConfirmedDeferralAllowsOnlySafeFutureRun(t *testing.T) {

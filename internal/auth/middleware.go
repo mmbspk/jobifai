@@ -91,7 +91,7 @@ func RequireAuthAndExistence(tm *TokenManager, db *sql.DB) func(http.Handler) ht
 				return
 			}
 			if currentEmail != claims.Email {
-				writeUnauthorized(w, "token identity is stale — please sign in again")
+				writeUnauthorized(w, "token identity is stale. Please sign in again")
 				return
 			}
 			ctx := context.WithValue(r.Context(), userIDKey, claims.UserID)

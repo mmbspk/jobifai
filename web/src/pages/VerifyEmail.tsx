@@ -41,7 +41,7 @@ export function VerifyEmailPage() {
       case 'invalid':
         return <p>The verification link is invalid or incomplete.</p>
       default:
-        return <p className="text-red-600 dark:text-red-400">{message || 'Verification failed — please try again.'}</p>
+        return <p className="text-red-600 dark:text-red-400">{message || 'Verification failed. Please try again.'}</p>
     }
   })()
 

@@ -79,14 +79,16 @@ func TestApplicationAnswerChangedLimitRepairsWithFreshVerifiedHistory(t *testing
 	finishAttempt(database, ac, OutcomeSubmittedConfirmed, "apply", "fixture", "")
 	history, err := svc.ListReviews(ctx, "candidate", "", "history", 20)
 	require.NoError(t, err)
-	require.Len(t, history.Items, 1)
-	require.Equal(t, original, history.Items[0].AnswerUsed)
-	require.Equal(t, "replaced", history.Items[0].UseStatus)
+	require.Len(t, history.Items, 2)
+	uses := map[string]string{}
+	for _, item := range history.Items {
+		uses[item.UseStatus] = item.AnswerUsed
+	}
+	require.Equal(t, original, uses["replaced"])
+	require.Equal(t, repaired, uses["submitted"])
 	active, err := svc.ListReviews(ctx, "candidate", "", "active", 20)
 	require.NoError(t, err)
-	require.Len(t, active.Items, 1)
-	require.Equal(t, repaired, active.Items[0].AnswerUsed)
-	require.Equal(t, "submitted", active.Items[0].UseStatus)
+	require.Empty(t, active.Items)
 	warm, err := (&StepInterpreter{Mapping: store}).InterpretStep(ctx, lazy.answerSnapshot, profile)
 	require.NoError(t, err)
 	require.False(t, warm.Paused)

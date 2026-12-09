@@ -39,7 +39,7 @@ func TestApplicationAnswerDuplicateIdlessControlsKeepBothSubmittedUses(t *testin
 	_, err = executor.ExecuteStep(ctx, snap, interp, &stubFiller{fillOK: true, submitReady: true})
 	require.NoError(t, err)
 	finishAttempt(database, ac, OutcomeSubmittedConfirmed, "apply", "fixture", "")
-	page, err := svc.ListReviews(ctx, "candidate", "", "active", 20)
+	page, err := svc.ListReviews(ctx, "candidate", "", "history", 20)
 	require.NoError(t, err)
 	require.Len(t, page.Items, 2, "separate id-less controls must not replace each other's history")
 	for _, item := range page.Items {

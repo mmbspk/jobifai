@@ -11,7 +11,7 @@ import { Badge } from '../../components/ui/badge'
 
 function localTime(value: unknown): string {
   const date = new Date(String(value ?? ''))
-  return Number.isNaN(date.getTime()) ? '—' : date.toLocaleString()
+  return Number.isNaN(date.getTime()) ? 'Not available' : date.toLocaleString()
 }
 
 function scoreLabel(bucket: string): string {
@@ -100,15 +100,15 @@ export function AdminAuditErrorsPage() {
                 <tr key={i} className="border-t border-[var(--color-border-subtle)]">
                   <td className="px-3 py-2 text-xs whitespace-nowrap">{localTime(row.created_at)}</td>
                   <td className="px-3 py-2">
-                    {String(row.company)} — {String(row.role)}
+                    {String(row.company)}. {String(row.role)}
                   </td>
                   <td className="px-3 py-2 tabular-nums font-medium">{String(row.score)}</td>
                   <td className="px-3 py-2 text-xs"><Badge variant="muted">{String(row.decision_bucket)}</Badge></td>
-                  <td className="px-3 py-2 text-xs">{String(row.scoring_model || '—')}</td>
+                  <td className="px-3 py-2 text-xs">{String(row.scoring_model || 'Not available')}</td>
                   <td className="px-3 py-2 text-xs max-w-md">
                     {row.reasoning ? <button type="button" className="block max-w-[240px] truncate text-left text-[var(--color-admin)] hover:underline" onClick={() => setSelectedScore(row)} aria-label={`View reasoning for ${String(row.company)} ${String(row.role)}`}>
                       {String(row.reasoning)}
-                    </button> : '—'}
+                    </button> : 'Not available'}
                   </td>
                 </tr>
               ))}
@@ -118,7 +118,7 @@ export function AdminAuditErrorsPage() {
         <DialogRoot open={!!selectedScore} onOpenChange={open => !open && setSelectedScore(null)}>
           <DialogContent title="Scoring decision" className="max-w-xl">
             {selectedScore && <div className="space-y-4 text-sm">
-              <p className="font-semibold">{String(selectedScore.company)} — {String(selectedScore.role)}</p>
+              <p className="font-semibold">{String(selectedScore.company)}. {String(selectedScore.role)}</p>
               <div className="flex flex-wrap gap-2"><Badge variant="admin">Score {String(selectedScore.score)}</Badge><Badge variant="muted">{String(selectedScore.decision_bucket)}</Badge></div>
               <div><h3 className="mb-1 font-semibold">Reasoning</h3><p className="max-h-[50vh] overflow-y-auto whitespace-pre-wrap break-words text-[var(--color-text-muted)]">{String(selectedScore.reasoning)}</p></div>
             </div>}
@@ -191,10 +191,10 @@ export function AdminAuditErrorsPage() {
                 <tr key={i} className="border-t border-[var(--color-border-subtle)]">
                   <td className="px-3 py-2 text-xs whitespace-nowrap">{localTime(row.timestamp)}</td>
                   <td className="px-3 py-2">{row.subsystem}</td>
-                  <td className="px-3 py-2 font-mono text-xs">{row.task || '—'}</td>
-                  <td className="px-3 py-2 text-red-600 dark:text-red-400">{row.error_code || '—'}</td>
+                  <td className="px-3 py-2 font-mono text-xs">{row.task || 'Not available'}</td>
+                  <td className="px-3 py-2 text-red-600 dark:text-red-400">{row.error_code || 'Not available'}</td>
                   <td className="px-3 py-2 max-w-xs truncate">{row.message}</td>
-                  <td className="px-3 py-2 font-mono text-xs">{row.user_id?.slice(0, 8) ?? '—'}</td>
+                  <td className="px-3 py-2 font-mono text-xs">{row.user_id?.slice(0, 8) ?? 'Not available'}</td>
                 </tr>
               ))}
             </tbody>

@@ -42,14 +42,14 @@ export function VerifyEmailChangePage() {
       case 'expired':
         return (
           <p>
-            This link has expired — email change links are valid for 24 hours.
+            This link has expired. Email change links are valid for 24 hours.
             Sign in and request a new change from your account settings.
           </p>
         )
       case 'invalid':
         return <p>This link is invalid or has already been used.</p>
       default:
-        return <p className="text-red-600 dark:text-red-400">{message || 'Verification failed — please try again.'}</p>
+        return <p className="text-red-600 dark:text-red-400">{message || 'Verification failed. Please try again.'}</p>
     }
   })()
 

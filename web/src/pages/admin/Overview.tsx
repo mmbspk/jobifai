@@ -53,7 +53,7 @@ type HealthResp = {
 }
 
 function formatUptime(sec: number): string {
-  if (sec <= 0) return '—'
+  if (sec <= 0) return 'Not available'
   const h = Math.floor(sec / 3600)
   const m = Math.floor((sec % 3600) / 60)
   return h > 0 ? `${h}h ${m}m` : `${m}m`
@@ -198,7 +198,7 @@ export function AdminOverviewPage() {
                   <td className="px-4 py-2">
                     {row.provider}/{row.model}
                   </td>
-                  <td className="px-4 py-2">{row.effort || '—'}</td>
+                  <td className="px-4 py-2">{row.effort || 'Not available'}</td>
                   <td className="px-4 py-2">
                     <Badge variant={row.policy_override ? 'admin' : 'muted'}>{row.source_label}</Badge>
                   </td>

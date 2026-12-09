@@ -216,7 +216,7 @@ export function Documents() {
     <div className="workspace-page documents-page">
       <PageHeader
         title="Documents"
-        description="Saved resume and cover letter versions. Choose defaults explicitly — uploaded originals can serve as your default resume until you generate a new one."
+        description="Saved resume and cover letter versions. Choose defaults explicitly. Uploaded originals can serve as your default resume until you generate a new one."
       />
 
       {outdated && (
@@ -275,7 +275,7 @@ export function Documents() {
 
       {editingResume && (
         <section className="feature-panel document-editor p-4 space-y-3">
-          <h3 className="font-medium">Edit content — saves as a new version</h3>
+          <h3 className="font-medium">Edit content. Saves as a new version</h3>
           <ResumeVersionEditor
             key={editingResume.versionId}
             profile={editingResume.profile}

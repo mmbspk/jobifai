@@ -101,7 +101,7 @@ it('edits skills and role content in a new version, preserving untouched fields'
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   render(<QueryClientProvider client={qc}><MemoryRouter><Documents /></MemoryRouter></QueryClientProvider>)
   fireEvent.click(await screen.findByRole('button', { name: 'Edit → new version' }))
-  expect(await screen.findByText('Edit content — saves as a new version')).toBeInTheDocument()
+  expect(await screen.findByText('Edit content. Saves as a new version')).toBeInTheDocument()
   expect(screen.getByLabelText('Summary')).toHaveValue('Original summary')
   expect(screen.getByLabelText(/Skills \(one per line\)/)).toHaveValue('Go\nOperations')
   expect(screen.getByLabelText(/Responsibilities and achievements/)).toHaveValue('Delivered the project')

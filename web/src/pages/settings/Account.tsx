@@ -159,7 +159,7 @@ export function AccountSettingsPage() {
           </p>
           {emailSuccess ? (
             <div className="rounded-[var(--radius-md)] border border-green-200 bg-green-50 px-4 py-3 text-sm text-green-800 dark:border-green-800/40 dark:bg-green-950/40 dark:text-green-300" role="status">
-              Verification email sent — check your new inbox and click the link to confirm the change.
+              Verification email sent. Check your new inbox and click the link to confirm the change.
             </div>
           ) : (
             <form onSubmit={handleEmailSubmit} className="space-y-4 max-w-sm">

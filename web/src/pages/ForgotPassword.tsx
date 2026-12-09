@@ -19,7 +19,7 @@ export function ForgotPassword() {
       await userApi.forgotPassword(email.trim().toLowerCase())
       setSubmitted(true)
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Request failed — please try again')
+      setError(err instanceof Error ? err.message : 'Request failed. Please try again')
     } finally {
       setBusy(false)
     }
@@ -37,7 +37,7 @@ export function ForgotPassword() {
     >
       {submitted ? (
         <div className="rounded-[var(--radius-md)] border border-green-200 bg-green-50 px-4 py-4 text-sm text-green-800 dark:border-green-800/40 dark:bg-green-950/40 dark:text-green-300">
-          Request received — if an account with that address exists, you'll receive a reset link shortly.
+          Request received. If an account with that address exists, you'll receive a reset link shortly.
           Check your inbox and spam folder.
         </div>
       ) : (
