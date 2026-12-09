@@ -23,6 +23,13 @@ func TestSearchFailureMetadataExcludesValuesAndUntrustedLabels(t *testing.T) {
 	}
 }
 
+func TestSearchFailureMetadataPreservesSafeInvalidVerdictCause(t *testing.T) {
+	err := recovery.Fail(recovery.Exhausted, recovery.Fail(recovery.InvalidVerdict, nil))
+	metadata := searchRecoveryFailureMetadata(searchRecoveryRequest{}, err, recovery.Metrics{}, searchRecoveryData{})
+	require.Equal(t, recovery.Exhausted, metadata.Code)
+	require.Equal(t, recovery.InvalidVerdict, metadata.CauseCode)
+}
+
 func TestSeekNativeDisabledNextDuringLoadingDoesNotClaimEnd(t *testing.T) {
 	req := searchFixtureRequest("seek")
 	html := strings.Replace(pipelineGuardKnownHTML("seek"), "</main>", `<span role="status">Loading results</span><nav aria-label="Pagination"><button disabled>Next</button></nav></main>`, 1)

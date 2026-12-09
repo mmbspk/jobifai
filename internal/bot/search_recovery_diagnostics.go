@@ -28,7 +28,7 @@ type searchFailureMetadata struct {
 
 func safeRecoveryCode(code recovery.Code) recovery.Code {
 	switch code {
-	case recovery.Unrecognized, recovery.InvalidScope, recovery.Stale, recovery.InvalidPlan, recovery.Rejected, recovery.NoProgress, recovery.Unchanged, recovery.Exhausted, recovery.BudgetExceeded, recovery.AuthRequired, recovery.IdentityConflict, recovery.SubmissionUnknown, recovery.PersistenceFailed, recovery.ProviderFailed:
+	case recovery.Unrecognized, recovery.InvalidScope, recovery.Stale, recovery.InvalidPlan, recovery.InvalidVerdict, recovery.Rejected, recovery.NoProgress, recovery.Unchanged, recovery.Exhausted, recovery.BudgetExceeded, recovery.AuthRequired, recovery.IdentityConflict, recovery.SubmissionUnknown, recovery.PersistenceFailed, recovery.ProviderFailed:
 		return code
 	}
 	return ""
