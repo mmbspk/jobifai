@@ -69,7 +69,8 @@ func TestRecoveryEnvelopeDiagnosticKindsDoNotExposeReturnedKeysOrValues(t *testi
 		require.Error(t, err)
 		require.Equal(t, tc.kind, recoveryEnvelopeErrorKind(err))
 	}
-	require.Contains(t, searchRecoveryProposalSchema, "strict descendant of that same card_ref")
+	require.Contains(t, searchRecoveryProposalSchema, "title/company/location refs MUST be strict descendants of that same card_ref")
+	require.Contains(t, searchRecoveryProposalSchema, "link_ref must also belong to that card")
 }
 func serverVerificationPayload(body []byte) bool {
 	var req struct {
