@@ -16,7 +16,7 @@ func clickLinkedInAdaptiveSubmit(ctx context.Context, page *rod.Page, verify fun
 	return clickLinkedInAdaptiveSubmitWithIntent(ctx, page, verify, nil)
 }
 
-func clickLinkedInAdaptiveSubmitWithIntent(ctx context.Context, page *rod.Page, verify func(context.Context) error, persistIntent func() error) error {
+func clickLinkedInAdaptiveSubmitWithIntent(ctx context.Context, page *rod.Page, verify func(context.Context) error, persistIntent func() error, finalChecks ...func(context.Context) error) error {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	page = page.Context(ctx)
@@ -94,8 +94,12 @@ func clickLinkedInAdaptiveSubmitWithIntent(ctx context.Context, page *rod.Page, 
 			}
 			// The durable write can wait on SQLite. Recheck dispatch ownership
 			// and facts afterwards, but never retry or clear its intent.
-			if verify != nil {
-				if err := verify(ctx); err != nil {
+			final := verify
+			if len(finalChecks) > 0 {
+				final = finalChecks[0]
+			}
+			if final != nil {
+				if err := final(ctx); err != nil {
 					return err
 				}
 			}

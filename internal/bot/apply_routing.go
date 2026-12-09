@@ -32,6 +32,15 @@ func verifyJobIdentity(page *rod.Page, expectedJobPath string) error {
 		return fmt.Errorf("%w: unexpected page origin", errLinkedInIdentity)
 	}
 	cp := linkedInJobPath(info.URL)
+	// A native search/detail pane keeps its search URL while Easy Apply is
+	// open. Its unique currentJobId supplies the URL witness; the resolver
+	// below still independently verifies the displayed listing.
+	if cp == "" && u.Scheme == "https" && u.User == nil && u.Port() == "" && (u.Hostname() == "linkedin.com" || u.Hostname() == "www.linkedin.com") && (u.Path == "/jobs/search" || u.Path == "/jobs/search/") {
+		ids := u.Query()["currentJobId"]
+		if len(ids) == 1 && ids[0] == strings.TrimPrefix(expectedJobPath, "/jobs/view/") {
+			cp = expectedJobPath
+		}
+	}
 	if cp == "" {
 		return fmt.Errorf("%w: job identity: page at %s has no LinkedIn job path (expected %s)", errLinkedInIdentity, info.URL, expectedJobPath)
 	}

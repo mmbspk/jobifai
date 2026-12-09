@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -24,8 +25,39 @@ func workerFixtureBrowser(t *testing.T, dispatch func(string) string) *rod.Brows
 		request.Response.SetBody(dispatch(request.Request.URL().String()))
 	})
 	go router.Run()
-	t.Cleanup(func() { router.MustStop() })
+	t.Cleanup(func() {
+		if err := router.Stop(); err != nil && !isCDPFatal(err) {
+			t.Errorf("stop fixture request router: %v", err)
+		}
+	})
 	return br
+}
+
+func TestWorkerBrowser_LinkedInReminderContinuesThroughSubmission(t *testing.T) {
+	for _, mode := range []domain.ApplyEngineMode{domain.ApplyEngineLegacy, domain.ApplyEngineAdaptive} {
+		t.Run(string(mode), func(t *testing.T) {
+			db := openMappingDB(t)
+			settings := config.NewStore(db)
+			require.NoError(t, settings.Set(domain.SystemUserID, keyApplyEngineConfig, domain.ApplyEngineConfig{Mode: mode}))
+			profile := basicProfile()
+			b := New(Config{DB: db, UserID: "reminder-worker", Platform: domain.PlatformLinkedIn, Profile: profile, EngineStore: settings})
+			br := workerFixtureBrowser(t, func(raw string) string {
+				html := strings.Replace(linkedInWorkerHTML(linkedInExpectedID(raw), "Acme Inc."), "Coordinator at Acme Inc.", "Coordinator", 1)
+				html = strings.Replace(html, "How soon can you leave?", "Notice period", 1)
+				html = strings.Replace(html, "<body>", `<body><header id="global-nav">Signed in</header>`, 1)
+				reminder := strings.Replace(linkedInReminderFixture(), "employer’s", "employer's", 1)
+				return strings.Replace(html, "</body>", `<script>const cta=document.getElementById('cta'),application=cta.onclick;cta.onclick=()=>{document.body.insertAdjacentHTML('beforeend',`+strconv.Quote(reminder)+`);document.getElementById('continuation').onclick=()=>{localStorage.setItem('reminderContinues',String(Number(localStorage.getItem('reminderContinues')||0)+1));document.getElementById('reminder').remove();application();};};</script></body>`, 1)
+			})
+			job := linkedInJob{ID: "12345678", URL: "https://www.linkedin.com/jobs/view/12345678/", Title: "Coordinator", Company: "Acme Inc."}
+			lazy := &lazyDocGen{b: b, ctx: t.Context(), job: job}
+			require.True(t, b.submitEasyApply(t.Context(), br, job, lazy, 8, "fixture", nil, llm.UsageSnapshot{}))
+			probe := navigateAndWait(t, br, job.URL)
+			counts, err := probe.Eval(`()=>({continues:Number(localStorage.getItem('reminderContinues')||0),submits:Number(localStorage.getItem('submits')||0)})`)
+			require.NoError(t, err)
+			require.Equal(t, 1, counts.Value.Get("continues").Int())
+			require.Equal(t, 1, counts.Value.Get("submits").Int())
+		})
+	}
 }
 
 func linkedInWorkerHTML(id, confirmationCompany string) string {

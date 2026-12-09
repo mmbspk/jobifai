@@ -54,7 +54,8 @@ const (
 // SnapField is one form control in the snapshot.
 // No candidate-specific values: Filled is true/false only.
 type SnapField struct {
-	OptionValues []string `json:"option_values,omitempty"`
+	rejectedValue string   // local feedback for the next scoped proposal, excluded from JSON
+	OptionValues  []string `json:"option_values,omitempty"`
 	// OptionSetHash covers every label/value pair while the model sees a bounded list.
 	OptionSetHash string `json:"option_set_hash,omitempty"`
 	Truncated     bool   `json:"truncated,omitempty"`
@@ -239,6 +240,8 @@ func captureStepSnapshot(fields []formField, navActions []SnapNav, platform stri
 			Group:             normalizeLabel(f.Group),
 			ProfileRecordPath: f.ProfileRecordPath,
 			HelpText:          normalizeLabel(f.HelpText),
+			ValidationErr:     normalizeLabel(f.ValidationErr),
+			rejectedValue:     f.rejectedValue,
 			ControlID:         f.ID,
 			Required:          f.Required,
 			MaxChars:          f.MaxChars,

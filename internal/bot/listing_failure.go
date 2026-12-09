@@ -124,7 +124,11 @@ func listingEvaluationError(description string, scorer JobScorer) error {
 }
 
 func listingScoringContext(job linkedInJob, description, header string) string {
-	return fmt.Sprintf("Job title: %s\nCompany: %s\nLocation: %s\nListing information: %s\n\nJob description:\n%s", job.Title, job.Company, job.Location, header, description)
+	target := ""
+	if job.searchTarget != nil {
+		target = fmt.Sprintf("Search target: %s\nWorkplace modes selected for this target: %s\n", job.searchTarget.Location, searchArrangementLabel(*job.searchTarget))
+	}
+	return fmt.Sprintf("%sJob title: %s\nCompany: %s\nLocation: %s\nListing information: %s\n\nJob description:\n%s", target, job.Title, job.Company, job.Location, header, description)
 }
 
 // Zero is a completed evaluation only on the below-threshold skip path.

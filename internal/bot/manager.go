@@ -439,7 +439,7 @@ func (m *Manager) Status(userID string) domain.BotStatus {
 	}
 	s := e.status
 	if e.bot != nil {
-		s.Keyword = e.bot.Keyword()
+		s.Keyword, s.Location = e.bot.SearchQuery()
 		if e.bot.IsPaused() {
 			s.State = domain.BotStatePaused
 		}

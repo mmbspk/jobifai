@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/user/jobifai/internal/domain"
+	"github.com/user/jobifai/internal/recovery"
 )
 
 // ApplicationAnswerRecorder stores candidate decisions independently of mapping
@@ -123,6 +124,9 @@ func (b *Bot) prepareAnswerReviews(ctx context.Context, lazy *lazyDocGen, snap S
 				encounter.Reason = domain.ApplicationAnswerMissingFactReason
 			case PendingInvalidOption:
 				encounter.Reason = "The supported answer does not match the employer's available choices; this application was deferred"
+				if f.ValidationErr != "" {
+					encounter.Reason = "This employer needs a different answer format. Confirm an answer before retrying this application."
+				}
 			default:
 				encounter.Reason = "The proposed answer could not be independently verified; this application was deferred"
 			}
@@ -165,7 +169,7 @@ func (b *Bot) prepareAnswerReviews(ctx context.Context, lazy *lazyDocGen, snap S
 			}
 		}
 		if _, err := b.cfg.ApplicationAnswers.RecordEncounter(ctx, b.cfg.UserID, encounter); err != nil {
-			return nil, fmt.Errorf("persist answer review: %w", err)
+			return nil, recovery.Fail(recovery.PersistenceFailed, fmt.Errorf("persist answer review: %w", err))
 		}
 		if provisional || confirmedUse {
 			ids[r.Ref] = encounter.ID
@@ -281,7 +285,7 @@ func (b *Bot) answerFillRecorder(ids map[string]string) func(context.Context, Sn
 			return nil
 		}
 		if err := b.cfg.ApplicationAnswers.MarkFilled(ctx, b.cfg.UserID, id, r.Value); err != nil {
-			return fmt.Errorf("persist filled answer: %w", err)
+			return recovery.Fail(recovery.PersistenceFailed, fmt.Errorf("persist filled answer: %w", err))
 		}
 		return nil
 	}
@@ -367,7 +371,11 @@ func (b *Bot) prepareLegacyAnswers(ctx context.Context, lazy *lazyDocGen, fields
 	snap.EmployerKey = lazy.job.Company
 	profile := b.currentProfile()
 	lazy.answerProfileDigest = answerEvidenceDigest(profile)
-	si := StepInterpreter{LLM: boundFormLLM(b.cfg.AdaptiveLLM), Mapping: b.cfg.AdaptiveMapping, KnownMissing: b.knownMissingChecker(lazy), Preferences: b.currentPreferences()}
+	preferences, prefErr := b.loadPreferencesForJob(lazy.job)
+	if prefErr != nil {
+		return prefErr
+	}
+	si := StepInterpreter{LLM: boundFormLLM(b.cfg.AdaptiveLLM), Mapping: b.cfg.AdaptiveMapping, KnownMissing: b.knownMissingChecker(lazy), Preferences: preferences}
 	interp, err := si.InterpretStep(ctx, snap, profile)
 	if err != nil {
 		return err
@@ -404,7 +412,7 @@ func (b *Bot) markLegacyAnswerFilled(ctx context.Context, lazy *lazyDocGen, f fo
 	id := lazy.answerReviewIDs[key]
 	if id != "" {
 		if err := b.cfg.ApplicationAnswers.MarkFilled(ctx, b.cfg.UserID, id, value); err != nil {
-			return fmt.Errorf("persist filled answer: %w", err)
+			return recovery.Fail(recovery.PersistenceFailed, fmt.Errorf("persist filled answer: %w", err))
 		}
 	}
 	if r, ok := lazy.answerPlan[key]; ok && r.Value == value && r.Provenance == ProvenanceVerifiedByModel && b.cfg.AdaptiveMapping != nil {
@@ -424,7 +432,10 @@ func isCandidateDeferral(err error) bool {
 
 func (b *Bot) ensureAnswerFactsCurrent(lazy *lazyDocGen) error {
 	if lazy != nil && lazy.answerPreferencesDigest != "" {
-		current := b.currentPreferences()
+		current, prefErr := b.loadPreferencesForJob(lazy.job)
+		if prefErr != nil {
+			return fmt.Errorf("work preferences changed during filling: %w", prefErr)
+		}
 		if current == nil || lazy.answerPreferencesDigest != workPreferenceDigest(current) {
 			return errors.New("work preferences changed during filling; retry this application with current facts")
 		}

@@ -115,7 +115,17 @@ func (h *AuthHandlers) SaveSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	cookies, err := h.svc.BrowserMgr.CaptureCookies(r.Context(), userID, req.SessionID)
+	persistFailed := false
+	persist := func(cookies []byte) error {
+		err := h.svc.SessionStore.Save(userID, req.Platform, "manual", cookies)
+		persistFailed = err != nil
+		return err
+	}
+	cookies, err := h.svc.BrowserMgr.CaptureCookiesWithCommit(r.Context(), userID, req.SessionID, persist)
+	if persistFailed {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"message": err.Error()})
+		return
+	}
 	if errors.Is(err, domain.ErrNotFound) {
 		notFound(w, "no open browser session with id "+req.SessionID)
 		return
@@ -131,11 +141,6 @@ func (h *AuthHandlers) SaveSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"message": err.Error()})
-		return
-	}
-
-	if err := h.svc.SessionStore.Save(userID, req.Platform, "manual", cookies); err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"message": err.Error()})
 		return
 	}

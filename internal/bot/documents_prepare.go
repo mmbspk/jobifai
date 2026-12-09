@@ -3,6 +3,7 @@ package bot
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"strings"
 
@@ -371,6 +372,8 @@ func (l *lazyDocGen) packJSONForPersist() string {
 	return documents.WriteApplicationPackJSON(l.pack)
 }
 
+var errDocumentWorkGuard = errors.New("document_work_guard_denied")
+
 // Keep generated files protected until the caller publishes application references.
 func (b *Bot) beginDocumentWork(ctx context.Context) (func(), error) {
 	if b.cfg.Documents == nil || b.cfg.Documents.WorkGuard == nil {
@@ -378,7 +381,7 @@ func (b *Bot) beginDocumentWork(ctx context.Context) (func(), error) {
 	}
 	guard := b.cfg.Documents.WorkGuard
 	if err := guard.BeginWork(ctx, b.cfg.UserID); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%w: %w", errDocumentWorkGuard, err)
 	}
 	return func() { guard.EndWork(b.cfg.UserID) }, nil
 }

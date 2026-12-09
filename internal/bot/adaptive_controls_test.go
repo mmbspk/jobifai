@@ -51,11 +51,11 @@ func TestAdaptiveControl_NativeTypesRetainDeclaredValues(t *testing.T) {
 
 func TestAdaptiveControl_TypeaheadRequiresAssociatedAcceptedSuggestion(t *testing.T) {
 	for _, tc := range []struct {
-		name                               string
-		duplicates, ignoreClick, unrelated bool
-		success                            bool
+		name                                       string
+		duplicates, ignoreClick, unrelated, shared bool
+		success                                    bool
 	}{
-		{name: "accepted", success: true}, {name: "duplicate", duplicates: true}, {name: "ignored click", ignoreClick: true}, {name: "unrelated list", unrelated: true},
+		{name: "accepted", success: true}, {name: "duplicate", duplicates: true}, {name: "ignored click", ignoreClick: true}, {name: "unrelated list", unrelated: true}, {name: "shared list", shared: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			options := `<li role="option">Sydney</li><li role="option">Melbourne</li>`
@@ -72,6 +72,10 @@ func TestAdaptiveControl_TypeaheadRequiresAssociatedAcceptedSuggestion(t *testin
 			for(const option of list.children)option.addEventListener('click',()=>{window.clicks++;if(%t)return;input.value=option.textContent;input.setAttribute('aria-expanded','false');list.hidden=true;});
 			</script></body></html>`, listID, options, tc.ignoreClick))
 			b := newTestBot(t)
+			if tc.shared {
+				_, err := page.Eval(`()=>document.body.insertAdjacentHTML('beforeend','<input hidden aria-owns="cities">')`)
+				require.NoError(t, err)
+			}
 			fields, _, err := b.scanAdaptiveStep(context.Background(), page)
 			require.NoError(t, err)
 			snap := captureStepSnapshot(fields, nil, "seek", 0, "")
@@ -91,7 +95,7 @@ func TestAdaptiveControl_TypeaheadRequiresAssociatedAcceptedSuggestion(t *testin
 			assert.True(t, trusted.Value.Bool())
 			clicks, err := page.Eval(`()=>window.clicks`)
 			require.NoError(t, err)
-			if tc.duplicates || tc.unrelated {
+			if tc.duplicates || tc.unrelated || tc.shared {
 				assert.Zero(t, clicks.Value.Int())
 			} else {
 				assert.Equal(t, 1, clicks.Value.Int())
@@ -107,6 +111,7 @@ func TestAdaptiveControl_CityTypeaheadUsesCurrentProfileCountry(t *testing.T) {
 		clicks                                                                int
 	}{
 		{name: "qualified city", options: `<li role="option">Adelaide, South Australia, Australia</li><li role="option">Adelaide, Eastern Cape, South Africa</li>`, success: true, clicks: 1},
+		{name: "duplicate identical qualified city", options: `<li role="option">Adelaide, South Australia, Australia</li><li role="option">Adelaide, South Australia, Australia</li>`, success: true, clicks: 1},
 		{name: "ISO saved country", options: `<li role="option">Adelaide, South Australia, Australia</li>`, country: "AU", success: true, clicks: 1},
 		{name: "wrong country", options: `<li role="option">Adelaide, Eastern Cape, South Africa</li>`},
 		{name: "different primary city", options: `<li role="option">Adelaide Hills, South Australia, Australia</li>`},
@@ -161,6 +166,41 @@ func TestAdaptiveControl_CityTypeaheadUsesCurrentProfileCountry(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, tc.clicks, clicks.Value.Int())
 		})
+	}
+}
+
+func TestAdaptiveControl_RolelessCityTypeaheadUsesOwnedCaptionAndList(t *testing.T) {
+	page := adaptiveControlTestPage(t, `<form data-testid="quick-apply-form"><div><p>Location (city)*</p><div role="status">Suggestions available</div><div><input id="city" aria-autocomplete="list" aria-owns="cities" placeholder="Enter city or location"></div><div id="cities" role="listbox" hidden><div role="option">Adelaide, South Australia, Australia</div><div role="option">Adelaide, South Australia, Australia</div><div role="option">Adelaide, Eastern Cape, South Africa</div></div></div></form><script>
+window.clicks=0;const input=document.getElementById('city'),list=document.getElementById('cities');input.oninput=e=>{if(e.isTrusted)list.hidden=false;};for(const option of list.children)option.onclick=e=>{if(!e.isTrusted)return;window.clicks++;input.value=option.textContent;list.hidden=true;};</script>`)
+	model := &formStructureFixtureModel{}
+	b := New(Config{RecoveryModel: model, Profile: &domain.ResumeProfile{PersonalInformation: domain.PersonalInformation{City: "Adelaide", Country: "Australia"}}})
+	fields, _, err := b.scanAdaptiveStep(t.Context(), page)
+	require.NoError(t, err)
+	require.Len(t, fields, 1)
+	require.Equal(t, "Location (city)*", fields[0].Question)
+	require.True(t, fields[0].Typeahead)
+	snap := captureStepSnapshot(fields, nil, "linkedin", 0, "")
+	result := fillAdaptiveControl(t.Context(), page, snap.Fields[0], "Adelaide", b.cfg.Profile)
+	require.NoError(t, result.Err)
+	require.True(t, result.Filled)
+	fields, _, err = b.scanAdaptiveStep(t.Context(), page)
+	require.NoError(t, err)
+	require.Len(t, fields, 1, "the owned list never becomes a separate unknown field")
+	require.Zero(t, model.calls.Load())
+	counts, err := page.Eval(`()=>window.clicks`)
+	require.NoError(t, err)
+	require.Equal(t, 1, counts.Value.Int())
+}
+
+func TestAdaptiveControl_TypeaheadCaptionNeverBorrowsNeighbourOrStatus(t *testing.T) {
+	for _, markup := range []string{
+		`<div><p>Location (city)</p><input id="city" aria-autocomplete="list"><input id="other"></div>`,
+		`<div><p role="status">Suggestions available</p><input id="city" aria-autocomplete="list"></div>`,
+		`<div><p>Location (city)</p><p>Previous employer address</p><input id="city" aria-autocomplete="list"></div>`,
+	} {
+		page := adaptiveControlTestPage(t, `<form data-testid="quick-apply-form">`+markup+`</form>`)
+		fields := evalScanFieldsOpts(t, page, map[string]interface{}{"includeAnsweredFields": true})
+		require.Empty(t, fields, "ambiguous or status-only text cannot supply a field label")
 	}
 }
 

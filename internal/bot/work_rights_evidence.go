@@ -111,14 +111,7 @@ func hasAustralianCitizenEvidence(evidence []ProfileEvidence) bool {
 	return false
 }
 
-func selectableWorkRightChoice(field SnapField, answer string) string {
-	if (field.Type != SnapTypeSelect && field.Type != SnapTypeRadio) || !questionCountryMatches(field, "Australia") {
-		return ""
-	}
-	label, unique := currentOptionTypography(field, answer)
-	if !unique {
-		return ""
-	}
+func workRightChoiceLabel(label string) string {
 	label = strings.ToLower(strings.TrimSpace(strings.ReplaceAll(label, "’", "'")))
 	for _, prefix := range []string{"i'm a ", "i'm an ", "i am a ", "i am an ", "a "} {
 		if strings.HasPrefix(label, prefix) {
@@ -126,13 +119,55 @@ func selectableWorkRightChoice(field SnapField, answer string) string {
 			break
 		}
 	}
+	if strings.HasPrefix(label, "australian permanent resident") {
+		label = strings.TrimPrefix(label, "australian ")
+	}
 	return strings.Join(strings.Fields(label), " ")
 }
 
-func workRightAlternativeKind(field SnapField, answer string) string {
-	switch selectableWorkRightChoice(field, answer) {
+func residentOrNZChoice(label string) bool {
+	switch label {
 	case "permanent resident and/or nz citizen", "permanent resident or nz citizen", "permanent resident and/or new zealand citizen", "permanent resident or new zealand citizen":
+		return true
+	}
+	return false
+}
+
+// These current country-specific categories provide jurisdiction context when
+// the recruiter uses a generic working-rights label and a state-only location.
+func australianWorkRightsOptions(field SnapField) bool {
+	if (field.Type != SnapTypeSelect && field.Type != SnapTypeRadio && field.Type != SnapTypeCheckbox) || !isWorkAuthorizationQuestion(field.Label+" "+field.Group+" "+field.HelpText) {
+		return false
+	}
+	citizen, resident, explicitResident := false, false, false
+	for _, option := range field.Options {
+		label := workRightChoiceLabel(option)
+		groupedResident := residentOrNZChoice(label)
+		australianResident := strings.Contains(optionTypographyKey(option), "australian permanent resident")
+		citizen = citizen || label == "australian citizen"
+		resident = resident || groupedResident
+		explicitResident = explicitResident || strings.HasPrefix(label, "permanent resident") && australianResident
+	}
+	return explicitResident || citizen && resident
+}
+
+func selectableWorkRightChoice(field SnapField, answer string) string {
+	if (field.Type != SnapTypeSelect && field.Type != SnapTypeRadio && field.Type != SnapTypeCheckbox) || !questionCountryMatches(field, "Australia") {
+		return ""
+	}
+	label, unique := currentOptionTypography(field, answer)
+	if !unique {
+		return ""
+	}
+	return workRightChoiceLabel(label)
+}
+
+func workRightAlternativeKind(field SnapField, answer string) string {
+	label := selectableWorkRightChoice(field, answer)
+	if residentOrNZChoice(label) {
 		return "resident_or_nz"
+	}
+	switch label {
 	case "australian citizen or permanent resident", "australian citizen or a permanent resident", "australian citizen and/or permanent resident", "australian citizen and/or a permanent resident":
 		return "citizen_or_resident"
 	}

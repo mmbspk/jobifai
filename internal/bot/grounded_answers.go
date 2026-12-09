@@ -367,7 +367,10 @@ func questionCountryMatches(field SnapField, country string) bool {
 		}
 	}
 	if !matched {
-		return false
+		matched = canonical == "australia" && australianWorkRightsOptions(field)
+		if !matched {
+			return false
+		}
 	}
 	for name, others := range applicationCountryAliases {
 		if name == canonical {

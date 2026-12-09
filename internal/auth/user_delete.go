@@ -12,6 +12,7 @@ var ErrProtectedUser = errors.New("cannot delete protected user account")
 // userDataTables lists tables with a user_id column that are cleaned up with a
 // simple WHERE user_id = ? delete, in dependency order.
 var userDataTables = []string{
+	"automation_recovery_methods",
 	"settings",
 	"secrets",
 	"platform_sessions",

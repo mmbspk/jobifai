@@ -342,9 +342,13 @@ func (b *Bot) greenhouseApply(ctx context.Context, page *rod.Page, lazy *lazyDoc
 
 	// Set up the adaptive pipeline for the Greenhouse form.
 	profile := b.currentProfile()
+	preferences, prefErr := b.loadPreferencesForJob(lazy.job)
+	if prefErr != nil {
+		return prefErr
+	}
 	si := &StepInterpreter{
 		KnownMissing: b.knownMissingChecker(lazy),
-		Preferences:  b.currentPreferences(),
+		Preferences:  preferences,
 		LLM:          boundFormLLM(b.cfg.AdaptiveLLM),
 		Mapping:      b.cfg.AdaptiveMapping,
 	}

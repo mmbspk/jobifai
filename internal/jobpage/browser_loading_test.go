@@ -2,10 +2,43 @@ package jobpage
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 )
+
+func TestBrowserNativeDescriptionRetainsNestedAboutUsWithoutBorrowingCompanyWidget(t *testing.T) {
+	for _, platform := range []string{"linkedin", "seek"} {
+		t.Run(platform, func(t *testing.T) {
+			browser := readerFixtureBrowser(t)
+			target := fixtureTarget()
+			marker := `data-testid="job-description"`
+			if platform == "seek" {
+				target.Platform, target.URL = "seek", "https://au.seek.com/job/123"
+				marker = `data-automation="jobAdDetails"`
+			}
+			description := `<div ` + marker + `><section><h2>About Us</h2><p>Current employer engineering context.</p><h2>About the Role</h2><p>` + fixtureText() + `</p></section></div>`
+			widget := `<div><h2>About Us</h2><p>` + strings.Repeat("Unrelated company profile widget. ", 8) + `</p></div>`
+			html := fixtureHTML(description + widget)
+			if platform == "seek" {
+				html = `<header data-automation="signed-in-nav">Signed in</header><main data-job-id="123"><h1 data-automation="job-detail-title">Engineer</h1><a data-automation="advertiser-name">Acme</a>` + description + widget + `</main>`
+			}
+			page, _ := readerFixture(t, browser, target, html)
+			result, err := page.Known(t.Context(), target, DefaultLimits())
+			require.NoError(t, err)
+			require.Contains(t, result.Description, "About Us Current employer engineering context. About the Role")
+			require.Contains(t, result.Description, strings.TrimSpace(fixtureText()))
+			require.NotContains(t, result.Description, "Unrelated company profile widget")
+			snapshot, err := page.Capture(t.Context(), target, DefaultLimits())
+			require.NoError(t, err)
+			require.False(t, snapshot.Loading)
+			for _, node := range snapshot.Nodes {
+				require.NotContains(t, node.Text, "Unrelated company profile widget")
+			}
+		})
+	}
+}
 
 func TestBrowserVisiblePartialDescriptionCannotCompleteWhileLoading(t *testing.T) {
 	browser := readerFixtureBrowser(t)

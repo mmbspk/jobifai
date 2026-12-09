@@ -164,3 +164,9 @@ func TestDBMappingStore_WarmPath_ZeroLLMCalls(t *testing.T) {
 	assert.False(t, got.LLMUsed)
 	assert.Equal(t, "3 weeks", got.Fields[0].Value)
 }
+
+func ensureRecoveryFixtureUser(t *testing.T, database *sql.DB, user string) {
+	t.Helper()
+	_, err := database.Exec("INSERT OR IGNORE INTO users(id,email,password_hash) VALUES(?,?,?)", user, user+"@fixture.test", "fixture")
+	require.NoError(t, err)
+}

@@ -15,11 +15,13 @@ import (
 // ── stubs ────────────────────────────────────────────────────────────────────
 
 type stubBrowserMgr struct {
-	launchID   string
-	launchErr  error
-	pendingID  string
-	cookies    []byte
-	captureErr error
+	launchID       string
+	launchErr      error
+	pendingID      string
+	cookies        []byte
+	captureErr     error
+	commitAttempts int
+	committed      bool
 }
 
 func (s *stubBrowserMgr) Launch(_, _, _ string, _, _ bool) (string, error) {
@@ -35,6 +37,19 @@ func (s *stubBrowserMgr) PendingSession(_, _ string) (string, bool) {
 
 func (s *stubBrowserMgr) CaptureCookies(_ context.Context, _, _ string) ([]byte, error) {
 	return s.cookies, s.captureErr
+}
+
+func (s *stubBrowserMgr) CaptureCookiesWithCommit(ctx context.Context, userID, sessionID string, commit func([]byte) error) ([]byte, error) {
+	cookies, err := s.CaptureCookies(ctx, userID, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	s.commitAttempts++
+	if err := commit(cookies); err != nil {
+		return nil, err
+	}
+	s.committed = true
+	return cookies, nil
 }
 
 type stubSessionStore struct {
@@ -84,9 +99,9 @@ func (stubBotCtrl) Status(_ string) domain.BotStatus {
 	return domain.BotStatus{State: domain.BotStateIdle}
 }
 func (stubBotCtrl) SubmitNow(_ string, _ bot.SubmitRequest)                           {}
-func (stubBotCtrl) PrepareReviewDocuments(_ context.Context, _, _, _ string) error { return nil }
-func (stubBotCtrl) TryBeginPrepare(_, _, _ string) bool                            { return true }
-func (stubBotCtrl) EndPrepare(_, _, _ string)                                      {}
+func (stubBotCtrl) PrepareReviewDocuments(_ context.Context, _, _, _ string) error    { return nil }
+func (stubBotCtrl) TryBeginPrepare(_, _, _ string) bool                               { return true }
+func (stubBotCtrl) EndPrepare(_, _, _ string)                                         {}
 func (stubBotCtrl) SubmitSync(_ context.Context, _ string, _ bot.SubmitRequest) error { return nil }
 func (stubBotCtrl) ApplyFromURL(_ context.Context, _, _, _ string, _ bool) (bot.ApplyFromURLResult, error) {
 	return bot.ApplyFromURLResult{}, nil
@@ -165,6 +180,8 @@ func TestAuth_SaveSession_Success(t *testing.T) {
 	require.NoError(t, json.NewDecoder(w.Body).Decode(&resp))
 	assert.Equal(t, true, resp["success"])
 	assert.Equal(t, float64(1), resp["cookies_saved"])
+	assert.Equal(t, 1, bm.commitAttempts)
+	assert.True(t, bm.committed)
 }
 
 func TestAuth_SaveSession_NotLoggedIn(t *testing.T) {
@@ -181,6 +198,20 @@ func TestAuth_SaveSession_NotLoggedIn(t *testing.T) {
 	var resp map[string]any
 	require.NoError(t, json.NewDecoder(w.Body).Decode(&resp))
 	assert.Contains(t, resp["message"], "not logged in")
+	assert.Zero(t, bm.commitAttempts)
+	assert.False(t, bm.committed)
+}
+
+func TestAuth_SaveSession_PersistenceFailureDoesNotCompleteCapture(t *testing.T) {
+	bm := &stubBrowserMgr{cookies: []byte("[]")}
+	ss := newStubSessionStore()
+	ss.saveErr = assert.AnError
+	svc, token := newAuthTestServices(t, bm, ss)
+	w := authPost(t, handler.NewRouter(svc), "/api/auth/save-session", token, map[string]any{"session_id": "pending", "platform": "seek"})
+	assert.Equal(t, 500, w.Code)
+	assert.Equal(t, 1, bm.commitAttempts)
+	assert.False(t, bm.committed)
+	assert.Empty(t, ss.sessions)
 }
 
 func TestAuth_SaveSession_NotFound(t *testing.T) {

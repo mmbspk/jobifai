@@ -2,8 +2,10 @@ package bot
 
 import (
 	"context"
+	"errors"
 
 	"github.com/go-rod/rod"
+	"github.com/user/jobifai/internal/recovery"
 )
 
 func interpretationUploads(interp StepInterpretation) bool {
@@ -13,6 +15,13 @@ func interpretationUploads(interp StepInterpretation) bool {
 		}
 	}
 	return false
+}
+
+func adaptiveRecoveryCanRescan(err error, result StepExecResult) bool {
+	if result.Outcome == StepOutcomeSubmitted {
+		return false
+	}
+	return errors.Is(err, errAdaptiveStepUnchanged) || len(result.FieldsFailed) > 0 && recovery.ErrorCode(err) == recovery.Stale
 }
 
 // Semantic proof plus a verified current fill can be learned even when a later
@@ -76,6 +85,9 @@ func (b *Bot) newAdaptiveControls(ctx context.Context, page *rod.Page, previous 
 		signatures[field.FieldSignature(previous.Platform)]++
 	}
 	for _, field := range next.Fields {
+		if field.ValidationErr != "" {
+			return fields, active, true, nil
+		}
 		key := field.FieldSignature(previous.Platform)
 		if signatures[key] == 0 {
 			return fields, active, true, nil
@@ -83,4 +95,37 @@ func (b *Bot) newAdaptiveControls(ctx context.Context, page *rod.Page, previous 
 		signatures[key]--
 	}
 	return fields, active, false, nil
+}
+
+// Bind feedback only to the same observed control/meaning. The previous answer
+// stays in memory for the scoped correction request and is never snapshot data.
+func attachAdaptiveValidationFeedback(fields []formField, previous StepSnapshot, interp StepInterpretation, job linkedInJob) []string {
+	next := captureStepSnapshot(fields, nil, previous.Platform, previous.StepIndex, previous.StepTitle)
+	scopeJobDependentFields(&next, job)
+	var rejected []string
+	for i, fresh := range next.Fields {
+		if fresh.ValidationErr == "" {
+			continue
+		}
+		var matches []SnapField
+		for _, old := range previous.Fields {
+			meaning := fresh
+			// Changed capacity is useful correction evidence for the same
+			// question, not a reason to forget which answer it just rejected.
+			meaning.MaxChars, meaning.MinValue, meaning.MaxValue, meaning.StepValue, meaning.Pattern = old.MaxChars, old.MinValue, old.MaxValue, old.StepValue, old.Pattern
+			if old.ControlID == fresh.ControlID && old.FieldSignature(previous.Platform) == meaning.FieldSignature(previous.Platform) {
+				matches = append(matches, old)
+			}
+		}
+		if len(matches) != 1 {
+			continue
+		}
+		for _, resolution := range interp.Fields {
+			if resolution.Ref == matches[0].Ref && resolution.Action == ActionFill && !resolution.Pending {
+				fields[i].rejectedValue = resolution.Value
+				rejected = append(rejected, resolution.Ref)
+			}
+		}
+	}
+	return rejected
 }

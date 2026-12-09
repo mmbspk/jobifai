@@ -22,6 +22,7 @@ var errLinkedInUnknown = errors.New("LinkedIn application control could not be v
 var errJobDescriptionIncomplete = fmt.Errorf("%w: full rendered content not available", errJobDescriptionMissing)
 
 type linkedInResolution struct {
+	Workplaces            []string       `json:"workplaces,omitempty"`
 	PaneDiagnostics       map[string]int `json:"pane_diagnostics"`
 	Title                 string         `json:"title"`
 	Kind                  string         `json:"kind"`
@@ -41,6 +42,10 @@ type linkedInResolution struct {
 	HeaderText            string         `json:"header_text"`
 	Company               string         `json:"company"`
 	Action                string         `json:"action"`
+}
+
+func linkedInStructureMissing(r linkedInResolution) bool {
+	return !r.IdentityVerified && r.Reason == "job_pane_structure_missing" && r.ExpectedID != "" && r.ObservedID == r.ExpectedID
 }
 
 func linkedInExpectedID(raw string) string {
@@ -204,10 +209,21 @@ func resolveLinkedInJob(page *rod.Page, expectedID string, click bool, jobs ...l
 		if fresh == nil || !fresh.Value.Bool() {
 			continue
 		}
+		witness, witnessErr := beginLinkedInApplyLaunch(ctx, page, button, job)
+		if witnessErr != nil {
+			return result, witnessErr
+		}
 		if err = clickBoundedMouse(ctx, page, *point); err != nil {
+			_ = clearLinkedInApplyScope(context.WithoutCancel(ctx), page)
 			return result, err
 		}
 		result.Action = "clicked"
+		if witness != nil {
+			if _, err := finishLinkedInApplyLaunch(ctx, page, witness); err != nil {
+				_ = clearLinkedInApplyScope(context.WithoutCancel(ctx), page)
+				return result, err
+			}
+		}
 		return result, nil
 	}
 	return result, fmt.Errorf("%w: native control kept rerendering before click", errLinkedInIdentity)
@@ -267,6 +283,16 @@ func probeLinkedInControlClickPoint(ctx context.Context, button *rod.Element, de
 }
 
 func evalLinkedInJob(page *rod.Page, expectedID string, click, expand bool, job linkedInJob) (linkedInResolution, error) {
+	return evalLinkedInJobMode(page, expectedID, click, expand, job, false)
+}
+
+// URL-only readers may discover an already-submitted paragraph header from
+// independently owned current evidence. Apply and reconciliation never use it.
+func evalLinkedInReadingJob(page *rod.Page, expectedID string, expand bool, job linkedInJob) (linkedInResolution, error) {
+	return evalLinkedInJobMode(page, expectedID, false, expand, job, true)
+}
+
+func evalLinkedInJobMode(page *rod.Page, expectedID string, click, expand bool, job linkedInJob, reading bool) (linkedInResolution, error) {
 	var result linkedInResolution
 	if expectedID == "" {
 		return result, fmt.Errorf("%w: missing intended job ID", errLinkedInIdentity)
@@ -277,7 +303,7 @@ func evalLinkedInJob(page *rod.Page, expectedID string, click, expand bool, job 
 			Msg("linkedin: stored company is a badge; reading current listing metadata")
 		expectedCompany = ""
 	}
-	value, err := page.Timeout(5*time.Second).Eval(jsLinkedInResolve, expectedID, click, expand, job.Title, expectedCompany)
+	value, err := page.Timeout(5*time.Second).Eval(jsLinkedInResolve, expectedID, click, expand, job.Title, expectedCompany, false, false, reading)
 	if err != nil {
 		return result, fmt.Errorf("%w: browser read: %w", errLinkedInIdentity, err)
 	}
@@ -408,7 +434,7 @@ func readLinkedInDescription(ctx context.Context, page *rod.Page, job linkedInJo
 	const minDescLen = 100
 	page = page.Context(ctx)
 	expectedID := linkedInExpectedID(job.URL)
-	r, err := evalLinkedInJob(page, expectedID, false, true, job)
+	r, err := evalLinkedInReadingJob(page, expectedID, true, job)
 	if err != nil {
 		return r, err
 	}
@@ -469,7 +495,7 @@ func readLinkedInDescription(ctx context.Context, page *rod.Page, job linkedInJo
 			wait = 200 * time.Millisecond
 		}
 		// The expand control may itself arrive with a lazy-loaded description.
-		r, err = evalLinkedInJob(page, expectedID, false, !expanded, job)
+		r, err = evalLinkedInReadingJob(page, expectedID, !expanded, job)
 		if err != nil {
 			return r, err
 		}

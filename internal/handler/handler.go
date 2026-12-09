@@ -221,6 +221,7 @@ type BrowserManager interface {
 	Launch(userID, platform, profilePath string, useProfile bool, force bool) (string, error)
 	PendingSession(userID, platform string) (sessionID string, ok bool)
 	CaptureCookies(ctx context.Context, userID, sessionID string) ([]byte, error)
+	CaptureCookiesWithCommit(ctx context.Context, userID, sessionID string, commit func([]byte) error) ([]byte, error)
 }
 
 // PlatformSessionStore persists and retrieves encrypted platform sessions.

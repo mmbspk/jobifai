@@ -10,6 +10,7 @@ import (
 	"github.com/user/jobifai/internal/config"
 	"github.com/user/jobifai/internal/domain"
 	"github.com/user/jobifai/internal/quota"
+	"github.com/user/jobifai/internal/recovery"
 )
 
 type answerRecorderStub struct {
@@ -143,6 +144,8 @@ func TestApplicationAnswerRecordOutageCannotReachSubmit(t *testing.T) {
 	b := New(Config{UserID: "candidate", Profile: profile, ApplicationAnswers: recorder})
 	_, err = b.prepareAnswerReviews(context.Background(), nil, snap, interp, profile)
 	require.ErrorIs(t, err, outage)
+	require.Equal(t, recovery.PersistenceFailed, recovery.ErrorCode(err))
+	require.True(t, searchGlobalHold(t.Context(), err), "failed review storage must stop the worker, not blacklist this job and continue")
 	recorder.recordErr = nil
 	recorder.fillErr = outage
 	ids, err := b.prepareAnswerReviews(context.Background(), nil, snap, interp, profile)
@@ -152,6 +155,7 @@ func TestApplicationAnswerRecordOutageCannotReachSubmit(t *testing.T) {
 	se.AfterFieldFill = b.answerFillRecorder(ids)
 	result, err := se.ExecuteStep(context.Background(), snap, interp, filler)
 	require.ErrorIs(t, err, outage)
+	require.Equal(t, recovery.PersistenceFailed, recovery.ErrorCode(err))
 	require.Equal(t, StepOutcomeError, result.Outcome)
 	require.Zero(t, filler.navCalls)
 	require.Zero(t, filler.submitClicks)
