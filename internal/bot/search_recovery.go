@@ -918,6 +918,23 @@ func (a *searchRecoveryAdapter) nativeCardLink(data searchRecoveryData, node sea
 	return err == nil && origin == a.scope.Origin && node.Href == current.Scheme+"://"+current.Host+"/jobs/view/"+node.JobID+"/" && searchNumericJobID.MatchString(node.JobID)
 }
 
+// LinkedIn includes selection state and its verification badge in the
+// accessible card title while rendering the actual listing title separately.
+// Strip only those anchored platform adornments at the recovered-card boundary;
+// text containing the same words anywhere else remains part of the job title.
+func normalizeRecoveredLinkedInTitle(raw string) string {
+	title := strings.TrimSpace(deduplicateTitle(raw))
+	const selected = "selected,"
+	if len(title) >= len(selected) && strings.EqualFold(title[:len(selected)], selected) {
+		title = strings.TrimSpace(title[len(selected):])
+	}
+	const verified = "(verified job)"
+	if len(title) >= len(verified) && strings.EqualFold(title[len(title)-len(verified):], verified) {
+		title = strings.TrimSpace(title[:len(title)-len(verified)])
+	}
+	return title
+}
+
 func (a *searchRecoveryAdapter) extract(data searchRecoveryData, p searchRecoveryPlan) ([]linkedInJob, error) {
 	method, err := compileSearchMethod(data, p)
 	if err != nil {
@@ -992,13 +1009,17 @@ func (a *searchRecoveryAdapter) extract(data searchRecoveryData, p searchRecover
 					return nil, recovery.Fail(recovery.IdentityConflict, nil)
 				}
 			}
-			if !ownedIDs[id] || strings.TrimSpace(values["title"].Text) == "" || strings.TrimSpace(values["company"].Text) == "" {
+			title := deduplicateTitle(values["title"].Text)
+			if a.request.Platform == "linkedin" {
+				title = normalizeRecoveredLinkedInTitle(title)
+			}
+			if !ownedIDs[id] || title == "" || strings.TrimSpace(values["company"].Text) == "" {
 				continue
 			}
 			// Scope normalizes same-country host aliases for recipe reuse,
 			// but navigation keeps the exact observed authenticated host.
 			canonical := href
-			job := linkedInJob{ID: id, Title: deduplicateTitle(values["title"].Text), Company: strings.TrimSpace(values["company"].Text), Location: strings.TrimSpace(values["location"].Text), URL: canonical}
+			job := linkedInJob{ID: id, Title: title, Company: strings.TrimSpace(values["company"].Text), Location: strings.TrimSpace(values["location"].Text), URL: canonical}
 			for _, node := range data.Nodes {
 				if searchWithin(data, node.Ref, card.Ref) {
 					text := strings.ToLower(strings.TrimSpace(node.Text))

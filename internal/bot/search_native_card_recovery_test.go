@@ -75,7 +75,7 @@ func (m *nativeCardRecoveryModel) Propose(ctx context.Context, _ recovery.Reques
 		if !searchWithin(data, node.Ref, p.CardRef) {
 			continue
 		}
-		switch node.Text {
+		switch normalizeRecoveredLinkedInTitle(node.Text) {
 		case "First engineer", "Fresh engineer":
 			if p.TitleRef == "" || node.Tag == "p" {
 				p.TitleRef = node.Ref
@@ -108,7 +108,7 @@ func (m *nativeCardRecoveryModel) Verify(ctx context.Context, _ recovery.Request
 	}
 	title, _ := searchNode(data, p.TitleRef)
 	company, _ := searchNode(data, p.CompanyRef)
-	if !strings.HasSuffix(title.Text, "engineer") || !strings.HasSuffix(company.Text, "employer") {
+	if !strings.HasSuffix(normalizeRecoveredLinkedInTitle(title.Text), "engineer") || !strings.HasSuffix(company.Text, "employer") {
 		return recovery.Fail(recovery.Rejected, nil)
 	}
 	return nil
@@ -219,7 +219,7 @@ func TestSearchRecovery_NativeCardFullPageWithinCaptureBudget(t *testing.T) {
 
 func TestSearchRecovery_NativeDecorativeTitlesPreserveVisibleText(t *testing.T) {
 	plain := nativeCardRecoveryHTML("111", "First engineer", "First employer")
-	plain = strings.Replace(plain, `<span>First engineer</span>`, `<span>First engineer</span><span aria-hidden="true">First engineer</span><span aria-hidden="true" style="display:none">private-hidden-title</span>`, 1)
+	plain = strings.Replace(plain, `<span>First engineer</span>`, `<span>First engineer (Verified job)</span><span aria-hidden="true">First engineer<span> </span><span aria-hidden="true"><svg><title>private-icon-title</title></svg></span></span><span aria-hidden="true" style="display:none">private-hidden-title</span>`, 1)
 	decorated := nativeCardRecoveryHTML("112", "Second engineer", "Second employer")
 	decorated = strings.Replace(decorated, `<span>Second engineer</span>`, `<span></span><span aria-hidden="true"><span>Second engineer</span><span><svg><title>private-icon-title</title></svg></span></span>`, 1)
 	hiddenCard := strings.Replace(nativeCardRecoveryHTML("999", "private-hidden-card", "private-hidden-employer"), `role="button"`, `role="button" aria-hidden="true"`, 1)
@@ -238,6 +238,50 @@ func TestSearchRecovery_NativeDecorativeTitlesPreserveVisibleText(t *testing.T) 
 	require.NoError(t, err)
 	for _, hidden := range []string{"private-hidden-title", "private-icon-title", "private-hidden-card", "private-hidden-employer", "private-outside-card"} {
 		require.NotContains(t, state.Value.String(), hidden)
+	}
+
+	warmPlain := nativeCardRecoveryHTML("211", "Fresh engineer", "Fresh employer")
+	warmPlain = strings.Replace(warmPlain, `<span>Fresh engineer</span>`, `<span>Selected, Fresh engineer (Verified job)</span><span aria-hidden="true">Fresh engineer<span> </span><span aria-hidden="true"><svg><title>private-icon-title</title></svg></span></span><span aria-hidden="true" style="display:none">private-hidden-title</span>`, 1)
+	warmDecorated := nativeCardRecoveryHTML("212", "Another engineer", "Another employer")
+	warmDecorated = strings.Replace(warmDecorated, `<span>Another engineer</span>`, `<span></span><span aria-hidden="true"><span>Another engineer</span><span><svg><title>private-icon-title</title></svg></span></span>`, 1)
+	html = nativeCardSearchHTML(warmPlain + warmDecorated)
+	require.NoError(t, page.Navigate(req.ExpectedURL))
+	require.NoError(t, page.Timeout(5*time.Second).WaitLoad())
+	b.cfg.RecoveryModel = nil
+	warm, err := b.recoverSearch(t.Context(), page, req)
+	require.NoError(t, err)
+	require.Len(t, warm.Jobs, 2)
+	require.Equal(t, "Fresh engineer", warm.Jobs[0].Title)
+	require.Equal(t, "Another engineer", warm.Jobs[1].Title)
+	require.Equal(t, 1, warm.Metrics.MethodHits)
+	require.Zero(t, warm.Metrics.Proposals)
+
+	detail := semanticLinkedInDescriptionFixture("")
+	detail = strings.NewReplacer("123", "211", "Engineer", "Fresh engineer", "Acme", "Fresh employer").Replace(detail)
+	html = detail
+	require.NoError(t, page.Navigate(warm.Jobs[0].URL))
+	require.NoError(t, page.Timeout(5*time.Second).WaitLoad())
+	resolved, err := readLinkedInDescription(t.Context(), page, warm.Jobs[0])
+	require.NoError(t, err)
+	require.True(t, resolved.IdentityVerified)
+	require.Equal(t, "Fresh engineer", resolved.Title)
+	require.Equal(t, "Fresh employer", resolved.Company)
+}
+
+func TestNormalizeRecoveredLinkedInTitle_AnchoredPlatformAdornmentsOnly(t *testing.T) {
+	for _, tc := range []struct {
+		raw  string
+		want string
+	}{
+		{"Senior Engineer", "Senior Engineer"},
+		{"Senior Engineer (Verified job)", "Senior Engineer"},
+		{"Selected, Senior Engineer (VERIFIED JOB)", "Senior Engineer"},
+		{" selected,   Senior Engineer   (Verified job)  ", "Senior Engineer"},
+		{"Selected Senior Engineer (Verified job)", "Selected Senior Engineer"},
+		{"Senior (Verified job) Engineer", "Senior (Verified job) Engineer"},
+		{"Senior Engineer (Verified job) contract", "Senior Engineer (Verified job) contract"},
+	} {
+		require.Equal(t, tc.want, normalizeRecoveredLinkedInTitle(tc.raw), tc.raw)
 	}
 }
 
