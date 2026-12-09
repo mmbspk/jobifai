@@ -12,7 +12,13 @@ const jsLinkedInResolve = `(expectedID, click = false, expandDescription = false
  const pathID = u => { const m = u.pathname.match(/^\/jobs\/view\/([^/]+)/); return m ? m[1] : ''; };
  const current = new URL(location.href);
  if(!/(^|\.)linkedin\.com$/i.test(current.hostname) && !['localhost','127.0.0.1','[::1]'].includes(current.hostname)) {out.reason='unexpected_origin';return finish();}
- const currentID = pathID(current);
+ let currentID = pathID(current);
+ // Legacy search/detail panes keep the exact currentJobId in the native
+ // search URL. This URL witness still requires the owned pane checks below.
+ if(!currentID && current.protocol==='https:' && !current.username && !current.password && !current.port && ['linkedin.com','www.linkedin.com'].includes(current.hostname) && /^\/jobs\/search\/?$/.test(current.pathname)) {
+   const ids=current.searchParams.getAll('currentJobId');
+   if(ids.length===1 && /^\d+$/.test(ids[0]))currentID=ids[0];
+ }
  out.observed_id = currentID;
  if (!expectedID || currentID !== expectedID) return finish();
  const displayed = (el, disclosure = false) => {

@@ -118,11 +118,16 @@ function linkedInScopeVisible(el){
  for(let n=el;n;n=n.parentElement||(n.getRootNode&&n.getRootNode().host)){const s=getComputedStyle(n);if(n.hidden||n.inert||n.getAttribute('aria-hidden')==='true'||s.display==='none'||s.visibility==='hidden'||s.visibility==='collapse'||Number(s.opacity)===0)return false;}
  const r=el.getBoundingClientRect();return r.width>2&&r.height>2&&r.right>0&&r.left<innerWidth;
 }
-function linkedInScopeRoute(id,origin,path){
- if(location.protocol!=='https:'||!['linkedin.com','www.linkedin.com'].includes(location.hostname)||location.port)return false;
+function linkedInScopeRouteID(){
+ if(location.protocol!=='https:'||!['linkedin.com','www.linkedin.com'].includes(location.hostname)||location.port)return '';
  const actual=(location.pathname.match(/^\/jobs\/view\/(\d+)(?:\/|$)/)||[])[1]||'';
- const query=new URL(location.href).searchParams.get('currentJobId');
- return actual===id&&(!query||query===id)&&(!origin||location.origin===origin)&&(!path||location.pathname===path);
+ const query=new URL(location.href).searchParams.getAll('currentJobId');
+ if(query.length>1||query.length===1&&!/^\d+$/.test(query[0]))return '';
+ if(actual)return !query.length||query[0]===actual?actual:'';
+ return /^\/jobs\/search\/?$/.test(location.pathname)&&query.length===1?query[0]:'';
+}
+function linkedInScopeRoute(id,origin,path){
+ return linkedInScopeRouteID()===id&&(!origin||location.origin===origin)&&(!path||location.pathname===path);
 }
 function linkedInScopeRoots(){return [...document.querySelectorAll('dialog,[role="dialog"],main,[role="main"]')];}
 function linkedInScopeID(el){
@@ -224,7 +229,7 @@ const jsBeginLinkedInApplyLaunch = `(button,id,title,company,token,resolve)=>{` 
 const jsLinkedInApplyScopeGetter = jsLinkedInApplyScopeHelpers + `
 function verifiedStandaloneLinkedInApplyScope(){
  if(window.__jobifaiLinkedInApplyOwnership)return null;
- const id=(location.pathname.match(/^\/jobs\/view\/(\d+)(?:\/|$)/)||[])[1];if(!id||!linkedInScopeRoute(id))return null;
+ const id=linkedInScopeRouteID();if(!id)return null;
  const dialogs=[...document.querySelectorAll('dialog,[role=dialog]')].filter(linkedInScopeVisible);if(dialogs.length!==1)return null;
  const root=dialogs[0];if(!linkedInScopeHasSubject(root,id)||linkedInScopeForeign(root,id)||linkedInScopeAuth(root)||linkedInScopeUnrelated(root)||!linkedInScopeHasControls(root))return null;
  const headers=[...document.querySelectorAll('[data-job-id],[data-job-detail-id],[data-entity-urn]')].filter(el=>!el.closest('dialog,[role=dialog],aside,nav')&&linkedInScopeID(el)===id&&linkedInScopeVisible(el));

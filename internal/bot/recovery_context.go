@@ -101,7 +101,14 @@ func (b *Bot) recoverCurrentForm(ctx context.Context, page *rod.Page, known []fo
 	preserve := len(preserveNativePrefill) > 0 && preserveNativePrefill[0]
 	preflight, err := probeFormRecovery(ctx, page, known, preserve)
 	if err != nil {
-		return known, err
+		if ctx.Err() != nil || recovery.ErrorCode(err) == recovery.AuthRequired || recovery.ErrorCode(err) == recovery.BudgetExceeded {
+			return known, err
+		}
+		// This supplemental coverage probe must not make an already scanned
+		// legacy form depend on another successful browser evaluation. The
+		// existing fill and dispatch paths retain their ownership checks.
+		b.log.Warn().Str("error", sanitizeErr(err)).Msg("form: control preflight unavailable; continuing with known fields")
+		return known, nil
 	}
 	if !preflight.Unknown {
 		return known, nil
