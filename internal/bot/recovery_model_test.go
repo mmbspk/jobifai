@@ -59,6 +59,18 @@ func TestAutomationRecoveryModel_IndependentCallsPreservePrivateAttribution(t *t
 		require.NotContains(t, payload, private)
 	}
 }
+
+func TestRecoveryEnvelopeDiagnosticKindsDoNotExposeReturnedKeysOrValues(t *testing.T) {
+	unknown, err := json.Marshal(map[string]string{"private-returned-key": "private-returned-value"})
+	require.NoError(t, err)
+	for _, tc := range []struct{ raw, kind string }{{"{", "invalid_json"}, {"[]", "invalid_type"}, {string(unknown), "unknown_field"}, {"{} {}", "invalid_envelope"}} {
+		var plan recovery.Plan
+		err := decodeRecoveryJSON(tc.raw, &plan)
+		require.Error(t, err)
+		require.Equal(t, tc.kind, recoveryEnvelopeErrorKind(err))
+	}
+	require.Contains(t, searchRecoveryProposalSchema, "strict descendant of that same card_ref")
+}
 func serverVerificationPayload(body []byte) bool {
 	var req struct {
 		Messages []struct {

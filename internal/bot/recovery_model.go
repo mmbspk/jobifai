@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"strings"
 
@@ -27,7 +28,7 @@ func (m *automationRecoveryModel) Propose(ctx context.Context, r recovery.Reques
 	if r.Scope.Stage == recovery.Search {
 		schema = searchRecoveryProposalSchema
 	}
-	schema = "Return an envelope with snapshot_id equal to the observed snapshot_id and data containing the following plan object. " + schema
+	schema = "Return an envelope with exactly two top-level keys: snapshot_id equal to snapshot.snapshot_id, and data containing the following plan object. Do not put plan fields, supported, complete, reason, plan, or corrected_plan at the top level. Use the CURRENT snapshot ID, not a previous rejected proposal's ID. " + schema
 	raw, err := m.ask(ctx, r, s, schema, nil)
 	if err != nil {
 		return recovery.Plan{}, err
@@ -38,10 +39,25 @@ func (m *automationRecoveryModel) Propose(ctx context.Context, r recovery.Reques
 		if strings.HasPrefix(strings.TrimSpace(raw), "```") {
 			format = "markdown_fenced"
 		}
-		log.Warn().Str("user_id", r.Scope.UserID).Str("automation_run_id", r.Scope.RunID).Str("platform", r.Scope.Platform).Str("recovery_stage", string(r.Scope.Stage)).Str("response_format", format).Msg("automation: recovery plan envelope invalid")
+		log.Warn().Str("user_id", r.Scope.UserID).Str("automation_run_id", r.Scope.RunID).Str("platform", r.Scope.Platform).Str("recovery_stage", string(r.Scope.Stage)).Str("response_format", format).Str("parser_kind", recoveryEnvelopeErrorKind(err)).Msg("automation: recovery plan envelope invalid")
 		return plan, recoverySchemaFailure(recovery.InvalidPlan, "invalid_recovery_envelope", err)
 	}
 	return plan, nil
+}
+
+func recoveryEnvelopeErrorKind(err error) string {
+	var syntax *json.SyntaxError
+	var valueType *json.UnmarshalTypeError
+	switch {
+	case errors.As(err, &syntax), errors.Is(err, io.ErrUnexpectedEOF), errors.Is(err, io.EOF):
+		return "invalid_json"
+	case errors.As(err, &valueType):
+		return "invalid_type"
+	case strings.HasPrefix(err.Error(), "json: unknown field "):
+		return "unknown_field"
+	default:
+		return "invalid_envelope"
+	}
 }
 func (m *automationRecoveryModel) Verify(ctx context.Context, r recovery.Request, s recovery.Snapshot, p recovery.Plan) error {
 	schema := formRecoveryVerificationSchema
