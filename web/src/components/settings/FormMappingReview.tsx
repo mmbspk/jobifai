@@ -91,7 +91,7 @@ function MappingRow({ item, profile }: { item: Mapping; profile?: ResumeProfile 
         {Object.entries(profileFields).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
       </select>
     </label>
-    {binding ? <p className="text-sm">Current saved answer: {currentAnswer || 'Missing — update your profile or provide a reviewed answer.'}</p> : null}
+    {binding ? <p className="text-sm">Current saved answer: {currentAnswer || 'Missing. Update your profile or provide a reviewed answer.'}</p> : null}
     {!binding ? <label className="block text-sm">Your reviewed answer
       <input aria-label={'Answer for ' + item.field.label} className={inputClassName} value={answer} onChange={e => { setAnswer(e.target.value); setConfirmedAnswer(null) }} maxLength={2000} />
     </label> : null}

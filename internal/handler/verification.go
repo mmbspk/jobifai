@@ -37,7 +37,7 @@ func (h *VerificationHandlers) VerifyEmail(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	if errors.Is(err, auth.ErrTokenExpired) {
-		writeJSON(w, http.StatusGone, map[string]string{"message": "this verification link has expired — please request a new one"})
+		writeJSON(w, http.StatusGone, map[string]string{"message": "this verification link has expired. Please request a new one"})
 		return
 	}
 	if err != nil {
@@ -91,17 +91,17 @@ func (h *VerificationHandlers) sendResendEmail(emailAddr string, snd EmailSender
 
 	user, err := h.svc.Users.ByEmail(emailAddr)
 	if errors.Is(err, auth.ErrUserNotFound) {
-		return nil // silently drop — no enumeration
+		return nil // silently drop. no enumeration
 	}
 	if err != nil {
 		return fmt.Errorf("resend: lookup user: %w", err)
 	}
 	if user.EmailVerified {
-		return nil // already verified — no action needed
+		return nil // already verified. no action needed
 	}
 
 	if err := auth.CanResendVerification(h.svc.DB, user.ID); errors.Is(err, auth.ErrResendTooSoon) {
-		return nil // rate limited — silently drop (caller already got 202)
+		return nil // rate limited. silently drop (caller already got 202)
 	} else if err != nil {
 		return fmt.Errorf("resend: rate limit check: %w", err)
 	}

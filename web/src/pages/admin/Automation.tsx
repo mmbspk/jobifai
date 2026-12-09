@@ -57,7 +57,7 @@ export function AdminAutomationPage() {
           checked={browser.use_chrome_profile ?? true}
           onCheckedChange={v => setBrowser({ ...browser, use_chrome_profile: v })}
         />
-        <SettingsField label="Chrome profile path" sub="Optional — leave empty for the default profile">
+        <SettingsField label="Chrome profile path" sub="Optional. Leave empty for the default profile">
           <input
             value={browser.chrome_profile_path ?? ''}
             onChange={e => setBrowser({ ...browser, chrome_profile_path: e.target.value })}

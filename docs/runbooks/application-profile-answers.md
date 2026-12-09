@@ -20,12 +20,15 @@ semantic runtime learning (#177), and qualification (#178).
 
 ## Confirmed meaning and reuse scope
 
-Choose **Set meaning and reuse scope** beside an encountered question. Keep the
-original form answer and describe the information it establishes. Select this
+Choose **Confirm for future use**, **Edit for future use** or **Add answer** beside
+an encountered question. The normal editor includes the original form answer,
+the information it establishes and the reuse scope. Every draft starts in
+question scope; the user explicitly chooses any broader reuse. Nothing is saved until **Save and confirm for future use**.
+Select this
 question/application, equivalent questions from the employer, or equivalent
 questions across applications. Country, purpose, recipient, timing, units and
-other conditions still apply. Quick confirmation retains the exact question's
-narrow authority; it does not broaden verification permission.
+other conditions still apply. Older API clients that omit meaning retain the
+exact question's narrow authority; that fallback does not broaden permission.
 
 For hiring verification, explicitly choose allow/decline and the methods you mean.
 Government-issued ID, facial/biometric checks, background checks and reference
@@ -94,7 +97,10 @@ work rights elsewhere. Salary periods and currencies are not silently converted.
 Jobifai reads current profile facts and verified mappings first. For unfamiliar
 wording it asks the model to select a supported option or compose an answer,
 checks the cited evidence and independently verifies the result. Supported descriptive
-phrasing may be used and recorded for later confirmation; sensitive declarations,
+phrasing is recorded directly in history without requiring the candidate to
+confirm information already supplied in the profile. These profile-backed
+records are verified derivations, not user attestations or new reusable facts.
+Sensitive declarations,
 eligibility, pay, dates and credentials retain strict supplied-fact guards.
 Unknown required facts defer that application while other eligible jobs continue.
 Optional missing facts may stay blank. Provider/quota/cancellation/browser and
@@ -103,12 +109,18 @@ identity/document failures keep their operational handling.
 Review proposals are durable before provisional input. Exact verified fill text is
 recorded before advancing or submitting. **Needs confirmation** distinguishes
 not-used suggestions, filled answers, confirmed submissions and unknown outcomes.
+Cards show the owned job title, employer and a **View job description** link when
+available. Internal employer scope keys remain matching data, not display names.
 Compatible repeats group into bounded, paginated decisions. Reading the grouped
 notification does not confirm anything; unread and unresolved counts are separate.
 Unchanged repeats do not generate another unread alert. Dismissed unchanged
 questions stay quiet; changed facts or proposals can reopen review. When a form
 requires a shorter replacement answer, the earlier text stays in history as
 replaced and only final text can be marked submitted.
+
+Existing reviews are not bulk confirmed by this policy change. Legacy ambiguous
+observations need current interpretation; missing control metadata needs a fresh
+application scan. Similar topics alone do not establish equivalent facts.
 
 Confirm/edit affects future use. It neither rewrites past answers, starts a bot,
 submits applications nor retries submission_unknown. Updated facts invalidate

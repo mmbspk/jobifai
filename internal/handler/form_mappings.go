@@ -60,7 +60,7 @@ func (h *SettingsHandlers) ConfirmFormMapping(w http.ResponseWriter, r *http.Req
 	if binding == "" {
 		answer := strings.TrimSpace(request.Answer)
 		if answer == "" || len(answer) > 2000 {
-			writeJSON(w, 400, map[string]string{"message": "provide a reviewed answer of 1–2000 characters"})
+			writeJSON(w, 400, map[string]string{"message": "provide a reviewed answer of 1-2000 characters"})
 			return
 		}
 		key := "mapping_" + id

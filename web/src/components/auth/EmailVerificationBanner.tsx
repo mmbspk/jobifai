@@ -19,7 +19,7 @@ export function EmailVerificationBanner() {
       await resendVerification()
       setSent(true)
     } catch (e: unknown) {
-      setError(e instanceof Error ? e.message : 'Could not send — please try again later')
+      setError(e instanceof Error ? e.message : 'Could not send. Please try again later')
     } finally {
       setBusy(false)
     }
@@ -32,7 +32,7 @@ export function EmailVerificationBanner() {
     >
       <MailWarning size={16} className="mt-0.5 shrink-0 text-amber-500" />
       <div className="flex-1">
-        <span>Please verify your email address — check your inbox for a confirmation link.</span>
+        <span>Please verify your email address. Check your inbox for a confirmation link.</span>
         {error && <p className="mt-1 text-xs text-red-600 dark:text-red-400">{error}</p>}
       </div>
       {!sent ? (
@@ -45,7 +45,7 @@ export function EmailVerificationBanner() {
           {busy ? 'Sending…' : 'Resend email'}
         </button>
       ) : (
-        <span className="shrink-0 text-xs font-medium text-amber-700 dark:text-amber-300">Request received — check your inbox shortly.</span>
+        <span className="shrink-0 text-xs font-medium text-amber-700 dark:text-amber-300">Request received. Check your inbox shortly.</span>
       )}
     </div>
   )

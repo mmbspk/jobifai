@@ -8,12 +8,12 @@ export const ADMIN_PERIODS: { value: AdminPeriod; label: string }[] = [
 ]
 
 export function usdFromMicro(micro: number | undefined | null): string {
-  if (micro == null) return '—'
+  if (micro == null) return 'Not available'
   return (micro / 1_000_000).toFixed(4)
 }
 
 export function pct(rate: number | undefined | null): string {
-  if (rate == null || Number.isNaN(rate)) return '—'
+  if (rate == null || Number.isNaN(rate)) return 'Not available'
   return `${(rate * 100).toFixed(1)}%`
 }
 

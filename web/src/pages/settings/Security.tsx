@@ -36,7 +36,7 @@ export function SecuritySettingsPage() {
       setNewPass('')
       setConfirm('')
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Password change failed — please try again')
+      setError(err instanceof Error ? err.message : 'Password change failed. Please try again')
     } finally {
       setBusy(false)
     }

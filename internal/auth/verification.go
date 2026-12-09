@@ -29,7 +29,7 @@ var ErrTokenAlreadyUsed = errors.New("verification token already used")
 
 // ErrResendTooSoon is returned when another verification email was sent within
 // the rate-limit window (resendRateLimitWindow).
-var ErrResendTooSoon = errors.New("verification email was sent recently — please wait before requesting another")
+var ErrResendTooSoon = errors.New("verification email was sent recently. Please wait before requesting another")
 
 // CreateVerificationToken generates a cryptographically secure raw token,
 // stores the SHA-256 hash, and returns the raw token for inclusion in email

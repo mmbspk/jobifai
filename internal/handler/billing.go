@@ -67,7 +67,7 @@ func (h *BillingHandlers) Checkout(w http.ResponseWriter, r *http.Request) {
 	}
 	if quota.BlocksNewSubscriptionCheckout(qrow) {
 		writeJSON(w, http.StatusConflict, map[string]string{
-			"message": "you already have a subscription — use Manage billing in the customer portal to change plans",
+			"message": "you already have a subscription. Use Manage billing in the customer portal to change plans",
 		})
 		return
 	}

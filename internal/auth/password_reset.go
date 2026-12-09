@@ -17,7 +17,7 @@ const passwordResetTokenTTL = 1 * time.Hour
 
 var ErrResetTokenNotFound = errors.New("password reset token not found or expired")
 var ErrResetTokenAlreadyUsed = errors.New("password reset token has already been used")
-var ErrResetRateLimited = errors.New("a reset token was requested recently — please wait before requesting another")
+var ErrResetRateLimited = errors.New("a reset token was requested recently. Please wait before requesting another")
 
 // GeneratePasswordResetToken returns a cryptographically random 32-byte base64url token.
 func GeneratePasswordResetToken() (string, error) {

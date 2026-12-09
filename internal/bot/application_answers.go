@@ -23,7 +23,7 @@ func (m *Manager) SetApplicationAnswers(recorder ApplicationAnswerRecorder) {
 	m.applicationAnswers = recorder
 }
 
-// Eligible phrasing is independently verified, descriptive composition only.
+// Profile-backed phrasing is independently verified, descriptive composition only.
 // Declarations, dates, pay, eligibility and licences require supplied facts and
 // retain the existing strict resolution guards, rather than provisional use.
 func eligibleAnswerReview(snap StepSnapshot, f SnapField, r FieldResolution, profile *domain.ResumeProfile) bool {
@@ -108,6 +108,10 @@ func (b *Bot) prepareAnswerReviews(ctx context.Context, lazy *lazyDocGen, snap S
 		}
 		encounter := reviewEncounterIdentity(lazy, snap, f, profile, candidatePending(r))
 		encounter.ID, encounter.Status, encounter.ProposedAnswer, encounter.Reason, encounter.Source = newAttemptID(), "suggested", r.Value, "Supported phrasing needs your confirmation", string(r.Source)
+		if provisional {
+			encounter.Source = "profile_information"
+			encounter.Reason = "Answered from current profile evidence with independent verification"
+		}
 		if confirmedUse {
 			encounter.Source = "confirmed_information"
 			encounter.Reason = "Answered from current confirmed information within its reuse scope"

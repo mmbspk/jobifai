@@ -22,7 +22,7 @@ test.describe('Generate page', () => {
 
   test('switching to Cover Letter tab shows its description', async ({ page }) => {
     await page.getByRole('button', { name: 'Cover Letter' }).click()
-    await expect(page.getByText('Write a cover letter from your saved profile — add a job posting to tailor it')).toBeVisible()
+    await expect(page.getByText('Write a cover letter from your saved profile. Add a job posting to tailor it')).toBeVisible()
   })
 
   test('switching back to Job Fit tab shows its description', async ({ page }) => {

@@ -79,7 +79,7 @@ export const documentCreationStore = {
     const opts = { signal: session.controller.signal, idempotencyKey: session.pendingKey!.key }
     if (session.state.pdfUrl) URL.revokeObjectURL(session.state.pdfUrl)
     publish(userId, flowId, kind, session, { loading: true, error: undefined, pdfUrl: undefined, versionId: undefined, needsPdfRetry: false, renderFailed: false })
-    const label = [form.company.trim(), form.jobTitle.trim()].filter(Boolean).join(' — ')
+    const label = [form.company.trim(), form.jobTitle.trim()].filter(Boolean).join(': ')
     const body = { title: form.title.trim() || (label ? label + (kind === 'resume' ? ' resume' : ' cover letter') : kind === 'resume' ? 'Resume from profile' : 'Cover letter'), market: form.market, style: form.style, job_title: form.jobTitle.trim(), company: form.company.trim(), job_url: (form.mode === 'improve' || form.mode === 'ai') ? form.jobUrl.trim() : undefined }
     try {
       let versionId: string

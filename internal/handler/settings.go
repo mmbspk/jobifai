@@ -88,7 +88,7 @@ func (h *SettingsHandlers) ResumeSet(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if h.svc.Documents != nil {
-		h.svc.Documents.MarkDefaultsOutdated(userID, "confirmed profile changed — review your default documents", documents.ProfileSnapshotHash(&p), "")
+		h.svc.Documents.MarkDefaultsOutdated(userID, "confirmed profile changed. Review your default documents", documents.ProfileSnapshotHash(&p), "")
 	}
 	okMsg(w, "resume profile saved")
 }
@@ -143,7 +143,7 @@ func (h *SettingsHandlers) ResumeUpload(w http.ResponseWriter, r *http.Request) 
 	// YAML fast path did not match — fall through to LLM extraction.
 	extractor, _ := h.svc.LLMFactory(userID)
 	if extractor == nil {
-		unprocessable(w, "LLM not configured — ask an admin to set the default API key under Admin → Defaults")
+		unprocessable(w, "LLM not configured. Ask an admin to set the default API key under Admin → Defaults")
 		return
 	}
 
@@ -348,7 +348,7 @@ func (h *SettingsHandlers) GeneralSet(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if h.svc.Documents != nil && stored.DefaultResumeMarket != toSave.DefaultResumeMarket {
-		h.svc.Documents.MarkDefaultsOutdated(userID, "default resume market changed — review your default documents", "", toSave.DefaultResumeMarket)
+		h.svc.Documents.MarkDefaultsOutdated(userID, "default resume market changed. Review your default documents", "", toSave.DefaultResumeMarket)
 	}
 	okMsg(w, "general settings saved")
 }

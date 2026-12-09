@@ -172,7 +172,7 @@ export function SearchTargetList({ targets, onChange }: Props) {
         Add location search
       </button>
       <p className="text-[10px] text-[var(--color-text-dim)]">
-        Used by Seek and LinkedIn. Enter any city or region — formatted automatically per platform. Leave empty for nationwide search. Job titles below apply to every location bundle.
+        Used by Seek and LinkedIn. Enter any city or region. Formatted automatically per platform. Leave empty for nationwide search. Job titles below apply to every location bundle.
       </p>
     </div>
   )

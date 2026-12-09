@@ -115,7 +115,7 @@ export function AdminUsersPage() {
       {e2eCount > 0 && (
         <div className="rounded-[var(--radius-lg)] border border-amber-500/30 bg-amber-500/5 px-4 py-3 flex flex-col sm:flex-row sm:items-center gap-3">
           <p className="text-sm text-[var(--color-text-muted)] flex-1">
-            {e2eCount} Playwright test account{e2eCount === 1 ? '' : 's'} (@e2e.test) — usually created when E2E ran against the dev server instead of the isolated test DB.
+            {e2eCount} Playwright test account{e2eCount === 1 ? '' : 's'} (@e2e.test). Usually created when E2E ran against the dev server instead of the isolated test DB.
           </p>
           <Button variant="secondary" loading={pruneE2E.isPending} onClick={() => pruneE2E.mutate()}>
             Remove test accounts
@@ -240,7 +240,7 @@ export function AdminUsersPage() {
                 </SettingsField>
               </SettingsSection>
 
-              <SettingsSection title="LLM overrides" description="Optional — leave blank to inherit deployment defaults.">
+              <SettingsSection title="LLM overrides" description="Optional. Leave blank to inherit deployment defaults.">
                 <SettingsField label="Default model override" layout="column">
                   <input
                     value={overrides.model ?? ''}

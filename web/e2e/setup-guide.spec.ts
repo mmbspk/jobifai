@@ -45,7 +45,7 @@ test.describe('Setup guide', () => {
   test('guide dismisses to a collapsed bar', async ({ page }) => {
     await expect(page.getByText('Prepare before you start automation')).toBeVisible()
     await page.getByRole('button', { name: 'Hide setup guide' }).click()
-    await expect(page.getByText('Setup guide — 0 of 3 required steps done')).toBeVisible()
+    await expect(page.getByText('Setup guide. 0 of 3 required steps done')).toBeVisible()
     // Full guide heading is gone
     await expect(page.getByRole('heading', { name: 'Prepare before you start automation' })).not.toBeVisible()
   })

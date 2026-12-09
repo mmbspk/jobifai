@@ -169,21 +169,21 @@ export function AdminResourceUsagePage() {
                 <td className="px-2 py-1.5 text-xs">{resourceLabel(ev.resource_type)}</td>
                 <td className="px-2 py-1.5 tabular-nums text-xs">{ev.quantity} {ev.unit}</td>
                 <td className="px-2 py-1.5 tabular-nums text-xs">
-                  {ev.duration_ms > 0 ? `${ev.duration_ms} ms` : '—'}
+                  {ev.duration_ms > 0 ? `${ev.duration_ms} ms` : 'Not available'}
                 </td>
                 <td className="px-2 py-1.5 tabular-nums">{ev.credits_burned}</td>
                 <td className="px-2 py-1.5 tabular-nums text-xs">{usdFromMicro(ev.raw_cost_usd_micro)}</td>
                 <td className="px-2 py-1.5 tabular-nums text-xs">{usdFromMicro(ev.loaded_cost_usd_micro)}</td>
                 <td className="px-2 py-1.5">{ev.success ? '✓' : '✗'}</td>
-                <td className="px-2 py-1.5 text-xs">{ev.error_code || '—'}</td>
+                <td className="px-2 py-1.5 text-xs">{ev.error_code || 'Not available'}</td>
                 <td className="px-2 py-1.5 font-mono text-xs max-w-[72px] truncate" title={ev.automation_run_id}>
-                  {ev.automation_run_id?.slice(0, 8) || '—'}
+                  {ev.automation_run_id?.slice(0, 8) || 'Not available'}
                 </td>
                 <td className="px-2 py-1.5 font-mono text-xs max-w-[72px] truncate" title={ev.application_id}>
-                  {ev.application_id?.slice(0, 8) || '—'}
+                  {ev.application_id?.slice(0, 8) || 'Not available'}
                 </td>
                 <td className="px-2 py-1.5 font-mono text-xs max-w-[72px] truncate" title={ev.job_id}>
-                  {ev.job_id?.slice(0, 8) || '—'}
+                  {ev.job_id?.slice(0, 8) || 'Not available'}
                 </td>
               </tr>
             ))}
@@ -209,7 +209,7 @@ export function AdminResourceUsagePage() {
           Previous
         </Button>
         <span className="text-sm text-[var(--color-text-muted)]">
-          {total === 0 ? '0 events' : `${offset + 1}–${Math.min(offset + PAGE_SIZE, total)} of ${total}`}
+          {total === 0 ? '0 events' : `${offset + 1}-${Math.min(offset + PAGE_SIZE, total)} of ${total}`}
         </span>
         <Button
           variant="secondary"

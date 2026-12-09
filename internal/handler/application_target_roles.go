@@ -93,5 +93,5 @@ func (h *BotHandlers) ReviewTargetRoleSet(w http.ResponseWriter, r *http.Request
 		writeJSON(w, 500, map[string]string{"message": "could not save Target Role"})
 		return
 	}
-	okMsg(w, "Target Role saved — prepare documents again")
+	okMsg(w, "Target Role saved. Prepare documents again")
 }

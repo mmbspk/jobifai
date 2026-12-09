@@ -134,7 +134,7 @@ export function AdminAIProviderPage() {
         <MaskedSecretField
           configured={!!secrets?.has_default_api_key}
           label="API key"
-          helper={secrets?.has_default_api_key ? 'A deployment API key is configured.' : 'No default key — tester accounts must supply their own.'}
+          helper={secrets?.has_default_api_key ? 'A deployment API key is configured.' : 'No default key. Tester accounts must supply their own.'}
           onSave={v => adminApi.systemSecrets.setApiKey(v).then(() => qc.invalidateQueries({ queryKey: ['admin-system-secrets'] }))}
           onDelete={() => adminApi.systemSecrets.deleteApiKey().then(() => qc.invalidateQueries({ queryKey: ['admin-system-secrets'] }))}
         />

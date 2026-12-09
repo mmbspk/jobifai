@@ -73,7 +73,7 @@ export function formatScore(score: number): string {
 
 export function relativeTime(iso: string): string {
   const ms = Date.parse(iso)
-  if (Number.isNaN(ms)) return '—'
+  if (Number.isNaN(ms)) return 'Not available'
   const diff = Date.now() - ms
   if (diff < 0) return 'just now'
   const s = Math.floor(diff / 1000)
@@ -93,7 +93,7 @@ export function relativeTime(iso: string): string {
 
 export function formatDate(iso: string): string {
   const ms = Date.parse(iso)
-  if (Number.isNaN(ms)) return iso || '—'
+  if (Number.isNaN(ms)) return iso || 'Not available'
   return new Date(ms).toLocaleString(undefined, {
     year: 'numeric', month: 'short', day: 'numeric',
     hour: '2-digit', minute: '2-digit',
@@ -111,5 +111,5 @@ export function formatPostedDisplay(posted?: string, createdAt?: string): { labe
     return { label: relativeTime(createdTrim), title: formatDate(createdTrim) }
   }
   if (postedTrim) return { label: postedTrim, title: postedTrim }
-  return { label: '—', title: '' }
+  return { label: 'Not available', title: '' }
 }

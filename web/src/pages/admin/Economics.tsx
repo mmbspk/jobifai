@@ -47,7 +47,7 @@ export function AdminEconomicsPage() {
     <div className="space-y-6">
       <PageHeader
         title="Economics"
-        description="Billing-grade usage from the event ledger — AI and resource charges combined (no prompt or resume content)."
+        description="Billing-grade usage from the event ledger. AI and resource charges combined (no prompt or resume content)."
       />
 
       <div className="flex flex-wrap gap-2">
@@ -128,7 +128,7 @@ export function AdminEconomicsPage() {
               <td className="px-4 py-2 tabular-nums">{row.credits_burned}</td>
               <td className="px-4 py-2 tabular-nums">{Math.round(row.avg_latency_ms)} ms</td>
               <td className="px-4 py-2 tabular-nums">
-                {row.error_rate_available && row.error_rate != null ? pct(row.error_rate) : '—'}
+                {row.error_rate_available && row.error_rate != null ? pct(row.error_rate) : 'Not available'}
               </td>
             </tr>
           ))}

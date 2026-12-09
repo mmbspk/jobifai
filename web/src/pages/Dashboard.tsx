@@ -173,7 +173,7 @@ export function Dashboard() {
                     <span className="employer-initial" aria-hidden="true">{(job.company || '?').trim().charAt(0).toUpperCase()}</span>
                     <span><strong>{job.role}</strong><span>{job.company}</span></span>
                   </Link></td>
-                  <td className="match-location">{job.location || '—'}</td>
+                  <td className="match-location">{job.location || 'Not available'}</td>
                   <td><>{job.suitability_score != null ? <ScorePill score={job.suitability_score} compact outOfTen className="workspace-score" /> : <span className="workspace-fit">Unscored</span>}</></td>
                 </tr>
               ))}</tbody>

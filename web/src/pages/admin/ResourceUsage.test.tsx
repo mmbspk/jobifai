@@ -151,7 +151,7 @@ describe('AdminResourceUsagePage', () => {
   it('shows correct event count in pagination', async () => {
     renderPage()
     await waitFor(() => {
-      expect(screen.getByText('1–1 of 1')).toBeInTheDocument()
+      expect(screen.getByText('1-1 of 1')).toBeInTheDocument()
     })
   })
 

@@ -366,14 +366,14 @@ export function Resume() {
   // Do not expose an empty editor before the initial saved profile is hydrated.
   // Existing drafts remain mounted during background refetches.
   if (draftVersion.current === 0 && (profileLoading || (!!data && !loadedProfile))) {
-    return <div className="space-y-6"><PageHeader title="Profile" description="Your experience and contact details — used for scoring, tailoring, and form filling." /><p role="status" className="text-sm text-[var(--color-text-dim)]">Loading your profile…</p></div>
+    return <div className="space-y-6"><PageHeader title="Profile" description="Your experience and contact details. Used for scoring, tailoring, and form filling." /><p role="status" className="text-sm text-[var(--color-text-dim)]">Loading your profile…</p></div>
   }
 
   return (
     <div className="space-y-6">
       <PageHeader
         title="Profile"
-        description="Your experience and contact details — used for scoring, tailoring, and form filling."
+        description="Your experience and contact details. Used for scoring, tailoring, and form filling."
       />
 
       <Tabs.Root value={profileView} onValueChange={changeProfileView}>
@@ -520,7 +520,7 @@ export function Resume() {
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 <Field label="Job Title / Position"><Input value={e.position ?? ''} onChange={v => setExp(i, 'position', v)} /></Field>
                 <Field label="Company / Organisation"><Input value={e.company ?? ''} onChange={v => setExp(i, 'company', v)} /></Field>
-                <Field label="Period"><Input value={e.employment_period ?? ''} onChange={v => setExp(i, 'employment_period', v)} placeholder="Jan 2022 – Present" /></Field>
+                <Field label="Period"><Input value={e.employment_period ?? ''} onChange={v => setExp(i, 'employment_period', v)} placeholder="Jan 2022 to Present" /></Field>
                 <Field label="Location"><Input value={e.location ?? ''} onChange={v => setExp(i, 'location', v)} /></Field>
               </div>
               <Field label="Key Responsibilities (one per line)">
@@ -633,7 +633,7 @@ export function Resume() {
               <CardHeader index={i} label="Grant" onRemove={() => removeGrant(i)} />
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 <Field label="Funder / Body"><Input value={g.funder ?? ''} onChange={v => setGrant(i, 'funder', v)} /></Field>
-                <Field label="Year / Period"><Input value={g.year ?? ''} onChange={v => setGrant(i, 'year', v)} placeholder="e.g. 2023 or 2021–2025" /></Field>
+                <Field label="Year / Period"><Input value={g.year ?? ''} onChange={v => setGrant(i, 'year', v)} placeholder="e.g. 2023 or 2021-2025" /></Field>
                 <Field label="Project Title"><Input value={g.project ?? ''} onChange={v => setGrant(i, 'project', v)} /></Field>
                 <Field label="Amount (optional)"><Input value={g.amount ?? ''} onChange={v => setGrant(i, 'amount', v)} placeholder="e.g. AUD 50,000" /></Field>
               </div>

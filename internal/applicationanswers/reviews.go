@@ -68,6 +68,19 @@ func (s *Service) RecordEncounter(ctx context.Context, userID string, e domain.A
 			return err
 		}
 		confirmedUse := e.Source == "confirmed_information"
+		profileUse := e.Source == "profile_information"
+		if profileUse {
+			if e.Status != "suggested" || e.ProposedAnswer == "" || len(e.Evidence) == 0 {
+				return invalidInput("profile-backed use requires an answer and verified evidence")
+			}
+			p, _, err := s.readFacts(ctx, tx, userID)
+			if err != nil {
+				return err
+			}
+			if ProfileRevision(&p) != e.ProfileRevision {
+				return ErrConflict
+			}
+		}
 		if confirmedUse {
 			if e.ProposedAnswer == "" || e.ConfirmedRevision == "" {
 				return invalidInput("confirmed use requires current confirmed evidence")
@@ -118,6 +131,14 @@ func (s *Service) RecordEncounter(ctx context.Context, userID string, e domain.A
 		}
 		if confirmedUse {
 			if _, err := tx.ExecContext(ctx, `UPDATE application_answer_reviews SET lifecycle='resolved',confirmed_answer=?,resolved_at=CURRENT_TIMESTAMP WHERE id=? AND user_id=?`, e.ProposedAnswer, reviewID, userID); err != nil {
+				return err
+			}
+			notify = false
+		}
+		if profileUse {
+			// This is an audit of a verified derivation, not a user attestation.
+			// Never create a confirmed fact or promote its original wording.
+			if _, err := tx.ExecContext(ctx, `UPDATE application_answer_reviews SET lifecycle='resolved',resolved_at=CURRENT_TIMESTAMP WHERE id=? AND user_id=?`, reviewID, userID); err != nil {
 				return err
 			}
 			notify = false
@@ -185,12 +206,17 @@ func (s *Service) MarkFilled(ctx context.Context, userID, encounterID, answer st
 
 const reviewSelect = `SELECT r.id,r.question,CASE WHEN e.use_status IN ('filled','replaced') THEN 'used' WHEN e.proposed_answer='' THEN 'required' ELSE 'suggested' END,r.revision,r.profile_revision,r.topic_id,r.country,r.employer,r.platform,r.lifecycle,r.created_at,r.updated_at,
  (SELECT COUNT(*) FROM application_answer_encounters WHERE review_id=r.id AND user_id=r.user_id),
- COALESCE(e.proposed_answer,''),COALESCE(e.answer_used,''),COALESCE(e.evidence_json,'[]'),COALESCE(e.reason,''),COALESCE(e.source,''),COALESCE(e.job_title,''),COALESCE(e.job_id,''),
+ COALESCE(e.proposed_answer,''),COALESCE(e.answer_used,''),COALESCE(e.evidence_json,'[]'),COALESCE(e.reason,''),COALESCE(e.source,''),COALESCE(NULLIF(e.job_title,''),NULLIF(a.role,''),NULLIF(ja.role,''),NULLIF(js.role,''),NULLIF(jp.role,''),jq.role,''),COALESCE(e.job_id,''),
+ COALESCE(NULLIF(ja.link,''),NULLIF(js.link,''),NULLIF(jp.link,''),NULLIF(jq.link,''),a.url,''),COALESCE(NULLIF(a.company,''),NULLIF(ja.company,''),NULLIF(js.company,''),NULLIF(jp.company,''),jq.company,''),
  CASE WHEN e.use_status='filled' AND a.outcome='submitted_confirmed' THEN 'submitted' WHEN e.use_status='filled' AND a.outcome='submission_unknown' THEN 'submission_unknown' ELSE COALESCE(e.use_status,'not_used') END,
  COALESCE(NULLIF(e.field_schema_json,''),m.field_conditions_json,''),r.context_key,r.confirmed_answer
  FROM application_answer_reviews r
  LEFT JOIN application_answer_encounters e ON e.id=(SELECT id FROM application_answer_encounters WHERE review_id=r.id AND user_id=r.user_id ORDER BY seq DESC LIMIT 1)
  LEFT JOIN apply_attempts a ON a.id=e.attempt_id AND a.user_id=r.user_id
+ LEFT JOIN jobs_applied ja ON ja.user_id=r.user_id AND ja.id=e.job_id
+ LEFT JOIN jobs_skipped js ON js.user_id=r.user_id AND js.id=e.job_id
+ LEFT JOIN jobs_pending_review jp ON jp.user_id=r.user_id AND jp.job_id=e.job_id
+ LEFT JOIN jobs_approved_queue jq ON jq.user_id=r.user_id AND jq.job_id=e.job_id
  LEFT JOIN form_field_mappings m ON m.id=e.mapping_id AND m.user_id=e.user_id AND m.schema_version=4 `
 
 type scanner interface{ Scan(...any) error }
@@ -198,7 +224,7 @@ type scanner interface{ Scan(...any) error }
 func scanReview(row scanner) (domain.ApplicationAnswerReview, error) {
 	var r domain.ApplicationAnswerReview
 	var evidence, schema, originalContext string
-	err := row.Scan(&r.ID, &r.Question, &r.Status, &r.Revision, &r.ProfileRevision, &r.TopicID, &r.Country, &r.Employer, &r.Platform, &r.Lifecycle, &r.CreatedAt, &r.UpdatedAt, &r.OccurrenceCount, &r.SuggestedAnswer, &r.AnswerUsed, &evidence, &r.Reason, &r.Source, &r.JobTitle, &r.JobID, &r.UseStatus, &schema, &originalContext, &r.ConfirmedAnswer)
+	err := row.Scan(&r.ID, &r.Question, &r.Status, &r.Revision, &r.ProfileRevision, &r.TopicID, &r.Country, &r.Employer, &r.Platform, &r.Lifecycle, &r.CreatedAt, &r.UpdatedAt, &r.OccurrenceCount, &r.SuggestedAnswer, &r.AnswerUsed, &evidence, &r.Reason, &r.Source, &r.JobTitle, &r.JobID, &r.JobURL, &r.JobCompany, &r.UseStatus, &schema, &originalContext, &r.ConfirmedAnswer)
 	if err == nil {
 		err = json.Unmarshal([]byte(evidence), &r.Evidence)
 		if err == nil {

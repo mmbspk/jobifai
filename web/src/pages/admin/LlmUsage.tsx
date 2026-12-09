@@ -127,7 +127,7 @@ export function AdminLlmUsagePage() {
     <div className="space-y-6">
       <PageHeader
         title="AI usage"
-        description="LLM call ledger — filters and aggregates only; no prompts or resume content."
+        description="LLM call ledger. Filters and aggregates only; no prompts or resume content."
       />
 
       <div className="flex flex-wrap gap-2">
@@ -291,7 +291,7 @@ export function AdminLlmUsagePage() {
                 <td className="px-2 py-1.5 font-mono text-xs">{ev.task}</td>
                 <td className="px-2 py-1.5 text-xs">{ev.requested_model}</td>
                 <td className="px-2 py-1.5 text-xs">{ev.actual_model}</td>
-                <td className="px-2 py-1.5">{ev.actual_model_verified ? '✓' : '—'}</td>
+                <td className="px-2 py-1.5">{ev.actual_model_verified ? '✓' : 'Not available'}</td>
                 <td className="px-2 py-1.5 tabular-nums text-xs">
                   {ev.input_tokens}/{ev.output_tokens}
                   {ev.cache_read_tokens > 0 ? ` (+${ev.cache_read_tokens}c)` : ''}
@@ -300,9 +300,9 @@ export function AdminLlmUsagePage() {
                 <td className="px-2 py-1.5 tabular-nums">{ev.credits_burned}</td>
                 <td className="px-2 py-1.5 tabular-nums">{ev.latency_ms}</td>
                 <td className="px-2 py-1.5">{ev.success ? '✓' : '✗'}</td>
-                <td className="px-2 py-1.5 text-xs">{ev.error_code || '—'}</td>
+                <td className="px-2 py-1.5 text-xs">{ev.error_code || 'Not available'}</td>
                 <td className="px-2 py-1.5 font-mono text-xs max-w-[72px] truncate" title={ev.job_id}>
-                  {ev.job_id?.slice(0, 8) ?? '—'}
+                  {ev.job_id?.slice(0, 8) ?? 'Not available'}
                 </td>
               </tr>
             ))}
@@ -330,7 +330,7 @@ export function AdminLlmUsagePage() {
               </div>
               <div>
                 <dt className="text-[var(--color-text-muted)]">Automation run</dt>
-                <dd className="font-mono break-all">{detailEvent.automation_run_id || '—'}</dd>
+                <dd className="font-mono break-all">{detailEvent.automation_run_id || 'Not available'}</dd>
               </div>
               <div>
                 <dt className="text-[var(--color-text-muted)]">Event ID</dt>
@@ -354,7 +354,7 @@ export function AdminLlmUsagePage() {
           Previous
         </Button>
         <span className="text-sm text-[var(--color-text-muted)]">
-          {offset + 1}–{Math.min(offset + 50, total)} of {total}
+          {offset + 1}-{Math.min(offset + 50, total)} of {total}
         </span>
         <Button
           variant="secondary"

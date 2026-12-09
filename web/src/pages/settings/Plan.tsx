@@ -69,8 +69,8 @@ export function PlanPage() {
 
     setSyncMessage(
       topup === 'success'
-        ? 'Top-up received — updating your credit balance…'
-        : 'Subscription updated — syncing your plan and credits…',
+        ? 'Top-up received. Updating your credit balance…'
+        : 'Subscription updated. Syncing your plan and credits…',
     )
     navigate('/settings/plan', { replace: true })
 
@@ -191,7 +191,7 @@ export function PlanPage() {
 
       <SettingsSection
         title="Usage this period"
-        description={isTrial ? 'Trial ends when you use all credits or reach the time limit — whichever comes first.' : 'Unused monthly credits do not roll over.'}
+        description={isTrial ? 'Trial ends when you use all credits or reach the time limit. Whichever comes first.' : 'Unused monthly credits do not roll over.'}
       >
         <CreditProgress label={isTrial ? 'Trial credits' : 'Monthly credits'} used={used} total={allowance || 1} />
         {data.grace_session_active && (

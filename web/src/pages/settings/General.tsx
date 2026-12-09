@@ -258,21 +258,21 @@ export function GeneralSettingsPage() {
         <Field label="Job Read Time (s)" sub="Min / Max seconds to read a job before applying">
           <div className="flex items-center gap-2">
             <NumInput value={hbCfg.job_read_time_min ?? 10} onChange={v => hb('job_read_time_min', v)} min={1} />
-            <span className="text-[var(--color-text-dim)] text-xs">–</span>
+            <span className="text-[var(--color-text-dim)] text-xs">-</span>
             <NumInput value={hbCfg.job_read_time_max ?? 30} onChange={v => hb('job_read_time_max', v)} min={1} />
           </div>
         </Field>
         <Field label="Pause Between Jobs (s)">
           <div className="flex items-center gap-2">
             <NumInput value={hbCfg.pause_between_jobs_min ?? 5} onChange={v => hb('pause_between_jobs_min', v)} min={0} />
-            <span className="text-[var(--color-text-dim)] text-xs">–</span>
+            <span className="text-[var(--color-text-dim)] text-xs">-</span>
             <NumInput value={hbCfg.pause_between_jobs_max ?? 15} onChange={v => hb('pause_between_jobs_max', v)} min={0} />
           </div>
         </Field>
         <Field label="Business Hours" sub="Restrict to these hours (0 = disabled)">
           <div className="flex items-center gap-2">
             <NumInput value={hbCfg.business_hours_start ?? 0} onChange={v => hb('business_hours_start', v)} min={0} max={23} />
-            <span className="text-[var(--color-text-dim)] text-xs">–</span>
+            <span className="text-[var(--color-text-dim)] text-xs">-</span>
             <NumInput value={hbCfg.business_hours_end ?? 0} onChange={v => hb('business_hours_end', v)} min={0} max={23} />
           </div>
         </Field>

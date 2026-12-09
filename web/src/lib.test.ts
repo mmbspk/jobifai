@@ -70,8 +70,8 @@ describe('formatPostedDisplay', () => {
 })
 
 describe('relativeTime', () => {
-  test('invalid input returns em dash', () => {
-    expect(relativeTime('3 days ago')).toBe('—')
+  test('invalid input returns readable missing-value copy', () => {
+    expect(relativeTime('3 days ago')).toBe('Not available')
   })
   test('just now for less than 60s ago', () => {
     const iso = new Date(Date.now() - 10_000).toISOString()

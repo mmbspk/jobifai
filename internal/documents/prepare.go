@@ -54,7 +54,7 @@ func (s *Service) MaterializeApplicationDocs(
 		out.Pack = PackFromPrepared(out.HoldReason, res.Resume, res.Cover, "", "")
 		return out, nil
 	}
-	docTitle := strings.TrimSpace(company + " — " + title)
+	docTitle := strings.TrimSpace(company + ": " + title)
 	rc.JobContext = JobContext{JobTitle: title, Company: company, JobID: jobID}
 
 	if err := s.materializeResume(ctx, userID, jobID, docTitle, jobDesc, rc, baseProfile, &res, &out, deps); err != nil {
