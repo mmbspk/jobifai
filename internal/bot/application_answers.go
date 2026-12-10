@@ -114,8 +114,12 @@ func (b *Bot) prepareAnswerReviews(ctx context.Context, lazy *lazyDocGen, snap S
 			continue
 		}
 		provisional := eligibleAnswerReview(snap, f, r, profile)
+		// Answers rendered from owned facts and a shared meaning are recorded
+		// with their evidence, so every use is visible in history and traceable
+		// to the catalog entry that interpreted the question.
+		factUse := r.Source == SourceFact && !r.Pending && r.Action == ActionFill && len(r.factEvidence) > 0
 		confirmedUse := confirmedResolutionUsed(profile, snap, f, r)
-		if !candidatePending(r) && !provisional && !confirmedUse && !r.optionalGap {
+		if !candidatePending(r) && !provisional && !factUse && !confirmedUse && !r.optionalGap {
 			continue
 		}
 		if b.cfg.ApplicationAnswers == nil {
@@ -126,6 +130,11 @@ func (b *Bot) prepareAnswerReviews(ctx context.Context, lazy *lazyDocGen, snap S
 		if provisional {
 			encounter.Source = "profile_information"
 			encounter.Reason = "Answered from current profile evidence with independent verification"
+		}
+		if factUse {
+			encounter.Source = "profile_information"
+			encounter.Reason = "Answered from your current profile information using a shared question meaning"
+			encounter.Evidence = append(encounter.Evidence, r.factEvidence...)
 		}
 		if confirmedUse {
 			encounter.Source = "confirmed_information"
@@ -186,7 +195,7 @@ func (b *Bot) prepareAnswerReviews(ctx context.Context, lazy *lazyDocGen, snap S
 			}
 			return nil, recovery.Fail(recovery.PersistenceFailed, fmt.Errorf("persist answer review: %w", err))
 		}
-		if provisional || confirmedUse {
+		if provisional || factUse || confirmedUse {
 			ids[r.Ref] = encounter.ID
 		}
 	}
@@ -390,7 +399,7 @@ func (b *Bot) prepareLegacyAnswers(ctx context.Context, lazy *lazyDocGen, fields
 	if prefErr != nil {
 		return prefErr
 	}
-	si := StepInterpreter{LLM: boundFormLLM(b.cfg.AdaptiveLLM), Mapping: b.cfg.AdaptiveMapping, KnownMissing: b.knownMissingChecker(lazy), Preferences: preferences, DocumentText: b.applicationDocumentTextResolver(lazy)}
+	si := StepInterpreter{LLM: boundFormLLM(b.cfg.AdaptiveLLM), Mapping: b.cfg.AdaptiveMapping, KnownMissing: b.knownMissingChecker(lazy), Preferences: preferences, DocumentText: b.applicationDocumentTextResolver(lazy), Knowledge: b.cfg.Knowledge, KnowledgeUser: b.cfg.UserID}
 	// The same questions returning after optional fields were left blank means
 	// the step did not advance; markup cannot prove they were optional.
 	stepSig := snap.SemanticSignature()

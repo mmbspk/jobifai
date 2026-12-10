@@ -7,24 +7,27 @@ import (
 	"strings"
 	"time"
 
+	"github.com/user/jobifai/internal/answerkit"
 	"github.com/user/jobifai/internal/domain"
 )
 
 type groundedVerificationCandidate struct {
-	Ref        string            `json:"ref"`
-	Field      SnapField         `json:"question"`
-	IntentType FieldIntentType   `json:"intent_type"`
-	BindingKey string            `json:"binding_key,omitempty"`
-	Answer     string            `json:"answer"`
-	Evidence   []ProfileEvidence `json:"evidence"`
+	Ref         string                 `json:"ref"`
+	Field       SnapField              `json:"question"`
+	IntentType  FieldIntentType        `json:"intent_type"`
+	BindingKey  string                 `json:"binding_key,omitempty"`
+	Answer      string                 `json:"answer"`
+	Evidence    []ProfileEvidence      `json:"evidence"`
+	Requirement *answerkit.Requirement `json:"requirement,omitempty"`
 }
 
 type groundedVerificationVerdict struct {
-	Ref             string `json:"ref"`
-	Supported       bool   `json:"supported"`
-	AnswersQuestion bool   `json:"answers_question"`
-	MissingFact     *bool  `json:"missing_fact"`
-	Reason          string `json:"reason,omitempty"`
+	Ref                string `json:"ref"`
+	Supported          bool   `json:"supported"`
+	AnswersQuestion    bool   `json:"answers_question"`
+	MissingFact        *bool  `json:"missing_fact"`
+	RequirementMatches *bool  `json:"requirement_matches,omitempty"`
+	Reason             string `json:"reason,omitempty"`
 }
 
 func bindingEvidence(profile *domain.ResumeProfile, binding string) []ProfileEvidence {
@@ -104,7 +107,15 @@ func prepareGroundedCandidateWithReason(profile *domain.ResumeProfile, snap Step
 		return groundedVerificationCandidate{}, reason
 	}
 	field.BrowserField, field.ControlID, field.OptionValues = nil, "", nil
-	return groundedVerificationCandidate{Ref: proposal.Ref, Field: field, IntentType: proposal.IntentType, BindingKey: proposal.BindingKey, Answer: value, Evidence: proposal.Evidence}, ""
+	var requirement *answerkit.Requirement
+	// Only dictionary concepts are offered for learning; anything else is
+	// ignored rather than rejected, so it never blocks the answer itself.
+	if proposal.Requirement != nil && answerkit.KnownConcept(proposal.Requirement.Concept, proposal.Requirement.Kind) {
+		meaning := *proposal.Requirement
+		meaning.Scope = answerkit.Scope{}
+		requirement = &meaning
+	}
+	return groundedVerificationCandidate{Ref: proposal.Ref, Field: field, IntentType: proposal.IntentType, BindingKey: proposal.BindingKey, Answer: value, Evidence: proposal.Evidence, Requirement: requirement}, ""
 }
 
 func normalizeGroundedProposal(profile *domain.ResumeProfile, snap StepSnapshot, proposal *LLMFieldProposal) string {
@@ -261,6 +272,10 @@ func (a *LLMFormInterpreter) verifyGroundedProposalsWithDiagnostics(ctx context.
 			if proposals[i].Ref == candidate.Ref {
 				field, _ := snap.FieldByRef(candidate.Ref)
 				proposals[i].grounded = newGroundedProof(profile, snap, field, proposals[i], candidate.Answer)
+				proposals[i].requirementVerified = candidate.Requirement != nil && verdict.RequirementMatches != nil && *verdict.RequirementMatches
+				if proposals[i].requirementVerified {
+					proposals[i].Requirement = candidate.Requirement
+				}
 			}
 		}
 	}
@@ -300,6 +315,7 @@ Server-loaded confirmed_answers contain the original question/control/answer and
 Checkbox answers may contain multiple CSV option labels. Every selected option must be independently supported by the quoted current facts, and the entire selection must answer the actual question. A supported first option cannot approve additional unsupported selections.
 For skill, tool or field experience established by dated roles or projects, calculate completed years using the current date for Present and do not double-count overlap. Reject arbitrary undercounts as well as unsupported overcounts. In reason, identify the incorrect calculation or qualifier and which current facts establish the correct answer; if genuinely absent, identify the missing required fact. A diagnosis is feedback for a new proposal, never authority to approve an answer.
 Calling-code choices may normalize the explicit phone number using its declared contact country for national numbers. An international number determines its own phone region; residence cannot override it. Preserve country distinctions for shared calling codes, such as the United States and Canada sharing +1.
+When an answer includes "requirement", also return "requirement_matches": true only when its concept and qualifiers exactly describe what this question asks, including country (or "@job.country" when the vacancy decides it), current versus future timing, currency, pay period, base versus total pay and the specific skill or credential. Otherwise return false. This judges the question's meaning, never the candidate's answer.
 For fixed education-subject or skill categories, judge semantic category membership rather than identical wording. An available broader category that includes the explicitly declared subject is supported and does not claim every specialization named by that category. Accept synonymous qualification names and standard abbreviations; reject incompatible disciplines or additional qualifications. This category rule does not relax numeric bounds, salary ranges/units, legal eligibility, sponsorship or consent.
 Return only a valid JSON array. A proposal's confidence or claimed approval has no authority.
 

@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/user/jobifai/internal/answerkit"
 	"github.com/user/jobifai/internal/domain"
 )
 
@@ -131,6 +132,11 @@ type FieldResolution struct {
 	// optionalGap marks an optional question left blank that should be saved
 	// as a non-blocking observation for later answering.
 	optionalGap bool
+	// learned is an independently verified question meaning for the catalog.
+	learned *answerkit.Requirement
+	// factEvidence quotes the owned facts and names the shared meaning used
+	// by a SourceFact answer, for the answer history.
+	factEvidence []string
 }
 
 // StepInterpretation is the result of interpreting all fields in a snapshot step.
@@ -144,14 +150,18 @@ type StepInterpretation struct {
 
 // LLMFieldProposal is one field's proposal from the LLM batch response.
 type LLMFieldProposal struct {
-	Ref                  string            `json:"ref"`
-	Action               string            `json:"action"` // "fill" | "upload" | "skip"
-	Value                string            `json:"value"`
-	IntentType           FieldIntentType   `json:"intent_type"` // "profile" | "llm"
-	BindingKey           string            `json:"binding_key"` // non-empty when intent_type="profile"
-	Evidence             []ProfileEvidence `json:"evidence,omitempty"`
+	Ref        string            `json:"ref"`
+	Action     string            `json:"action"` // "fill" | "upload" | "skip"
+	Value      string            `json:"value"`
+	IntentType FieldIntentType   `json:"intent_type"` // "profile" | "llm"
+	BindingKey string            `json:"binding_key"` // non-empty when intent_type="profile"
+	Evidence   []ProfileEvidence `json:"evidence,omitempty"`
+	// Requirement is the model's statement of what the question asks. It is
+	// learned into the shared catalog only after independent verification.
+	Requirement          *answerkit.Requirement `json:"requirement,omitempty"`
 	grounded             *groundedAnswerProof
 	verificationRequired bool
+	requirementVerified  bool
 }
 
 // StepInterpreterLLM is the LLM call contract for the interpreter.
@@ -187,6 +197,10 @@ type StepInterpreter struct {
 	// required field needs one. Set after a step failed to advance with
 	// optional fields left blank, because markup cannot prove optionality.
 	AnswerOptional bool
+	// Knowledge resolves catalogued question meanings from owned facts before
+	// mapping lookup or a model request. Nil keeps the existing pipeline.
+	Knowledge     AnswerKnowledge
+	KnowledgeUser string
 }
 
 // InterpretStep resolves all fields in snap against profile.
@@ -301,6 +315,15 @@ func (si *StepInterpreter) InterpretStep(ctx context.Context, snap StepSnapshot,
 				// before requiring a missing profile fact.
 				missingLocal = &res
 			} else {
+				result.Fields = append(result.Fields, res)
+				continue
+			}
+		}
+
+		if si.Knowledge != nil && !manualDeclaration(f) {
+			if res, ok := si.Knowledge.Resolve(ctx, si.KnowledgeUser, snap, f); ok && groundedResolutionCompatible(f, "", res.Value) &&
+				((f.Type != SnapTypeRadio && f.Type != SnapTypeSelect) || containsOptionIgnoreCase(f.Options, res.Value)) {
+				res.Ref = f.Ref
 				result.Fields = append(result.Fields, res)
 				continue
 			}
@@ -441,6 +464,13 @@ func (si *StepInterpreter) InterpretStep(ctx context.Context, snap StepSnapshot,
 				}
 			}
 			result.Fields = append(result.Fields, llmResolutions...)
+			if si.Knowledge != nil {
+				for _, r := range llmResolutions {
+					if field, ok := snap.FieldByRef(r.Ref); ok && r.learned != nil && !r.Pending && r.Provenance == ProvenanceVerifiedByModel {
+						si.Knowledge.Learn(ctx, si.KnowledgeUser, profile, field, *r.learned)
+					}
+				}
+			}
 			result.LLMUsed = true
 		}
 	}
@@ -781,8 +811,13 @@ func validateLLMProposals(proposals []LLMFieldProposal, toLLM []string, snap Ste
 		}
 
 		provenance := ProvenancePending
+		var learned *answerkit.Requirement
 		if verified {
 			provenance = ProvenanceVerifiedByModel
+			if p.requirementVerified && p.Requirement != nil {
+				meaning := *p.Requirement
+				learned = &meaning
+			}
 		}
 		out = append(out, FieldResolution{
 			Ref:        ref,
@@ -793,6 +828,7 @@ func validateLLMProposals(proposals []LLMFieldProposal, toLLM []string, snap Ste
 			BindingKey: bindingKey,
 			Provenance: provenance,
 			grounded:   p.grounded,
+			learned:    learned,
 		})
 	}
 	return out

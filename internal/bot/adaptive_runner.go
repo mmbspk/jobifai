@@ -164,11 +164,13 @@ func (b *Bot) adaptiveEasyApply(ctx context.Context, page *rod.Page, lazy *lazyD
 		return prefErr
 	}
 	si := &StepInterpreter{
-		DocumentText: b.applicationDocumentTextResolver(lazy),
-		KnownMissing: b.knownMissingChecker(lazy),
-		Preferences:  preferences,
-		LLM:          boundFormLLM(b.cfg.AdaptiveLLM),
-		Mapping:      b.cfg.AdaptiveMapping,
+		DocumentText:  b.applicationDocumentTextResolver(lazy),
+		KnownMissing:  b.knownMissingChecker(lazy),
+		Preferences:   preferences,
+		LLM:           boundFormLLM(b.cfg.AdaptiveLLM),
+		Mapping:       b.cfg.AdaptiveMapping,
+		Knowledge:     b.cfg.Knowledge,
+		KnowledgeUser: b.cfg.UserID,
 	}
 	guard := &SubmitGuard{
 		DB:        b.cfg.DB,
@@ -870,10 +872,12 @@ func (b *Bot) adaptiveSeekApply(ctx context.Context, page *rod.Page, lazy *lazyD
 		return prefErr
 	}
 	si := &StepInterpreter{
-		KnownMissing: b.knownMissingChecker(lazy),
-		Preferences:  preferences,
-		LLM:          boundFormLLM(b.cfg.AdaptiveLLM),
-		Mapping:      b.cfg.AdaptiveMapping,
+		KnownMissing:  b.knownMissingChecker(lazy),
+		Preferences:   preferences,
+		LLM:           boundFormLLM(b.cfg.AdaptiveLLM),
+		Mapping:       b.cfg.AdaptiveMapping,
+		Knowledge:     b.cfg.Knowledge,
+		KnowledgeUser: b.cfg.UserID,
 	}
 	guard := &SubmitGuard{
 		DB:        b.cfg.DB,

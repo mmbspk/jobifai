@@ -1,0 +1,184 @@
+package bot
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strconv"
+	"strings"
+
+	"github.com/rs/zerolog/log"
+	"github.com/user/jobifai/internal/answerkit"
+	"github.com/user/jobifai/internal/domain"
+	"github.com/user/jobifai/internal/facts"
+	"github.com/user/jobifai/internal/knowledge"
+	"github.com/user/jobifai/internal/questions"
+)
+
+// SourceFact: rendered deterministically from an owned fact and a verified,
+// shared question meaning. It is never written to the mapping cache.
+const SourceFact ResolutionSource = "fact"
+
+// AnswerKnowledge connects the interpreter to site-neutral question meanings
+// and private candidate facts. Any failure falls back to the existing path.
+type AnswerKnowledge interface {
+	Resolve(ctx context.Context, user string, snap StepSnapshot, f SnapField) (FieldResolution, bool)
+	Learn(ctx context.Context, user string, profile *domain.ResumeProfile, f SnapField, req answerkit.Requirement)
+}
+
+type knowledgeBase struct {
+	base *knowledge.Base
+}
+
+func newAnswerKnowledge(f *facts.Store, q *questions.Store) AnswerKnowledge {
+	base := knowledge.New(f, q)
+	if base == nil {
+		return nil
+	}
+	return &knowledgeBase{base: base}
+}
+
+func questionShape(f SnapField) (questions.Shape, bool) {
+	kind, ok := knowledge.KindFor(string(f.Type), f.InputType)
+	if !ok || f.Truncated {
+		return questions.Shape{}, false
+	}
+	return questions.Shape{Text: f.Label, Help: f.HelpText, Kind: kind, Options: append([]string(nil), f.Options...)}, true
+}
+
+func parseBound(s string) *float64 {
+	if strings.TrimSpace(s) == "" {
+		return nil
+	}
+	v, err := strconv.ParseFloat(strings.TrimSpace(s), 64)
+	if err != nil {
+		return nil
+	}
+	return &v
+}
+
+// ControlSpecFor builds a neutral control from captured constraints. Option
+// IDs are positions in the current option list, mapped back after rendering.
+func ControlSpecFor(kind answerkit.ControlKind, required bool, validation string, maxChars int, minValue, maxValue, step, pattern string, options []string) answerkit.ControlSpec {
+	spec := answerkit.ControlSpec{Kind: kind, Required: required, Validation: validation, MaxChars: maxChars, Minimum: parseBound(minValue), Maximum: parseBound(maxValue), Step: parseBound(step), Pattern: pattern}
+	for i, label := range options {
+		spec.Options = append(spec.Options, answerkit.Option{ID: strconv.Itoa(i), Label: label})
+	}
+	return spec
+}
+
+// SelectedLabels converts rendered option IDs back to the current labels in
+// the executor's comma-separated form. Labels containing commas are refused.
+func SelectedLabels(result answerkit.Result, options []string) (string, bool) {
+	if len(result.Selected) == 0 {
+		return result.Text, strings.TrimSpace(result.Text) != ""
+	}
+	labels := make([]string, 0, len(result.Selected))
+	for _, id := range result.Selected {
+		i, err := strconv.Atoi(id)
+		if err != nil || i < 0 || i >= len(options) || strings.Contains(options[i], ",") {
+			return "", false
+		}
+		labels = append(labels, options[i])
+	}
+	return strings.Join(labels, ","), true
+}
+
+func (k *knowledgeBase) Resolve(ctx context.Context, user string, snap StepSnapshot, f SnapField) (FieldResolution, bool) {
+	if user == "" || f.Filled || f.ValidationErr != "" || manualDeclaration(f) || writtenResponseField(f) {
+		return FieldResolution{}, false
+	}
+	shape, ok := questionShape(f)
+	if !ok {
+		return FieldResolution{}, false
+	}
+	q := knowledge.Question{
+		Shape:   shape,
+		Spec:    ControlSpecFor(shape.Kind, f.Required, f.ValidationErr, f.MaxChars, f.MinValue, f.MaxValue, f.StepValue, f.Pattern, f.Options),
+		Scope:   answerkit.Scope{Question: f.FieldSignature(snap.Platform), Employer: snap.EmployerKey, Job: f.JobID, Platform: snap.Platform},
+		Context: map[string]string{"job.title": f.JobTitle, "job.country": knowledge.CountryFromLocation(f.JobLocation)},
+	}
+	result, used, meaning, ok := k.base.Answer(ctx, user, q)
+	if !ok {
+		return FieldResolution{}, false
+	}
+	// Optional fields are filled from facts at no cost, as agreed, except pay:
+	// disclosing an expectation the employer made optional stays a choice.
+	if !f.Required && meaning.Requirement.Concept == "salary" {
+		return FieldResolution{}, false
+	}
+	value, ok := SelectedLabels(result, f.Options)
+	if !ok {
+		return FieldResolution{}, false
+	}
+	evidence := make([]string, 0, len(used)+1)
+	for _, fact := range used {
+		for _, e := range fact.Evidence {
+			if e.Quote != "" {
+				evidence = append(evidence, e.Quote)
+			}
+		}
+	}
+	evidence = append(evidence, fmt.Sprintf("Shared question meaning %s, version %d; concept=%s", meaning.Signature[:12], meaning.Version, meaning.Requirement.Concept))
+	return FieldResolution{Ref: f.Ref, Source: SourceFact, Action: ActionFill, Value: value, factEvidence: evidence}, true
+}
+
+// Learn publishes a verified interpretation. Only choice sets whose meaning is
+// locally certain (Yes/No) carry option meanings; other choice sets are not
+// learned yet. Threshold and written questions are never learned here.
+func (k *knowledgeBase) Learn(ctx context.Context, user string, profile *domain.ResumeProfile, f SnapField, req answerkit.Requirement) {
+	if user == "" || req.Threshold != nil || req.Kind != "fact" || writtenResponseField(f) || manualDeclaration(f) {
+		return
+	}
+	shape, ok := questionShape(f)
+	if !ok || shape.Kind == answerkit.UploadControl || shape.Kind == answerkit.ChooseMany {
+		return
+	}
+	var options []questions.OptionMeaning
+	if shape.Kind == answerkit.ChooseOne {
+		if options, ok = yesNoMeanings(f.Options); !ok {
+			return
+		}
+	}
+	if err := k.base.Questions.RecordVerified(ctx, user, shape, req, options, privateTokens(profile)); err != nil && !errors.Is(err, questions.ErrNotShareable) {
+		log.Debug().Err(err).Msg("answer knowledge: verified meaning not recorded")
+	}
+}
+
+func yesNoMeanings(labels []string) ([]questions.OptionMeaning, bool) {
+	if len(labels) != 2 {
+		return nil, false
+	}
+	var out []questions.OptionMeaning
+	seen := map[bool]bool{}
+	for _, label := range labels {
+		var v bool
+		switch strings.ToLower(strings.TrimSpace(label)) {
+		case "yes":
+			v = true
+		case "no":
+			v = false
+		default:
+			return nil, false
+		}
+		if seen[v] {
+			return nil, false
+		}
+		seen[v] = true
+		value := v
+		out = append(out, questions.OptionMeaning{Label: label, Meaning: answerkit.Value{Kind: answerkit.Boolean, Bool: &value}})
+	}
+	return out, true
+}
+
+func privateTokens(p *domain.ResumeProfile) []string {
+	if p == nil {
+		return nil
+	}
+	pi := p.PersonalInformation
+	tokens := []string{pi.Name, pi.Surname, pi.Email, pi.Phone, pi.Address, pi.ZipCode, pi.City}
+	for _, e := range p.ExperienceDetails {
+		tokens = append(tokens, e.Company)
+	}
+	return tokens
+}
