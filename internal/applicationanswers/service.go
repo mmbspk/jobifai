@@ -15,6 +15,9 @@ import (
 
 	"github.com/user/jobifai/internal/db"
 	"github.com/user/jobifai/internal/domain"
+	"github.com/user/jobifai/internal/facts"
+	"github.com/user/jobifai/internal/knowledge"
+	"github.com/user/jobifai/internal/questions"
 )
 
 var ErrConflict = domain.ErrApplicationAnswerConflict
@@ -39,10 +42,13 @@ type Service struct {
 	DB             *sql.DB
 	Config         ConfigStore
 	ConfirmMapping func(context.Context, *sql.Tx, string, string, string, *domain.ResumeProfile) error
+	// Knowledge rechecks saved gaps against catalogued meanings and current
+	// facts after a save, with no model call. Nil disables the recheck.
+	Knowledge *knowledge.Base
 }
 
 func NewService(database *sql.DB, config ConfigStore) *Service {
-	return &Service{DB: database, Config: config}
+	return &Service{DB: database, Config: config, Knowledge: knowledge.New(&facts.Store{DB: database}, &questions.Store{DB: database})}
 }
 
 var Catalog = []domain.ApplicationAnswerTopic{
@@ -243,6 +249,9 @@ func (s *Service) Patch(ctx context.Context, userID string, patch domain.Applica
 		out, err = s.view(ctx, tx, userID, &p, prefs)
 		return err
 	})
+	if err == nil {
+		s.RecheckGaps(ctx, userID)
+	}
 	return out, err
 }
 
@@ -346,6 +355,14 @@ func (s *Service) SaveProfile(ctx context.Context, userID string, p *domain.Resu
 }
 
 func (s *Service) SaveProfileWithImport(ctx context.Context, userID string, p *domain.ResumeProfile, expected, importID string) error {
+	err := s.saveProfileWithImport(ctx, userID, p, expected, importID)
+	if err == nil {
+		s.RecheckGaps(ctx, userID)
+	}
+	return err
+}
+
+func (s *Service) saveProfileWithImport(ctx context.Context, userID string, p *domain.ResumeProfile, expected, importID string) error {
 	return s.transaction(ctx, userID, func(tx *sql.Tx) error {
 		old, prefs, err := s.readFacts(ctx, tx, userID)
 		if err != nil {
