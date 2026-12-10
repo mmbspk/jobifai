@@ -25,6 +25,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/user/jobifai/internal/answerkit"
 	"github.com/user/jobifai/internal/domain"
 	"github.com/user/jobifai/internal/llm"
 )
@@ -212,12 +213,24 @@ Rules:
 - Fixed education/skill choice labels are categories. Select an available category that accurately includes the declared subject or qualification; a synonymous abbreviation or broader subject category does not assert extra specializations. Do not select an incompatible discipline or invent an additional qualification. Numeric limits, salary units and legal eligibility qualifiers must still match exactly.
 - When profile_record_path is supplied, education facts must come from that exact profile record. Do not mix its institution, degree, field of study or dates with another record.
 - Return ONLY a valid JSON array — no prose, no markdown, no code fences.
+- Optionally add "requirement":{"concept":"...","kind":"fact","qualifiers":{...}} describing what the question asks, never the answer. Use only these concepts: %s. Qualifiers name the country, timing, currency, pay_period, basis, skill, language or credential the question is about; use "@job.country" when the vacancy rather than the wording decides the country. Omit requirement when unsure or when no concept fits.
 
 Profile evidence catalog (RFC 6901 paths and current scalar values):
 %s
 
 Fields to interpret:
-%s`, string(profileJSON), bindingList, string(evidenceJSON), string(fieldsJSON))
+%s`, string(profileJSON), bindingList, factConceptList(), string(evidenceJSON), string(fieldsJSON))
+}
+
+// factConceptList is the reviewed vocabulary offered for question meanings.
+func factConceptList() string {
+	var ids []string
+	for _, c := range answerkit.Concepts() {
+		if c.Kind == "fact" {
+			ids = append(ids, c.ID)
+		}
+	}
+	return strings.Join(ids, ", ")
 }
 
 // extractJSONArray finds the first '[' ... ']' block in raw, tolerating markdown fences.

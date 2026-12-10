@@ -225,6 +225,9 @@ type Config struct {
 	// reuse verified form field resolutions across runs. Nil disables caching.
 	AdaptiveMapping    MappingReadWriter
 	ApplicationAnswers ApplicationAnswerRecorder
+	// Knowledge answers catalogued question meanings from owned facts.
+	// Nil keeps the existing deterministic, mapping and model pipeline.
+	Knowledge AnswerKnowledge
 	// EnableExternalATS enables the adaptive engine to follow external ATS links
 	// (currently Greenhouse) instead of queuing them for manual review.
 	// When false (the default), external listings use the existing manual-routing path.

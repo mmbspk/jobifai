@@ -265,7 +265,7 @@ func (b *Bot) linkedInPrepareAtFinalReview(page *rod.Page) bool {
 
 func (b *Bot) peekEasyApplyPrimary(page *rod.Page) (label, kind string, found, enabled bool, err error) {
 	tryEval := func(p *rod.Page) (string, string, bool, bool, error) {
-		res, evalErr := p.Timeout(10*time.Second).Eval(jsFindApplyPrimary)
+		res, evalErr := p.Timeout(10 * time.Second).Eval(jsFindApplyPrimary)
 		if evalErr != nil {
 			return "", "", false, false, evalErr
 		}

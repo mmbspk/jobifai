@@ -390,7 +390,7 @@ func (b *Bot) prepareLegacyAnswers(ctx context.Context, lazy *lazyDocGen, fields
 	if prefErr != nil {
 		return prefErr
 	}
-	si := StepInterpreter{LLM: boundFormLLM(b.cfg.AdaptiveLLM), Mapping: b.cfg.AdaptiveMapping, KnownMissing: b.knownMissingChecker(lazy), Preferences: preferences, DocumentText: b.applicationDocumentTextResolver(lazy)}
+	si := StepInterpreter{LLM: boundFormLLM(b.cfg.AdaptiveLLM), Mapping: b.cfg.AdaptiveMapping, KnownMissing: b.knownMissingChecker(lazy), Preferences: preferences, DocumentText: b.applicationDocumentTextResolver(lazy), Knowledge: b.cfg.Knowledge, KnowledgeUser: b.cfg.UserID}
 	// The same questions returning after optional fields were left blank means
 	// the step did not advance; markup cannot prove they were optional.
 	stepSig := snap.SemanticSignature()

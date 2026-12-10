@@ -1,0 +1,266 @@
+// Package questions keeps a shared catalog of interpreted question meanings.
+// A meaning says what a question asks; it never says what any candidate
+// answered. Every use is rechecked against the current control and owned facts.
+package questions
+
+import (
+	"context"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"regexp"
+	"sort"
+	"strings"
+	"unicode"
+
+	"github.com/user/jobifai/internal/answerkit"
+)
+
+// Shape is the shareable part of a question: wording, help text, control kind
+// and option labels. Option values/IDs, prefills and page identity are private.
+type Shape struct {
+	Text    string                `json:"text"`
+	Help    string                `json:"help,omitempty"`
+	Kind    answerkit.ControlKind `json:"kind"`
+	Options []string              `json:"options,omitempty"`
+}
+
+// OptionMeaning is the interpreted meaning of one normalized option label.
+type OptionMeaning struct {
+	Label   string          `json:"label"`
+	Meaning answerkit.Value `json:"meaning"`
+}
+
+type Meaning struct {
+	Signature   string                `json:"signature"`
+	Requirement answerkit.Requirement `json:"requirement"`
+	Options     []OptionMeaning       `json:"options,omitempty"`
+	Version     int                   `json:"version"`
+}
+
+func normalize(s string) string {
+	s = strings.ToLower(strings.TrimSpace(s))
+	s = strings.TrimRightFunc(s, func(r rune) bool { return r == '*' || r == ':' || r == '?' || unicode.IsSpace(r) })
+	return strings.Join(strings.Fields(s), " ")
+}
+
+// Normalize returns the canonical shareable shape. Option order is not meaning.
+func Normalize(s Shape) Shape {
+	out := Shape{Text: normalize(s.Text), Help: normalize(s.Help), Kind: s.Kind}
+	for _, o := range s.Options {
+		if n := normalize(o); n != "" {
+			out.Options = append(out.Options, n)
+		}
+	}
+	sort.Strings(out.Options)
+	return out
+}
+
+func Signature(s Shape) string {
+	raw, _ := json.Marshal(Normalize(s))
+	h := sha256.Sum256(raw)
+	return hex.EncodeToString(h[:])
+}
+
+var (
+	emailPattern = regexp.MustCompile(`[^\s@]+@[^\s@]+\.[^\s@]+`)
+	urlPattern   = regexp.MustCompile(`(?i)\b(https?://|www\.)`)
+	digitsRun    = regexp.MustCompile(`\d[\d\s().+-]{6,}\d`)
+)
+
+const maxShareableLength = 600
+
+// Shareable reports whether a shape may enter the global catalog. Wording that
+// contains contact details, links, long digit runs, or any of the caller's own
+// private tokens (name, email, phone, address...) stays private.
+func Shareable(s Shape, privateTokens []string) bool {
+	n := Normalize(s)
+	if n.Text == "" || n.Kind == "" || n.Kind == answerkit.UploadControl {
+		return false
+	}
+	parts := append([]string{n.Text, n.Help}, n.Options...)
+	total := 0
+	for _, p := range parts {
+		total += len(p)
+		if emailPattern.MatchString(p) || urlPattern.MatchString(p) || digitsRun.MatchString(p) {
+			return false
+		}
+	}
+	if total > maxShareableLength {
+		return false
+	}
+	joined := " " + strings.Join(parts, " ") + " "
+	for _, token := range privateTokens {
+		t := normalize(token)
+		if len([]rune(t)) >= 3 && strings.Contains(joined, " "+t+" ") || len([]rune(t)) >= 6 && strings.Contains(joined, t) {
+			return false
+		}
+	}
+	return true
+}
+
+// shareableRequirement strips scope so employer, job, platform or question
+// restrictions from one application can never become global meaning.
+func shareableRequirement(r answerkit.Requirement) (answerkit.Requirement, error) {
+	r.Scope = answerkit.Scope{}
+	if !answerkit.KnownConcept(r.Concept, r.Kind) {
+		return r, errors.New("requirement concept is not in the reviewed dictionary")
+	}
+	for k, v := range r.Qualifiers {
+		if k == "" || v == "" || len(v) > 120 || emailPattern.MatchString(v) || digitsRun.MatchString(v) {
+			return r, errors.New("requirement qualifiers are not shareable")
+		}
+	}
+	return r, nil
+}
+
+var ErrNotShareable = errors.New("question meaning is not shareable")
+
+type Store struct{ DB *sql.DB }
+
+// Lookup returns a verified, undisputed meaning for the shape, if one exists.
+func (s *Store) Lookup(ctx context.Context, shape Shape) (Meaning, bool, error) {
+	sig := Signature(shape)
+	var req, opts string
+	var version int
+	err := s.DB.QueryRowContext(ctx, `SELECT requirement_json,options_json,version FROM question_meanings WHERE signature=? AND state='verified'`, sig).Scan(&req, &opts, &version)
+	if errors.Is(err, sql.ErrNoRows) {
+		return Meaning{}, false, nil
+	}
+	if err != nil {
+		return Meaning{}, false, err
+	}
+	m := Meaning{Signature: sig, Version: version}
+	if err := json.Unmarshal([]byte(req), &m.Requirement); err != nil {
+		return Meaning{}, false, err
+	}
+	if err := json.Unmarshal([]byte(opts), &m.Options); err != nil {
+		return Meaning{}, false, err
+	}
+	return m, true, nil
+}
+
+// RecordVerified publishes an independently verified interpretation. A
+// differing interpretation for the same shape marks it disputed: nobody reuses
+// it until reviewed, and the existing model path handles the question again.
+// The sighting is owned by the user who encountered the question.
+func (s *Store) RecordVerified(ctx context.Context, user string, shape Shape, req answerkit.Requirement, options []OptionMeaning, privateTokens []string) error {
+	if user == "" {
+		return errors.New("question sighting requires an owner")
+	}
+	if !Shareable(shape, privateTokens) {
+		return ErrNotShareable
+	}
+	req, err := shareableRequirement(req)
+	if err != nil {
+		return errors.Join(ErrNotShareable, err)
+	}
+	norm := Normalize(shape)
+	normalized := make([]OptionMeaning, 0, len(options))
+	for _, o := range options {
+		label := normalize(o.Label)
+		if label == "" || o.Meaning.Validate() != nil || o.Meaning.Kind == answerkit.Unknown {
+			return errors.Join(ErrNotShareable, errors.New("option meaning is incomplete"))
+		}
+		normalized = append(normalized, OptionMeaning{Label: label, Meaning: o.Meaning})
+	}
+	sort.Slice(normalized, func(i, j int) bool { return normalized[i].Label < normalized[j].Label })
+	shapeJSON, _ := json.Marshal(norm)
+	reqJSON, _ := json.Marshal(req)
+	optJSON, _ := json.Marshal(normalized)
+	sig := Signature(shape)
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	_, err = tx.ExecContext(ctx, `INSERT INTO question_meanings(signature,shape_json,requirement_json,options_json) VALUES(?,?,?,?)
+ ON CONFLICT(signature) DO UPDATE SET
+  state=CASE WHEN question_meanings.requirement_json=excluded.requirement_json AND question_meanings.options_json=excluded.options_json THEN question_meanings.state ELSE 'disputed' END,
+  verified_count=question_meanings.verified_count+CASE WHEN question_meanings.requirement_json=excluded.requirement_json AND question_meanings.options_json=excluded.options_json THEN 1 ELSE 0 END,
+  updated_at=CURRENT_TIMESTAMP`, sig, string(shapeJSON), string(reqJSON), string(optJSON))
+	if err != nil {
+		return err
+	}
+	if err := sightingTx(ctx, tx, user, sig); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// RecordSighting counts an owned encounter with an already catalogued shape.
+// Shapes not in the catalog are ignored; their wording is never stored here.
+func (s *Store) RecordSighting(ctx context.Context, user string, shape Shape) error {
+	if user == "" {
+		return errors.New("question sighting requires an owner")
+	}
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if err := sightingTx(ctx, tx, user, Signature(shape)); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func sightingTx(ctx context.Context, tx *sql.Tx, user, sig string) error {
+	_, err := tx.ExecContext(ctx, `INSERT INTO question_meaning_sightings(user_id,signature) SELECT ?,signature FROM question_meanings WHERE signature=?
+ ON CONFLICT(user_id,signature) DO UPDATE SET seen_count=seen_count+1,last_seen_at=CURRENT_TIMESTAMP`, user, sig)
+	return err
+}
+
+// Seen returns how often this owner has encountered the shape.
+func (s *Store) Seen(ctx context.Context, user string, shape Shape) (int, error) {
+	var n int
+	err := s.DB.QueryRowContext(ctx, `SELECT seen_count FROM question_meaning_sightings WHERE user_id=? AND signature=?`, user, Signature(shape)).Scan(&n)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, nil
+	}
+	return n, err
+}
+
+// Bind applies the current application's context to a catalogued requirement.
+// Qualifier values of the form "@job.country" resolve from context; an
+// unresolved placeholder fails closed rather than matching any value.
+func Bind(m Meaning, scope answerkit.Scope, context map[string]string) (answerkit.Requirement, bool) {
+	req := m.Requirement
+	req.Scope = scope
+	if len(req.Qualifiers) > 0 {
+		bound := make(map[string]string, len(req.Qualifiers))
+		for k, v := range req.Qualifiers {
+			if strings.HasPrefix(v, "@") {
+				resolved := strings.TrimSpace(context[strings.TrimPrefix(v, "@")])
+				if resolved == "" {
+					return answerkit.Requirement{}, false
+				}
+				v = resolved
+			}
+			bound[k] = v
+		}
+		req.Qualifiers = bound
+	}
+	return req, true
+}
+
+// Options attaches catalogued option meanings to the CURRENT labels. Any
+// current label without a catalogued meaning makes the control incomplete.
+func Options(m Meaning, current []answerkit.Option) ([]answerkit.Option, bool) {
+	byLabel := make(map[string]answerkit.Value, len(m.Options))
+	for _, o := range m.Options {
+		byLabel[o.Label] = o.Meaning
+	}
+	out := make([]answerkit.Option, len(current))
+	for i, o := range current {
+		meaning, ok := byLabel[normalize(o.Label)]
+		if !ok {
+			return nil, false
+		}
+		o.Meaning = meaning
+		out[i] = o
+	}
+	return out, true
+}

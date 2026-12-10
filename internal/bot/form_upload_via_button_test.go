@@ -357,7 +357,7 @@ func TestFormUploadViaButton_CancelAfterButtonClick(t *testing.T) {
 	// the goroutine is inside the chooser-wait select, and chooserReady() is blocking.
 	require.Eventually(t,
 		func() bool {
-			r, err := page.Timeout(2*time.Second).Eval(`() => !!window._clicked`)
+			r, err := page.Timeout(2 * time.Second).Eval(`() => !!window._clicked`)
 			return err == nil && r.Value.Bool()
 		},
 		10*time.Second, 10*time.Millisecond,
@@ -852,11 +852,12 @@ document.getElementById('upload-btn').addEventListener('click', function() {
 	}
 
 	// Verify the uploaded file was accepted.
-	res, err := page.Timeout(2 * time.Second).Eval(jsLinkedInCheckResumeAccepted, "my_tailored_resume.pdf")
+	res, err := page.Timeout(2*time.Second).Eval(jsLinkedInCheckResumeAccepted, "my_tailored_resume.pdf")
 	require.NoError(t, err)
 	require.True(t, res.Value.Get("accepted").Bool())
 	require.True(t, res.Value.Get("filenameVisible").Bool())
 }
+
 // TestJsFindCheckedRadioLabel_DecoratedLabel is a regression for the decorated-label
 // hold: decorated text like "resume.pdf  •  Uploaded Oct 29, 2026" must be reduced
 // to just the filename portion by jsFindCheckedRadioLabel.
@@ -936,7 +937,6 @@ document.getElementById('upload-btn').addEventListener('click', function() {
 	err := b.formUploadViaButton(context.Background(), page, tmpFile)
 	require.NoError(t, err, "version-scoped filename already selected must be reused; got: %v", err)
 }
-
 
 // TestFormUploadViaButton_ClippedBelowFold_CenterScrollsAndDelivers reproduces the demonstrated
 // click failure: the "Upload resume" button sits at the bottom of a scroll container, below the

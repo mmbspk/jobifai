@@ -347,10 +347,12 @@ func (b *Bot) greenhouseApply(ctx context.Context, page *rod.Page, lazy *lazyDoc
 		return prefErr
 	}
 	si := &StepInterpreter{
-		KnownMissing: b.knownMissingChecker(lazy),
-		Preferences:  preferences,
-		LLM:          boundFormLLM(b.cfg.AdaptiveLLM),
-		Mapping:      b.cfg.AdaptiveMapping,
+		KnownMissing:  b.knownMissingChecker(lazy),
+		Preferences:   preferences,
+		LLM:           boundFormLLM(b.cfg.AdaptiveLLM),
+		Mapping:       b.cfg.AdaptiveMapping,
+		Knowledge:     b.cfg.Knowledge,
+		KnowledgeUser: b.cfg.UserID,
 	}
 	guard := &SubmitGuard{
 		DB:        b.cfg.DB,

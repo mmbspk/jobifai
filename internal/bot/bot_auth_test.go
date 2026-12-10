@@ -328,7 +328,7 @@ func TestSeekRecoverAuth_SuccessRunningSetByCallerNotHere(t *testing.T) {
 	b.state = domain.BotStateUserActionRequired
 
 	b.seekSeams = &seekAuthSeams{
-		ensureLoggedIn: func(*rod.Page) error { return ErrAuthRequired },
+		ensureLoggedIn:  func(*rod.Page) error { return ErrAuthRequired },
 		relaunchBrowser: func() (*rod.Browser, *rod.Page, error) { return nil, nil, nil },
 		checkLoginState: func(*rod.Page) (browser.LoginState, error) {
 			return browser.LoginStateYes, nil
@@ -410,7 +410,7 @@ func TestSeekRecoverAuth_StillUnauthAfterRelaunch_FailsCleanly(t *testing.T) {
 	b := newAuthTestBot(t, store)
 
 	b.seekSeams = &seekAuthSeams{
-		ensureLoggedIn: func(*rod.Page) error { return ErrAuthRequired },
+		ensureLoggedIn:  func(*rod.Page) error { return ErrAuthRequired },
 		relaunchBrowser: func() (*rod.Browser, *rod.Page, error) { return nil, nil, nil },
 		checkLoginState: func(*rod.Page) (browser.LoginState, error) {
 			return browser.LoginStateNo, nil
