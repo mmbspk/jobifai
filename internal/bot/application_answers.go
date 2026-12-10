@@ -395,12 +395,18 @@ func (b *Bot) prepareLegacyAnswers(ctx context.Context, lazy *lazyDocGen, fields
 	// the step did not advance; markup cannot prove they were optional.
 	stepSig := snap.SemanticSignature()
 	si.AnswerOptional = lazy.answerOptionalSig != "" && lazy.answerOptionalSig == stepSig
+	if si.AnswerOptional {
+		if lazy.answerOptionalTried == nil {
+			lazy.answerOptionalTried = map[string]bool{}
+		}
+		lazy.answerOptionalTried[stepSig] = true
+	}
 	interp, err := si.InterpretStep(ctx, snap, profile)
 	if err != nil {
 		return err
 	}
 	lazy.answerOptionalSig = ""
-	if !si.AnswerOptional && retryWithOptionalAnswers(errAdaptiveStepUnchanged, interp, false) {
+	if !si.AnswerOptional && !lazy.answerOptionalTried[stepSig] && retryWithOptionalAnswers(errAdaptiveStepUnchanged, interp, false) {
 		lazy.answerOptionalSig = stepSig
 	}
 	recordAdaptiveProposals(ctx, b.cfg.AdaptiveMapping, snap, interp)

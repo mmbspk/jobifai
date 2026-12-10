@@ -83,6 +83,43 @@ func TestOptionalOnlyStepMakesNoModelRequestAndSavesTheQuestion(t *testing.T) {
 	assert.True(t, retry.Fields[0].optionalGap)
 }
 
+// Legacy (LinkedIn/SEEK) sets the optional-retry signature itself instead of
+// going through the adaptive loop, so its retry budget is checked separately.
+func TestLegacyOptionalRetryRunsOnceOnlyWhenTheStepRepeats(t *testing.T) {
+	model := &stubLLM{proposals: []LLMFieldProposal{{Ref: "f0", Action: "skip"}}}
+	b := New(Config{UserID: "candidate", Platform: domain.PlatformSeek, Profile: basicProfile(), ApplicationAnswers: &answerRecorderStub{}, AdaptiveLLM: model})
+	lazy := &lazyDocGen{b: b, ctx: t.Context(), job: linkedInJob{ID: "optional-job", Title: "Coordinator", Company: "Acme"}}
+	optional := []formField{{Type: "text", Question: "Years using spreadsheets"}}
+	other := []formField{{Type: "text", Question: "Preferred contact time"}}
+
+	require.NoError(t, b.prepareLegacyAnswers(t.Context(), lazy, optional))
+	assert.Zero(t, model.calls, "the first pass leaves optional fields blank without a request")
+
+	require.NoError(t, b.prepareLegacyAnswers(t.Context(), lazy, other))
+	assert.Zero(t, model.calls, "an advanced step has a new signature and is not retried")
+
+	require.NoError(t, b.prepareLegacyAnswers(t.Context(), lazy, other))
+	assert.Equal(t, 1, model.calls, "a repeated step retries once with optional fields included")
+}
+
+func TestLegacyOptionalRetryNeverRepeatsForTheSameStep(t *testing.T) {
+	model := &stubLLM{proposals: []LLMFieldProposal{{Ref: "f0", Action: "skip"}}}
+	b := New(Config{UserID: "candidate", Platform: domain.PlatformSeek, Profile: basicProfile(), ApplicationAnswers: &answerRecorderStub{}, AdaptiveLLM: model})
+	lazy := &lazyDocGen{b: b, ctx: t.Context(), job: linkedInJob{ID: "optional-job", Title: "Coordinator", Company: "Acme"}}
+	stepA := []formField{{Type: "text", Question: "Years using spreadsheets"}}
+	stepB := []formField{{Type: "text", Question: "Preferred contact time"}}
+
+	for range 6 {
+		require.NoError(t, b.prepareLegacyAnswers(t.Context(), lazy, stepA))
+	}
+	assert.Equal(t, 1, model.calls, "a stuck step costs at most one extra request")
+
+	for _, step := range [][]formField{stepB, stepB, stepA, stepA, stepA} {
+		require.NoError(t, b.prepareLegacyAnswers(t.Context(), lazy, step))
+	}
+	assert.Equal(t, 2, model.calls, "returning to an already retried step does not retry it again")
+}
+
 func TestOptionalFieldJoinsRequiredBatchAndStaysBlankWhenUnsupported(t *testing.T) {
 	model := &stubLLM{proposals: []LLMFieldProposal{{Ref: "f0", Action: "skip"}, {Ref: "f1", Action: "skip"}}}
 	required := SnapField{Ref: "f0", Type: SnapTypeText, Label: "Years in a similar role", Required: true}

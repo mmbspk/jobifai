@@ -70,7 +70,7 @@ func textCoverFixture(t *testing.T, policy domain.CoverDocumentMode) (*Bot, *laz
 	svc := &documents.Service{Store: documents.NewStore(database), Blobs: blobs, Renderer: textCoverRenderer{}, MarketDir: filepath.Join("..", "..", "resume_markets"), StylesDir: filepath.Join("..", "..", documents.StylesDirRelative), LoadProfile: func(string) (*domain.ResumeProfile, error) { return profile, nil }}
 	b := New(Config{DB: database, UserID: "__default__", Platform: domain.PlatformLinkedIn, Profile: profile, Tailor: tailor, Documents: svc, ApplicationAnswers: &answerRecorderStub{}, AdaptiveMapping: &DBMappingStore{DB: database, UserID: "__default__"}})
 	b.cfg.Settings.DocumentPolicies = domain.DocumentPolicies{Version: 1, ResumeMode: domain.ResumeDocumentModeSiteHosted, CoverMode: policy}
-	lazy := &lazyDocGen{b: b, ctx: t.Context(), job: linkedInJob{ID: "72345678", URL: "https://www.linkedin.com/jobs/view/72345678/", Title: "Engineer", Company: "Acme"}, jobDesc: "Build dependable software", formCaps: documents.FormDocumentCapabilities{Detected: true, SiteResumePresent: true}}
+	lazy := &lazyDocGen{b: b, ctx: t.Context(), job: linkedInJob{ID: "72345678", URL: "https://www.linkedin.com/jobs/view/72345678/", Title: "Coordinator", Company: "Acme"}, jobDesc: "Build dependable software", formCaps: documents.FormDocumentCapabilities{Detected: true, SiteResumePresent: true}}
 	t.Cleanup(func() {
 		if lazy.cover != "" {
 			_ = os.Remove(lazy.cover)
@@ -84,7 +84,7 @@ func TestLinkedInTextCoverUsesPolicyDocumentAndNeverLearnsItsBody(t *testing.T) 
 	for _, mode := range []domain.CoverDocumentMode{domain.CoverDocumentModeWhenAccepted, domain.CoverDocumentModeWhenRequired, domain.CoverDocumentModeSkipOptional} {
 		t.Run(string(mode), func(t *testing.T) {
 			b, lazy, tailor := textCoverFixture(t, mode)
-			markup := "<main data-job-id=72345678><h1>Engineer</h1><a aria-label='Company, Acme.'>Acme</a><button>Easy Apply</button></main><section class=jobs-easy-apply-modal><h2>Apply to Acme</h2><label for=name>First name</label><input id=name required><label for=summary>Summary</label><textarea id=summary></textarea><label for=cover>Cover letter</label><textarea id=cover></textarea><button>Continue</button></section>"
+			markup := "<main data-job-id=72345678><h1>Coordinator</h1><a aria-label='Company, Acme.'>Acme</a><button>Easy Apply</button></main><section class=jobs-easy-apply-modal><h2>Apply to Acme</h2><label for=name>First name</label><input id=name required><label for=summary>Summary</label><textarea id=summary></textarea><label for=cover>Cover letter</label><textarea id=cover></textarea><button>Continue</button></section>"
 			br := workerFixtureBrowser(t, func(string) string { return markup })
 			page := navigateAndWait(t, br, lazy.job.URL)
 			b.cfg.AdaptiveLLM = &stubLLM{proposals: []LLMFieldProposal{{Ref: "f1", Action: "fill", IntentType: FieldIntentProfile, BindingKey: "unsupported.summary"}}}
@@ -176,7 +176,7 @@ func TestRequiredCoverTextUsesWhenRequiredPolicy(t *testing.T) {
 
 func TestDocumentTextPreSubmitRejectsChangedApprovedVersion(t *testing.T) {
 	b, lazy, _ := textCoverFixture(t, domain.CoverDocumentModeWhenAccepted)
-	markup := "<main data-job-id=72345678><h1>Engineer</h1><a aria-label='Company, Acme.'>Acme</a><button>Easy Apply</button></main><section class=jobs-easy-apply-modal><h2>Apply to Acme</h2><label for=cover>Cover letter</label><textarea id=cover></textarea><button data-live-test-easy-apply-submit-button onclick='window.submits++'>Submit application</button></section><script>window.submits=0;</script>"
+	markup := "<main data-job-id=72345678><h1>Coordinator</h1><a aria-label='Company, Acme.'>Acme</a><button>Easy Apply</button></main><section class=jobs-easy-apply-modal><h2>Apply to Acme</h2><label for=cover>Cover letter</label><textarea id=cover></textarea><button data-live-test-easy-apply-submit-button onclick='window.submits++'>Submit application</button></section><script>window.submits=0;</script>"
 	br := workerFixtureBrowser(t, func(string) string { return markup })
 	page := navigateAndWait(t, br, lazy.job.URL)
 	fields := evalScanFields(t, page)

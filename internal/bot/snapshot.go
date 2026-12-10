@@ -176,8 +176,6 @@ func (f SnapField) FieldSignature(platform string) string {
 	return fmt.Sprintf("fs2:%x", h[:16])
 }
 
-// Context-dependent answers are reusable only for the same vacancy. Candidate
-// facts such as contact information and named skills keep field-level reuse.
 // scopeApplicationSnapshot adds the verified listing scope and, for written
 // responses only, the listing text as untrusted composition context.
 func scopeApplicationSnapshot(snap *StepSnapshot, lazy *lazyDocGen) {
@@ -189,6 +187,8 @@ func scopeApplicationSnapshot(snap *StepSnapshot, lazy *lazyDocGen) {
 	snap.jobDescription = lazy.jobDesc
 }
 
+// Context-dependent answers are reusable only for the same vacancy. Candidate
+// facts such as contact information and named skills keep field-level reuse.
 func scopeJobDependentFields(snap *StepSnapshot, job linkedInJob) {
 	context, _ := json.Marshal([]string{job.ID, job.URL, normalizeLabel(job.Title), normalizeLabel(job.Location)})
 	digest := sha256.Sum256(context)
