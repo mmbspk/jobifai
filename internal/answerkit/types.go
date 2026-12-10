@@ -129,6 +129,8 @@ type Requirement struct {
 	Scope      Scope             `json:"scope,omitempty"`
 	Kind       string            `json:"kind"`                // fact|permission|narrative|document
 	Threshold  *Value            `json:"threshold,omitempty"` // numeric minimum required by question
+	// Unit the question asks in, e.g. "months". Empty uses the concept default.
+	Unit string `json:"unit,omitempty"`
 }
 
 // Key identifies meaning, not form shape. It is useful for owned grouping, but

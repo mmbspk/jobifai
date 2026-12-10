@@ -28,49 +28,67 @@ type gapCandidate struct {
 
 // scheduleRecheck runs the free gap recheck after a save has committed, off the
 // request path. Saves during a running recheck coalesce into one more run so
-// the latest facts are always considered.
+// the latest facts are always considered. Background work stops when the
+// server's shutdown context is cancelled.
 func (s *Service) scheduleRecheck(userID string) {
 	if s.Knowledge == nil || userID == "" {
 		return
 	}
+	base := s.BackgroundContext
+	if base == nil {
+		base = context.Background()
+	}
 	if !s.RecheckInBackground {
-		s.RecheckGaps(context.Background(), userID)
+		s.RecheckGaps(base, userID)
 		return
 	}
 	s.recheckMu.Lock()
-	if s.rechecking == nil {
-		s.rechecking = map[string]bool{}
+	if s.rerunRequested == nil {
+		s.rerunRequested = map[string]bool{}
 	}
-	if running, ok := s.rechecking[userID]; ok {
-		if running {
-			s.rechecking[userID] = false // ask the running goroutine for one more pass
-		}
+	// An entry means a recheck is running for this user; its value says
+	// whether a later save asked for one more pass.
+	if _, running := s.rerunRequested[userID]; running {
+		s.rerunRequested[userID] = true
 		s.recheckMu.Unlock()
 		return
 	}
-	s.rechecking[userID] = true
+	s.rerunRequested[userID] = false
 	s.recheckMu.Unlock()
 	s.recheckWG.Add(1)
 	go func() {
 		defer s.recheckWG.Done()
 		for {
-			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			ctx, cancel := context.WithTimeout(base, 30*time.Second)
 			s.RecheckGaps(ctx, userID)
 			cancel()
 			s.recheckMu.Lock()
-			if s.rechecking[userID] {
-				delete(s.rechecking, userID)
+			if !s.rerunRequested[userID] || base.Err() != nil {
+				delete(s.rerunRequested, userID)
 				s.recheckMu.Unlock()
 				return
 			}
-			s.rechecking[userID] = true
+			s.rerunRequested[userID] = false
 			s.recheckMu.Unlock()
 		}
 	}()
 }
 
-// WaitForRechecks blocks until background rechecks finish, for shutdown and tests.
-func (s *Service) WaitForRechecks() { s.recheckWG.Wait() }
+// WaitForRechecks blocks until background rechecks finish or ctx ends, for
+// shutdown and tests. It reports whether all rechecks finished.
+func (s *Service) WaitForRechecks(ctx context.Context) bool {
+	done := make(chan struct{})
+	go func() {
+		s.recheckWG.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+		return true
+	case <-ctx.Done():
+		return false
+	}
+}
 
 // RecheckGaps releases active missing-information reviews whose question
 // meaning is catalogued and is now answered from the owner's current facts.

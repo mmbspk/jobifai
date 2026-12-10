@@ -43,7 +43,7 @@ through the shared step interpreter.
 - **Verification:** the independent verifier must return `requirement_matches: true`, and the answer itself must be verified, before the reading counts.
 - **Threshold:** a meaning answers questions only after `MinConfirmations` (2) distinct users' verified readings agree. Until then it stays a `candidate`, and every user goes through the checked model path. Repeat confirmations from one user count once.
 - **Disputes:** a different verified reading of the same shape marks it `disputed`, and nobody reuses it until reviewed.
-- **Scope:** learning is limited to non-threshold factual questions, and to choice sets whose meaning is locally certain (Yes/No).
+- **Scope:** learning is limited to factual questions, and to choice sets whose meanings are derived locally (see Option meanings below).
 - **Privacy:**
   - Wording with contact details, links, long digit runs, or the user's own name, contact or employer details stays private.
   - Employer and job scope is stripped.
@@ -65,11 +65,44 @@ and their pre-submit deferral is released for normal re-evaluation.
 - **Timing:** the server runs the recheck in the background after the save returns. Saves made during a running recheck coalesce into one more pass.
 - **Failures:** they are logged and never fail the save.
 
+## Derived durations
+
+`skill.duration` (qualifier `skill`, lower-cased) and `experience.duration` are
+derived from dated roles in completed calendar years:
+
+- A skill listed under a role counts for that role's whole period. Overlapping
+  roles count once. Projects without dates and the general skills list add
+  nothing.
+- Month-precision periods give an exact number. Year-only periods give a
+  certain range (for example "2019 – 2022" is 2 to 4 years); the renderer then
+  answers range options and "at least N" only when the range decides them.
+- An undated or unreadable role leaves the maximum unknown.
+- A role at Present counts up to today. Such facts are valid for one day, and
+  a projection built on another day is rebuilt before use.
+
+Durations are answered in years by default. A requirement may state another
+unit such as months; values are never converted between units. If the
+question's own wording names a time unit (days, weeks, months, years) that
+differs from the answer's unit, it is neither answered from facts nor learned.
+`experience.duration` is total working experience only: it is used only when
+the wording clearly asks for a total, never for a role, field, industry or
+tool. Thresholds are inclusive minimums ("at least N"); "more than N"
+questions are not learned as thresholds.
+
+## Option meanings
+
+Option meanings are derived locally, with no model call: Yes/No pairs for any
+concept, and for duration concepts numeric ranges ("1-2 years", "3 to 5"),
+minimums ("5+", "5 or more", "more than 5"), maximums ("less than 1 year") and
+exact counts. If any label in a set is not understood, the set is not learned.
+Overlapping ranges fail closed when a value falls in more than one.
+"At least N" questions are learned as Yes/No with a verified threshold.
+
 ## Not included yet
 
 - Paid background rechecks of saved questions. They need an agreed budget and
   billing rules.
-- Option meanings beyond Yes/No, and threshold questions.
+- Salary bands and other non-duration option sets.
 - Date-picker and rich-text adapters and the accessibility cross-check.
 - A review queue or sampling check for catalog entries after they are verified,
   and a way to retire a wrong entry.

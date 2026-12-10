@@ -24,7 +24,7 @@ func catalogFixture(t *testing.T) (*Store, *sql.DB) {
 	return &Store{DB: db}, db
 }
 
-func yesNo() []OptionMeaning {
+func yesNoFixture() []OptionMeaning {
 	yes, no := true, false
 	return []OptionMeaning{{Label: "Yes", Meaning: answerkit.Value{Kind: answerkit.Boolean, Bool: &yes}}, {Label: "No", Meaning: answerkit.Value{Kind: answerkit.Boolean, Bool: &no}}}
 }
@@ -66,12 +66,12 @@ func TestMeaningIsSharedOnlyAfterDistinctUsersAgreeAndDisputesStopReuse(t *testi
 	req := sponsorship()
 	req.Scope = answerkit.Scope{Employer: "Acme", Job: "job-1", Question: "sig"}
 	for range 3 {
-		require.NoError(t, s.RecordVerified(ctx, "first", shape, req, yesNo(), nil))
+		require.NoError(t, s.RecordVerified(ctx, "first", shape, req, yesNoFixture(), nil))
 	}
 	_, ok, err := s.Lookup(ctx, equivalent)
 	require.NoError(t, err)
 	assert.False(t, ok, "one user's repeated verifications are not enough to share")
-	require.NoError(t, s.RecordVerified(ctx, "second", shape, sponsorship(), yesNo(), nil))
+	require.NoError(t, s.RecordVerified(ctx, "second", shape, sponsorship(), yesNoFixture(), nil))
 	m, ok, err := s.Lookup(ctx, equivalent)
 	require.NoError(t, err)
 	require.True(t, ok, "two distinct users agreeing make the meaning usable for equivalent wording")
@@ -89,7 +89,7 @@ func TestMeaningIsSharedOnlyAfterDistinctUsersAgreeAndDisputesStopReuse(t *testi
 
 	different := sponsorship()
 	different.Concept = "sponsorship.future"
-	require.NoError(t, s.RecordVerified(ctx, "second", shape, different, yesNo(), nil))
+	require.NoError(t, s.RecordVerified(ctx, "second", shape, different, yesNoFixture(), nil))
 	_, ok, err = s.Lookup(ctx, shape)
 	require.NoError(t, err)
 	assert.False(t, ok, "a conflicting verified interpretation disputes the meaning")
@@ -99,7 +99,7 @@ func TestCountryConceptsRequireACountry(t *testing.T) {
 	s, _ := catalogFixture(t)
 	shape := Shape{Text: "Do you require visa sponsorship to work here?", Kind: answerkit.ChooseOne, Options: []string{"Yes", "No"}}
 	for _, concept := range []string{"sponsorship.current", "sponsorship.future", "work_rights.status"} {
-		err := s.RecordVerified(context.Background(), "first", shape, answerkit.Requirement{Concept: concept, Kind: "fact"}, yesNo(), nil)
+		err := s.RecordVerified(context.Background(), "first", shape, answerkit.Requirement{Concept: concept, Kind: "fact"}, yesNoFixture(), nil)
 		require.ErrorIs(t, err, ErrNotShareable, concept)
 	}
 }
@@ -115,7 +115,7 @@ func TestUnknownConceptsAndIncompleteOptionsAreRejected(t *testing.T) {
 }
 
 func TestCurrentOptionsMustAllHaveCataloguedMeanings(t *testing.T) {
-	m := Meaning{Options: yesNo()}
+	m := Meaning{Options: yesNoFixture()}
 	for i := range m.Options {
 		m.Options[i].Label = normalize(m.Options[i].Label)
 	}

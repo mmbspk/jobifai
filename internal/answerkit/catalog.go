@@ -4,30 +4,49 @@ import "strings"
 
 // ConceptDefinition describes an information requirement, not question wording.
 // Resource names such as skills, countries and employers are qualifiers rather
-// than new concepts. Unknown concepts stay unresolved until reviewed. Required
+// than new concepts. Unknown concepts stay unresolved until reviewed. Unit is
+// the default unit a question about this concept is answered in. Required
 // lists qualifiers a requirement must carry before it may be answered or
 // shared; work rights and sponsorship always depend on a country.
 type ConceptDefinition struct {
 	ID       string
 	Kind     string
+	Unit     string
 	Required []string
 }
 
+var factConcepts = []string{
+	// Contact and identity details supplied in the profile.
+	"contact.first_name", "contact.last_name", "contact.full_name", "contact.email", "contact.phone", "contact.address", "contact.city", "contact.country", "contact.postcode", "contact.headline", "contact.link",
+	// Availability, pay and work conditions.
+	"notice", "availability", "start_date", "salary", "travel", "working_hours", "commute", "work_arrangement", "shift.availability", "employment.type",
+	"relocation.willing", "relocation.locations",
+	// Skills, languages, education and credentials, across professions.
+	"skill", "skill.proficiency", "language", "language.proficiency", "education.level", "education.subject", "education.institution", "education.completed",
+	"credential", "licence.driver", "licence.professional", "registration.professional", "vehicle.access", "equipment.operation",
+	// Employment history.
+	"employment.position", "employment.company", "employment.period", "employment.current", "project", "experience.production", "prior_employment", "referral",
+	// Checks the candidate holds. Holding a check is a fact; permission to run
+	// one is verification.permission and needs explicit confirmation.
+	"clearance.current", "clearance.history", "check.police", "check.working_with_children",
+}
+
+// Work rights and sponsorship always depend on a country.
 var countryConcepts = []string{"work_rights.status", "work_rights.visa_type", "work_rights.visa_expiry", "work_rights.restrictions", "sponsorship.current", "sponsorship.future"}
+
+var durationConcepts = []string{"skill.duration", "experience.duration"}
 
 // Concepts returns a copy so callers cannot mutate the shared vocabulary.
 func Concepts() []ConceptDefinition {
-	ids := []string{
-		"contact.first_name", "contact.last_name", "contact.full_name", "contact.email", "contact.phone", "contact.address", "contact.city", "contact.country", "contact.postcode", "contact.headline", "contact.link",
-		"notice", "availability", "start_date", "salary", "relocation.willing", "relocation.locations", "travel", "working_hours", "commute", "work_arrangement",
-		"skill", "skill.duration", "skill.proficiency", "language", "language.proficiency", "education.level", "education.subject", "education.institution", "credential", "employment.position", "employment.company", "employment.period", "project", "experience.duration", "experience.production", "prior_employment", "referral", "clearance.current", "clearance.history",
-	}
-	out := make([]ConceptDefinition, 0, len(ids)+len(countryConcepts)+3)
-	for _, id := range ids {
+	out := make([]ConceptDefinition, 0, len(factConcepts)+len(countryConcepts)+len(durationConcepts)+3)
+	for _, id := range factConcepts {
 		out = append(out, ConceptDefinition{ID: id, Kind: "fact"})
 	}
 	for _, id := range countryConcepts {
 		out = append(out, ConceptDefinition{ID: id, Kind: "fact", Required: []string{"country"}})
+	}
+	for _, id := range durationConcepts {
+		out = append(out, ConceptDefinition{ID: id, Kind: "fact", Unit: "years"})
 	}
 	return append(out, ConceptDefinition{ID: "verification.permission", Kind: "permission"}, ConceptDefinition{ID: "candidate.summary", Kind: "narrative"}, ConceptDefinition{ID: "cover_letter", Kind: "document"})
 }
@@ -61,4 +80,17 @@ func HasRequiredQualifiers(r Requirement) bool {
 		}
 	}
 	return true
+}
+
+// EffectiveUnit is the unit a question is answered in: the control's own
+// unit, else the requirement's stated unit, else the concept default.
+func EffectiveUnit(req Requirement, control ControlSpec) string {
+	if control.Unit != "" {
+		return control.Unit
+	}
+	if req.Unit != "" {
+		return req.Unit
+	}
+	concept, _ := lookupConcept(req.Concept, req.Kind)
+	return concept.Unit
 }

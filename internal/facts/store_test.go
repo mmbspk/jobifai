@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -63,6 +64,27 @@ func TestOwnedProjectionIsScopedStaleAfterSavesAndRebuiltFromSources(t *testing.
 	names, err = s.Find(ctx, "candidate", "contact.first_name")
 	require.NoError(t, err)
 	assert.Empty(t, names, "a removed fact is gone after the rebuild")
+}
+
+func TestOngoingProjectionIsStaleOnTheNextDay(t *testing.T) {
+	s, cfg, _ := fixture(t)
+	ctx := context.Background()
+	day := time.Date(2026, 12, 10, 9, 0, 0, 0, time.UTC)
+	s.Now = func() time.Time { return day }
+	require.NoError(t, cfg.Set("candidate", "resume_profile", domain.ResumeProfile{ExperienceDetails: []domain.ExperienceDetail{{Company: "A", EmploymentPeriod: "Jan 2021 – Present", SkillsAcquired: []string{"Payroll"}}}}))
+	_, err := s.Refresh(ctx, "candidate")
+	require.NoError(t, err)
+	durations, err := s.Find(ctx, "candidate", "skill.duration")
+	require.NoError(t, err)
+	require.Len(t, durations, 1)
+	assert.Equal(t, 5.0, *durations[0].Value.Numeric)
+	day = day.AddDate(0, 0, 1)
+	_, err = s.Find(ctx, "candidate", "skill.duration")
+	require.ErrorIs(t, err, ErrProjectionStale, "yesterday's projection is rebuilt before use")
+	_, err = s.Refresh(ctx, "candidate")
+	require.NoError(t, err)
+	_, err = s.Find(ctx, "candidate", "skill.duration")
+	require.NoError(t, err)
 }
 
 func TestSourceSaveRollbackAndConfirmationRevocation(t *testing.T) {

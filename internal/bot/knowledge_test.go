@@ -204,6 +204,70 @@ func TestSavedReviewRebuildsTheSameQuestionShapeAsTheLiveField(t *testing.T) {
 	}
 }
 
+func TestDerivedDurationAnswersNumberRangeAndThresholdQuestions(t *testing.T) {
+	_, cfg, knowledge, catalog := knowledgeFixture(t)
+	ctx := context.Background()
+	p := *basicProfile()
+	p.ExperienceDetails = []domain.ExperienceDetail{{Company: "A", EmploymentPeriod: "Jan 2018 – Dec 2022", SkillsAcquired: []string{"Payroll"}}}
+	require.NoError(t, cfg.Set("first", "resume_profile", p))
+	payroll := answerkit.Requirement{Concept: "skill.duration", Kind: "fact", Qualifiers: map[string]string{"skill": "Payroll"}}
+	text := SnapField{Ref: "f0", Type: SnapTypeText, Label: "How many years have you processed payroll?", Required: true}
+	ranges := SnapField{Ref: "f0", Type: SnapTypeSelect, Label: "Payroll experience", Options: []string{"Less than 2 years", "2-4 years", "5+ years"}, Required: true}
+	threshold := SnapField{Ref: "f0", Type: SnapTypeRadio, Label: "Do you have at least 3 years of payroll experience?", Options: []string{"Yes", "No"}, Required: true}
+	three := 3.0
+	withThreshold := payroll
+	withThreshold.Threshold = &answerkit.Value{Kind: answerkit.Number, Numeric: &three, Unit: "years"}
+	// Two distinct users' verified readings make each meaning usable.
+	for field, req := range map[*SnapField]answerkit.Requirement{&text: payroll, &ranges: payroll, &threshold: withThreshold} {
+		for _, user := range []string{"second", "third"} {
+			knowledge.Learn(ctx, user, nil, *field, req)
+		}
+	}
+	for _, field := range []SnapField{text, ranges, threshold} {
+		shape, _ := questionShape(field)
+		_, ok, err := catalog.Lookup(ctx, shape)
+		require.NoError(t, err)
+		require.True(t, ok, field.Label)
+	}
+	for field, want := range map[*SnapField]string{&text: "5", &ranges: "5+ years", &threshold: "Yes"} {
+		model := &stubLLM{}
+		result, err := (&StepInterpreter{LLM: model, Knowledge: knowledge, KnowledgeUser: "first"}).InterpretStep(ctx, makeSnap(*field), &p)
+		require.NoError(t, err)
+		require.False(t, result.Paused, field.Label)
+		assert.Zero(t, model.calls, field.Label)
+		assert.Equal(t, SourceFact, result.Fields[0].Source, field.Label)
+		assert.Equal(t, want, result.Fields[0].Value, field.Label)
+	}
+	// Year-only dates give a range: no exact number, and no "at least 3"
+	// answer when the certain minimum is below it.
+	p.ExperienceDetails[0].EmploymentPeriod = "2020 – 2022"
+	require.NoError(t, cfg.Set("first", "resume_profile", p))
+	for _, field := range []SnapField{text, threshold} {
+		_, ok := knowledge.Resolve(ctx, "first", makeSnap(field), field)
+		assert.False(t, ok, field.Label)
+	}
+}
+
+func TestMonthsQuestionsAreNeverAnsweredOrLearnedWithYears(t *testing.T) {
+	_, cfg, knowledge, catalog := knowledgeFixture(t)
+	ctx := context.Background()
+	p := *basicProfile()
+	p.ExperienceDetails = []domain.ExperienceDetail{{Company: "A", EmploymentPeriod: "Jan 2018 – Dec 2022", SkillsAcquired: []string{"Payroll"}}}
+	require.NoError(t, cfg.Set("first", "resume_profile", p))
+	field := SnapField{Ref: "f0", Type: SnapTypeText, Label: "How many months of payroll experience do you have?", Required: true}
+	yearsMeaning := answerkit.Requirement{Concept: "skill.duration", Kind: "fact", Qualifiers: map[string]string{"skill": "payroll"}}
+	for _, user := range []string{"second", "third"} {
+		knowledge.Learn(ctx, user, nil, field, yearsMeaning)
+	}
+	shape, _ := questionShape(field)
+	_, ok, err := catalog.Lookup(ctx, shape)
+	require.NoError(t, err)
+	assert.False(t, ok, "a meaning whose unit contradicts the wording is not shared")
+	verifyByUsers(t, catalog, shape, yearsMeaning, nil)
+	_, ok = knowledge.Resolve(ctx, "first", makeSnap(field), field)
+	assert.False(t, ok, "and even if catalogued, a years value is never put in a months question")
+}
+
 func mustYesNo(t *testing.T, labels []string) []questions.OptionMeaning {
 	t.Helper()
 	options, ok := yesNoMeanings(labels)

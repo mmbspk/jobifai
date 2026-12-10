@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/user/jobifai/internal/answerkit"
 	"github.com/user/jobifai/internal/domain"
@@ -13,7 +14,20 @@ import (
 
 var ErrProjectionStale = errors.New("candidate sources changed; refresh fact projection")
 
-type Store struct{ DB *sql.DB }
+type Store struct {
+	DB *sql.DB
+	// Now is the projection clock. Derived durations for ongoing roles are
+	// valid for one day, so a projection built on another day is stale.
+	Now func() time.Time
+}
+
+func (s *Store) today() string {
+	now := time.Now
+	if s.Now != nil {
+		now = s.Now
+	}
+	return now().UTC().Format("2006-01-02")
+}
 
 // Refresh reads authoritative sources and replaces the projection in one owned
 // transaction. No caller-supplied facts or source revisions can be published.
@@ -76,11 +90,12 @@ func (s *Store) Refresh(ctx context.Context, user string) (Projection, error) {
 	if err != nil {
 		return Projection{}, err
 	}
-	projection, err := Build(user, profile, prefs, confirmations)
+	asOf, _ := time.Parse("2006-01-02", s.today())
+	projection, err := Build(user, profile, prefs, confirmations, asOf)
 	if err != nil {
 		return Projection{}, err
 	}
-	if err = replaceTx(ctx, tx, projection); err != nil {
+	if err = replaceTx(ctx, tx, projection, s.today()); err != nil {
 		return Projection{}, err
 	}
 	if err = tx.Commit(); err != nil {
@@ -89,7 +104,7 @@ func (s *Store) Refresh(ctx context.Context, user string) (Projection, error) {
 	return projection, nil
 }
 
-func replaceTx(ctx context.Context, tx *sql.Tx, p Projection) error {
+func replaceTx(ctx context.Context, tx *sql.Tx, p Projection, asOf string) error {
 	// The projection is rebuilt whole from authoritative sources. Historical
 	// application records and exact submitted answers live elsewhere and are
 	// never modified here.
@@ -113,7 +128,7 @@ func replaceTx(ctx context.Context, tx *sql.Tx, p Projection) error {
 			return err
 		}
 	}
-	_, err := tx.ExecContext(ctx, `UPDATE candidate_fact_projections SET source_revision=?,projection_version=?,dirty=0 WHERE user_id=?`, p.SourceRevision, ProjectionVersion, p.Owner)
+	_, err := tx.ExecContext(ctx, `UPDATE candidate_fact_projections SET source_revision=?,projection_version=?,dirty=0,as_of=? WHERE user_id=?`, p.SourceRevision, ProjectionVersion, asOf, p.Owner)
 	return err
 }
 
@@ -130,7 +145,7 @@ func (s *Store) query(ctx context.Context, user, query string, args ...any) ([]a
 		return nil, err
 	}
 	defer func() { _ = tx.Rollback() }()
-	if err = currentProjection(ctx, tx, user); err != nil {
+	if err = s.currentProjection(ctx, tx, user); err != nil {
 		return nil, err
 	}
 	rows, err := tx.QueryContext(ctx, query, args...)
@@ -160,19 +175,20 @@ func (s *Store) query(ctx context.Context, user, query string, args ...any) ([]a
 	return out, tx.Commit()
 }
 
-func currentProjection(ctx context.Context, tx *sql.Tx, user string) error {
+func (s *Store) currentProjection(ctx context.Context, tx *sql.Tx, user string) error {
 	if user == "" {
 		return ErrProjectionStale
 	}
 	var dirty, version int
-	err := tx.QueryRowContext(ctx, `SELECT dirty,projection_version FROM candidate_fact_projections WHERE user_id=?`, user).Scan(&dirty, &version)
+	var asOf string
+	err := tx.QueryRowContext(ctx, `SELECT dirty,projection_version,as_of FROM candidate_fact_projections WHERE user_id=?`, user).Scan(&dirty, &version, &asOf)
 	if errors.Is(err, sql.ErrNoRows) {
 		return ErrProjectionStale
 	}
 	if err != nil {
 		return err
 	}
-	if dirty != 0 || version != ProjectionVersion {
+	if dirty != 0 || version != ProjectionVersion || asOf != s.today() {
 		return ErrProjectionStale
 	}
 	return nil

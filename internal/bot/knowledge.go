@@ -123,20 +123,36 @@ func (k *knowledgeBase) Resolve(ctx context.Context, user string, snap StepSnaps
 	return FieldResolution{Ref: f.Ref, Source: SourceFact, Action: ActionFill, Value: value, factEvidence: evidence}, true
 }
 
-// Learn publishes a verified interpretation. Only choice sets whose meaning is
-// locally certain (Yes/No) carry option meanings; other choice sets are not
-// learned yet. Threshold and written questions are never learned here.
+// Learn publishes a verified interpretation. Option meanings are derived
+// locally (Yes/No, and duration ranges for duration concepts); a choice set
+// with any label that is not understood is not learned. Threshold questions
+// ("at least N years?") are learned as Yes/No choices only.
 func (k *knowledgeBase) Learn(ctx context.Context, user string, profile *domain.ResumeProfile, f SnapField, req answerkit.Requirement) {
-	if user == "" || req.Threshold != nil || req.Kind != "fact" || writtenResponseField(f) || manualDeclaration(f) {
+	if user == "" || req.Kind != "fact" || writtenResponseField(f) || manualDeclaration(f) {
 		return
 	}
 	shape, ok := questionShape(f)
 	if !ok || shape.Kind == answerkit.UploadControl || shape.Kind == answerkit.ChooseMany {
 		return
 	}
+	if req.Threshold != nil {
+		threshold := *req.Threshold
+		if threshold.Unit == "" {
+			threshold.Unit = answerkit.EffectiveUnit(req, answerkit.ControlSpec{})
+		}
+		if shape.Kind != answerkit.ChooseOne || threshold.Kind != answerkit.Number || threshold.Unit == "" || threshold.Validate() != nil {
+			return
+		}
+		req.Threshold = &threshold
+	}
+	// The question's own words must agree with the stated meaning before it
+	// is shared: unit and, for total experience, clearly total wording.
+	if !knowledge.WordingFits(req, answerkit.EffectiveUnit(req, answerkit.ControlSpec{}), shape) {
+		return
+	}
 	var options []questions.OptionMeaning
 	if shape.Kind == answerkit.ChooseOne {
-		if options, ok = yesNoMeanings(f.Options); !ok {
+		if options, ok = questions.DeriveOptionMeanings(req, f.Options); !ok {
 			return
 		}
 	}
@@ -146,29 +162,7 @@ func (k *knowledgeBase) Learn(ctx context.Context, user string, profile *domain.
 }
 
 func yesNoMeanings(labels []string) ([]questions.OptionMeaning, bool) {
-	if len(labels) != 2 {
-		return nil, false
-	}
-	var out []questions.OptionMeaning
-	seen := map[bool]bool{}
-	for _, label := range labels {
-		var v bool
-		switch strings.ToLower(strings.TrimSpace(label)) {
-		case "yes":
-			v = true
-		case "no":
-			v = false
-		default:
-			return nil, false
-		}
-		if seen[v] {
-			return nil, false
-		}
-		seen[v] = true
-		value := v
-		out = append(out, questions.OptionMeaning{Label: label, Meaning: answerkit.Value{Kind: answerkit.Boolean, Bool: &value}})
-	}
-	return out, true
+	return questions.DeriveOptionMeanings(answerkit.Requirement{}, labels)
 }
 
 func privateTokens(p *domain.ResumeProfile) []string {

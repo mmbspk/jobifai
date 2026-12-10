@@ -6,6 +6,7 @@ package knowledge
 import (
 	"context"
 	"errors"
+	"regexp"
 	"strings"
 	"time"
 
@@ -74,6 +75,48 @@ func CountryFromLocation(location string) string {
 	return strings.TrimSpace(parts[len(parts)-1])
 }
 
+var (
+	timeUnitWords = map[string]*regexp.Regexp{
+		"days":   regexp.MustCompile(`\bdays?\b`),
+		"weeks":  regexp.MustCompile(`\bweeks?\b`),
+		"months": regexp.MustCompile(`\bmonths?\b|\bmos?\b`),
+		"years":  regexp.MustCompile(`\byears?\b|\byrs?\b`),
+	}
+	totalWording  = regexp.MustCompile(`\b(total|overall|in total|career)\b|\b(work|professional|working) experience\b`)
+	narrowWording = regexp.MustCompile(`\b(similar|relevant|related|role|position|industry|field|sector|as an?|in this|in that|with)\b`)
+)
+
+// WordingFits is a deterministic check that the question's own words agree
+// with the interpreted requirement, so a model-stated meaning alone cannot
+// put a years value in a months question or a career total in a narrower one.
+func WordingFits(req answerkit.Requirement, unit string, shape questions.Shape) bool {
+	text := strings.ToLower(shape.Text + " " + shape.Help)
+	if unit != "" {
+		mentioned := false
+		for name, re := range timeUnitWords {
+			if re.MatchString(text) {
+				if name == unit {
+					return wordingFitsConcept(req, text)
+				}
+				mentioned = true
+			}
+		}
+		if mentioned {
+			return false
+		}
+	}
+	return wordingFitsConcept(req, text)
+}
+
+// experience.duration is total experience across all roles. Questions about
+// experience in a role, field, industry or with a tool are something else.
+func wordingFitsConcept(req answerkit.Requirement, text string) bool {
+	if req.Concept == "experience.duration" {
+		return totalWording.MatchString(text) && !narrowWording.MatchString(text)
+	}
+	return true
+}
+
 // Answer returns exactly one supported rendering from current owned facts, or
 // false. A miss is not evidence that the candidate lacks the information. A
 // sighting is recorded only for catalogued questions.
@@ -90,7 +133,7 @@ func (b *Base) Answer(ctx context.Context, user string, q Question) (answerkit.R
 		log.Debug().Err(err).Msg("answer knowledge: sighting not recorded")
 	}
 	req, ok := questions.Bind(meaning, q.Scope, q.Context)
-	if !ok || req.Kind != "fact" {
+	if !ok || req.Kind != "fact" || !WordingFits(req, answerkit.EffectiveUnit(req, q.Spec), q.Shape) {
 		return answerkit.Result{}, nil, none, false
 	}
 	spec := q.Spec
