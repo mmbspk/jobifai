@@ -105,10 +105,6 @@ test.describe('Documents page', () => {
     const { content_version_id: version } = await saved.json()
     const detail = await request.get('/api/documents/versions/' + version, { headers })
     const { document_id: document } = await detail.json()
-    // The library orders by updated_at (one-second resolution), then by random
-    // id. Upload in a later second so the cover is reliably the oldest document
-    // and therefore outside the first loaded page.
-    await page.waitForTimeout(1100)
     for (let i = 0; i < 25; i++) {
       const upload = await request.post('/api/documents/originals', { headers, multipart: { file: { name: 'Library original ' + i + '.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4 test original') } } })
       expect(upload.ok()).toBe(true)
