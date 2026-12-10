@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"strconv"
+	"time"
 
 	"github.com/rs/zerolog/log"
 	"github.com/user/jobifai/internal/answerkit"
@@ -24,6 +25,52 @@ type gapCandidate struct {
 	country   string
 	field     domain.ApplicationAnswerField
 }
+
+// scheduleRecheck runs the free gap recheck after a save has committed, off the
+// request path. Saves during a running recheck coalesce into one more run so
+// the latest facts are always considered.
+func (s *Service) scheduleRecheck(userID string) {
+	if s.Knowledge == nil || userID == "" {
+		return
+	}
+	if !s.RecheckInBackground {
+		s.RecheckGaps(context.Background(), userID)
+		return
+	}
+	s.recheckMu.Lock()
+	if s.rechecking == nil {
+		s.rechecking = map[string]bool{}
+	}
+	if running, ok := s.rechecking[userID]; ok {
+		if running {
+			s.rechecking[userID] = false // ask the running goroutine for one more pass
+		}
+		s.recheckMu.Unlock()
+		return
+	}
+	s.rechecking[userID] = true
+	s.recheckMu.Unlock()
+	s.recheckWG.Add(1)
+	go func() {
+		defer s.recheckWG.Done()
+		for {
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			s.RecheckGaps(ctx, userID)
+			cancel()
+			s.recheckMu.Lock()
+			if s.rechecking[userID] {
+				delete(s.rechecking, userID)
+				s.recheckMu.Unlock()
+				return
+			}
+			s.rechecking[userID] = true
+			s.recheckMu.Unlock()
+		}
+	}()
+}
+
+// WaitForRechecks blocks until background rechecks finish, for shutdown and tests.
+func (s *Service) WaitForRechecks() { s.recheckWG.Wait() }
 
 // RecheckGaps releases active missing-information reviews whose question
 // meaning is catalogued and is now answered from the owner's current facts.
@@ -56,7 +103,7 @@ func (s *Service) RecheckGaps(ctx context.Context, userID string) int {
 			Scope:   answerkit.Scope{Question: c.signature, Employer: c.employer, Job: c.jobID, Platform: c.platform},
 			Context: map[string]string{"job.country": c.country},
 		}
-		if _, _, ok := s.Knowledge.Answer(ctx, userID, q); !ok {
+		if _, _, _, ok := s.Knowledge.Answer(ctx, userID, q); !ok {
 			continue
 		}
 		if err := s.transaction(ctx, userID, func(tx *sql.Tx) error {

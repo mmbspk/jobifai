@@ -165,10 +165,10 @@ func TestManager_AcquireRun_ConcurrentCalls_SecondWaitsForRegistration(t *testin
 	ctx := context.Background()
 
 	var (
-		runID1, runID2     string
-		cleanup1, cleanup2 func()
-		err1, err2         error
-		wg                 sync.WaitGroup
+		runID1, runID2         string
+		cleanup1, cleanup2     func()
+		err1, err2             error
+		wg                     sync.WaitGroup
 	)
 
 	wg.Add(2)

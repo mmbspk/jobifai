@@ -269,3 +269,4 @@ func TestNoRawSecretURLInLogOutput(t *testing.T) {
 	assert.NotContains(t, output, secretToken,
 		"secret credential/tracking token must never appear in log output")
 }
+

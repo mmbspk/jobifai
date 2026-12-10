@@ -26,73 +26,43 @@ func fixture(t *testing.T) (*Store, *config.Store, *sql.DB) {
 	return &Store{DB: db}, config.NewStore(db), db
 }
 
-func TestOwnedProjectionSearchAndPreciseDependencyInvalidation(t *testing.T) {
+func TestOwnedProjectionIsScopedStaleAfterSavesAndRebuiltFromSources(t *testing.T) {
 	s, cfg, _ := fixture(t)
 	ctx := context.Background()
-	p := domain.ResumeProfile{PersonalInformation: domain.PersonalInformation{Name: "Amina", Phone: "123"}, Summary: "Coordinates complex client events"}
+	p := domain.ResumeProfile{PersonalInformation: domain.PersonalInformation{Name: "Amina", Phone: "123"}}
 	require.NoError(t, cfg.Set("candidate", "resume_profile", p))
 	_, err := s.Find(ctx, "candidate", "contact.first_name")
-	require.ErrorIs(t, err, ErrProjectionStale)
+	require.ErrorIs(t, err, ErrProjectionStale, "a saved source marks the projection stale")
 	first, err := s.Refresh(ctx, "candidate")
 	require.NoError(t, err)
 	names, err := s.Find(ctx, "candidate", "contact.first_name")
 	require.NoError(t, err)
 	require.Len(t, names, 1)
 	assert.Equal(t, "candidate", names[0].Owner)
-	require.NoError(t, s.RecordDependencies(ctx, "candidate", "name-answer", names))
-	current, err := s.DependenciesCurrent(ctx, "candidate", "name-answer")
-	require.NoError(t, err)
-	assert.True(t, current)
+	assert.Equal(t, "Amina", names[0].Value.String)
 	_, err = s.Refresh(ctx, "other")
 	require.NoError(t, err)
-	foreign, err := s.Search(ctx, "other", "events", 20)
+	foreign, err := s.Find(ctx, "other", "contact.first_name")
 	require.NoError(t, err)
-	assert.Empty(t, foreign)
-	_, err = s.Find(ctx, "other", "contact.first_name")
-	require.NoError(t, err)
-	current, err = s.DependenciesCurrent(ctx, "other", "name-answer")
-	require.NoError(t, err)
-	assert.False(t, current)
-	require.Error(t, s.RecordDependencies(ctx, "other", "name-answer", names))
-	evidence, err := s.Search(ctx, "candidate", "events", 20)
-	require.NoError(t, err)
-	require.Len(t, evidence, 1)
-	assert.Equal(t, p.Summary, evidence[0].Value.String)
-	_, err = s.Search(ctx, "candidate", `\" OR user_id:other`, 20)
-	require.NoError(t, err, "search text cannot inject FTS syntax")
-	// A source save blocks old uses immediately, but an unrelated phone edit
-	// doesn't invalidate the name answer after the deterministic refresh.
-	p.PersonalInformation.Phone = "456"
+	assert.Empty(t, foreign, "another user's facts are never returned")
+	p.PersonalInformation.Name = "Changed"
 	require.NoError(t, cfg.Set("candidate", "resume_profile", p))
-	current, err = s.DependenciesCurrent(ctx, "candidate", "name-answer")
-	require.NoError(t, err)
-	assert.False(t, current)
+	_, err = s.Find(ctx, "candidate", "contact.first_name")
+	require.ErrorIs(t, err, ErrProjectionStale)
 	second, err := s.Refresh(ctx, "candidate")
 	require.NoError(t, err)
 	assert.NotEqual(t, first.SourceRevision, second.SourceRevision)
-	current, err = s.DependenciesCurrent(ctx, "candidate", "name-answer")
+	names, err = s.Find(ctx, "candidate", "contact.first_name")
 	require.NoError(t, err)
-	assert.True(t, current)
-	_, err = s.Refresh(ctx, "candidate")
-	require.NoError(t, err)
-	current, err = s.DependenciesCurrent(ctx, "candidate", "name-answer")
-	require.NoError(t, err)
-	assert.True(t, current, "index-only rebuilds don't pretend facts changed")
-	p.PersonalInformation.Name = "Changed"
-	require.NoError(t, cfg.Set("candidate", "resume_profile", p))
-	_, err = s.Refresh(ctx, "candidate")
-	require.NoError(t, err)
-	current, err = s.DependenciesCurrent(ctx, "candidate", "name-answer")
-	require.NoError(t, err)
-	assert.False(t, current)
-	require.ErrorIs(t, s.RecordDependencies(ctx, "candidate", "new-answer", names), ErrProjectionStale, "stale evidence cannot be recorded as current")
+	require.Len(t, names, 1)
+	assert.Equal(t, "Changed", names[0].Value.String)
 	p.PersonalInformation.Name = ""
 	require.NoError(t, cfg.Set("candidate", "resume_profile", p))
 	_, err = s.Refresh(ctx, "candidate")
 	require.NoError(t, err)
 	names, err = s.Find(ctx, "candidate", "contact.first_name")
 	require.NoError(t, err)
-	assert.Empty(t, names)
+	assert.Empty(t, names, "a removed fact is gone after the rebuild")
 }
 
 func TestSourceSaveRollbackAndConfirmationRevocation(t *testing.T) {

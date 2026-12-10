@@ -21,10 +21,10 @@ import (
 // ─── stub MeterService ───────────────────────────────────────────────────────
 
 type stubMeterSvc struct {
-	mu     sync.Mutex
-	before []string // idempotency keys for BeforeBrowserIncrement calls (we pass "" sentinel)
-	record []string // idempotency keys passed to RecordBrowserIncrement
-	inc    time.Duration
+	mu      sync.Mutex
+	before  []string // idempotency keys for BeforeBrowserIncrement calls (we pass "" sentinel)
+	record  []string // idempotency keys passed to RecordBrowserIncrement
+	inc     time.Duration
 	// failImmediate: fail from the very first call (zero credits).
 	// failAt > 0: fail when len(record) >= failAt (allow first N-1 successes).
 	failImmediate bool

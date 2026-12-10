@@ -108,6 +108,9 @@ func shareableRequirement(r answerkit.Requirement) (answerkit.Requirement, error
 	if !answerkit.KnownConcept(r.Concept, r.Kind) {
 		return r, errors.New("requirement concept is not in the reviewed dictionary")
 	}
+	if !answerkit.HasRequiredQualifiers(r) {
+		return r, errors.New("requirement lacks a qualifier its concept needs, such as a country")
+	}
 	for k, v := range r.Qualifiers {
 		if k == "" || v == "" || len(v) > 120 || emailPattern.MatchString(v) || digitsRun.MatchString(v) {
 			return r, errors.New("requirement qualifiers are not shareable")
@@ -120,7 +123,7 @@ var ErrNotShareable = errors.New("question meaning is not shareable")
 
 type Store struct{ DB *sql.DB }
 
-// Lookup returns a verified, undisputed meaning for the shape, if one exists.
+// Lookup returns a meaning confirmed by enough distinct users and undisputed.
 func (s *Store) Lookup(ctx context.Context, shape Shape) (Meaning, bool, error) {
 	sig := Signature(shape)
 	var req, opts string
@@ -142,10 +145,10 @@ func (s *Store) Lookup(ctx context.Context, shape Shape) (Meaning, bool, error) 
 	return m, true, nil
 }
 
-// RecordVerified publishes an independently verified interpretation. A
+// RecordVerified records one user's independently verified interpretation. A
+// meaning becomes usable once MinConfirmations distinct users agree. A
 // differing interpretation for the same shape marks it disputed: nobody reuses
 // it until reviewed, and the existing model path handles the question again.
-// The sighting is owned by the user who encountered the question.
 func (s *Store) RecordVerified(ctx context.Context, user string, shape Shape, req answerkit.Requirement, options []OptionMeaning, privateTokens []string) error {
 	if user == "" {
 		return errors.New("question sighting requires an owner")
@@ -179,9 +182,16 @@ func (s *Store) RecordVerified(ctx context.Context, user string, shape Shape, re
 	_, err = tx.ExecContext(ctx, `INSERT INTO question_meanings(signature,shape_json,requirement_json,options_json) VALUES(?,?,?,?)
  ON CONFLICT(signature) DO UPDATE SET
   state=CASE WHEN question_meanings.requirement_json=excluded.requirement_json AND question_meanings.options_json=excluded.options_json THEN question_meanings.state ELSE 'disputed' END,
-  verified_count=question_meanings.verified_count+CASE WHEN question_meanings.requirement_json=excluded.requirement_json AND question_meanings.options_json=excluded.options_json THEN 1 ELSE 0 END,
   updated_at=CURRENT_TIMESTAMP`, sig, string(shapeJSON), string(reqJSON), string(optJSON))
 	if err != nil {
+		return err
+	}
+	// Count this user's agreement only for the stored reading. One user
+	// confirming repeatedly still counts once.
+	if _, err = tx.ExecContext(ctx, `INSERT INTO question_meaning_confirmations(user_id,signature) SELECT ?,signature FROM question_meanings WHERE signature=? AND state<>'disputed' AND requirement_json=? AND options_json=? ON CONFLICT(user_id,signature) DO NOTHING`, user, sig, string(reqJSON), string(optJSON)); err != nil {
+		return err
+	}
+	if _, err = tx.ExecContext(ctx, `UPDATE question_meanings SET state='verified',updated_at=CURRENT_TIMESTAMP WHERE signature=? AND state='candidate' AND (SELECT COUNT(*) FROM question_meaning_confirmations WHERE signature=?)>=?`, sig, sig, MinConfirmations); err != nil {
 		return err
 	}
 	if err := sightingTx(ctx, tx, user, sig); err != nil {
@@ -189,6 +199,10 @@ func (s *Store) RecordVerified(ctx context.Context, user string, shape Shape, re
 	}
 	return tx.Commit()
 }
+
+// MinConfirmations is how many distinct users' independently verified
+// readings must agree before a meaning answers anyone's questions.
+const MinConfirmations = 2
 
 // RecordSighting counts an owned encounter with an already catalogued shape.
 // Shapes not in the catalog are ignored; their wording is never stored here.

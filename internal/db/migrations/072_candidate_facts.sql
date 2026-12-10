@@ -28,15 +28,6 @@ CREATE TABLE candidate_fact_links (
  FOREIGN KEY(user_id,from_id) REFERENCES candidate_facts(user_id,id) ON DELETE CASCADE,
  FOREIGN KEY(user_id,to_id) REFERENCES candidate_facts(user_id,id) ON DELETE CASCADE
 );
-CREATE TABLE candidate_answer_dependencies (
- user_id TEXT NOT NULL,
- answer_id TEXT NOT NULL,
- fact_id TEXT NOT NULL,
- fact_hash TEXT NOT NULL,
- PRIMARY KEY(user_id,answer_id,fact_id),
- FOREIGN KEY(user_id,fact_id) REFERENCES candidate_facts(user_id,id) ON DELETE CASCADE
-);
-CREATE VIRTUAL TABLE candidate_fact_search USING fts5(user_id UNINDEXED, fact_id UNINDEXED, passage);
 -- Backfill schedules deterministic, lazy initialization for existing users.
 INSERT INTO candidate_fact_projections(user_id) SELECT id FROM users;
 CREATE TRIGGER candidate_sources_insert AFTER INSERT ON settings
@@ -71,22 +62,15 @@ CREATE TRIGGER candidate_confirmations_delete AFTER DELETE ON confirmed_applicat
  BEGIN
  UPDATE candidate_fact_projections SET generation=generation+1,dirty=1 WHERE user_id=OLD.user_id;
  END;
-CREATE TRIGGER candidate_search_owner_delete AFTER DELETE ON users
- BEGIN
- DELETE FROM candidate_fact_search WHERE user_id=OLD.id;
- END;
 -- +goose StatementEnd
 
 -- +goose Down
-DROP TRIGGER candidate_search_owner_delete;
 DROP TRIGGER candidate_confirmations_delete;
 DROP TRIGGER candidate_confirmations_update;
 DROP TRIGGER candidate_confirmations_insert;
 DROP TRIGGER candidate_sources_delete;
 DROP TRIGGER candidate_sources_update;
 DROP TRIGGER candidate_sources_insert;
-DROP TABLE candidate_fact_search;
-DROP TABLE candidate_answer_dependencies;
 DROP TABLE candidate_fact_links;
 DROP TABLE candidate_facts;
 DROP TABLE candidate_fact_projections;

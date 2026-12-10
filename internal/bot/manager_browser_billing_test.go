@@ -66,7 +66,7 @@ func newManagerWithMeter(t *testing.T, meterSvc bot.MeterService) (*bot.Manager,
 
 	const userID = "meter-test-user"
 	require.NoError(t, cfgStore.Set(userID, "resume_profile", domain.ResumeProfile{
-		Summary:             "Browser meter test profile.",
+		Summary: "Browser meter test profile.",
 		PersonalInformation: domain.PersonalInformation{Name: "Meter", Email: "meter@test.com"},
 	}))
 	mockllm.StoreUserLLMConfig(t, cfgStore, secrets, userID, "http://localhost:1")
@@ -136,12 +136,12 @@ func setupBrowserBillingDB(t *testing.T) (*resource.Service, *quota.Service, str
 
 	cfgStore := config.NewStore(db)
 	require.NoError(t, cfgStore.Set(domain.SystemUserID, "quota_defaults", domain.QuotaDefaults{
-		EnforcementDefault: true,
-		CreditsPerUSD:      1000,
-		ServiceMarkup:      0.5,
-		PerCallFeeUSD:      0.002,
-		TrialCredits:       500,
-		TrialDays:          7,
+		EnforcementDefault:    true,
+		CreditsPerUSD:         1000,
+		ServiceMarkup:         0.5,
+		PerCallFeeUSD:         0.002,
+		TrialCredits:          500,
+		TrialDays:             7,
 	}))
 	require.NoError(t, cfgStore.Set(domain.SystemUserID, "resource_metering_defaults", domain.ResourceMeteringDefaults{
 		Enabled: true,
@@ -174,8 +174,7 @@ func setupBrowserBillingDB(t *testing.T) (*resource.Service, *quota.Service, str
 // TestBrowserBilling_BeforeAndRecord verifies the full billing pipeline:
 // BeforeBrowserIncrement preflight + RecordBrowserIncrement atomic commit.
 // With RawCostUSDMicroPerHour=20_000, 30s increment, CreditsPerUSD=1000, ServiceMarkup=0.5:
-//
-//	raw = 20_000*30/3600 = 166 µUSD; loaded = 249 µUSD → 0.249 credits → minimum-1 rule → 1 credit.
+//   raw = 20_000*30/3600 = 166 µUSD; loaded = 249 µUSD → 0.249 credits → minimum-1 rule → 1 credit.
 func TestBrowserBilling_BeforeAndRecord(t *testing.T) {
 	t.Parallel()
 	svc, quotaSvc, userID := setupBrowserBillingDB(t)

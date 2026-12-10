@@ -200,6 +200,7 @@ func main() {
 	botMgr := bot.NewManager(shutdownCtx, database, cfgStore, secretsStore, sessionStore, botTailor, botScorer, botHalalChecker, botRenderer, "resume_markets")
 	botMgr.SetRunLogSink(runLogSink)
 	answerSvc := applicationanswers.NewService(database, cfgStore)
+	answerSvc.RecheckInBackground = true
 	answerSvc.ConfirmMapping = bot.ConfirmFormMappingTx
 	botMgr.SetApplicationAnswers(answerSvc)
 

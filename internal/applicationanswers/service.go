@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"github.com/google/uuid"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/user/jobifai/internal/db"
@@ -45,6 +46,14 @@ type Service struct {
 	// Knowledge rechecks saved gaps against catalogued meanings and current
 	// facts after a save, with no model call. Nil disables the recheck.
 	Knowledge *knowledge.Base
+	// RecheckInBackground runs the recheck after the save returns. The server
+	// enables it; the zero value keeps the recheck synchronous for callers
+	// and tests that must observe its result.
+	RecheckInBackground bool
+
+	recheckMu  sync.Mutex
+	recheckWG  sync.WaitGroup
+	rechecking map[string]bool
 }
 
 func NewService(database *sql.DB, config ConfigStore) *Service {
@@ -250,7 +259,7 @@ func (s *Service) Patch(ctx context.Context, userID string, patch domain.Applica
 		return err
 	})
 	if err == nil {
-		s.RecheckGaps(ctx, userID)
+		s.scheduleRecheck(userID)
 	}
 	return out, err
 }
@@ -357,7 +366,7 @@ func (s *Service) SaveProfile(ctx context.Context, userID string, p *domain.Resu
 func (s *Service) SaveProfileWithImport(ctx context.Context, userID string, p *domain.ResumeProfile, expected, importID string) error {
 	err := s.saveProfileWithImport(ctx, userID, p, expected, importID)
 	if err == nil {
-		s.RecheckGaps(ctx, userID)
+		s.scheduleRecheck(userID)
 	}
 	return err
 }

@@ -65,13 +65,3 @@ func TestProfileSidecarCannotCreateConfirmedAuthority(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, p.Facts)
 }
-
-func TestSupportedPeriodsCountOverlapWithoutInventingPrecision(t *testing.T) {
-	days, err := SupportedDays([]Period{{"2026-01-01", "2026-01-11"}, {"2026-01-05", "2026-01-16"}, {"2026-02-01", "2026-02-03"}})
-	require.NoError(t, err)
-	assert.Equal(t, 17, days)
-	for _, p := range [][]Period{nil, {{"2020", "2026"}}, {{"2026-01-01", "Present"}}, {{"2026-01-03", "2026-01-01"}}} {
-		_, err = SupportedDays(p)
-		assert.Error(t, err)
-	}
-}

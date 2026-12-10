@@ -58,16 +58,23 @@ func TestPrivateWordingNeverEntersTheCatalog(t *testing.T) {
 	assert.True(t, Shareable(Shape{Text: "Do you have a current driver's licence", Kind: answerkit.ChooseOne}, []string{"Amina"}))
 }
 
-func TestVerifiedMeaningIsSharedWithoutScopeAndDisputesStopReuse(t *testing.T) {
+func TestMeaningIsSharedOnlyAfterDistinctUsersAgreeAndDisputesStopReuse(t *testing.T) {
 	s, _ := catalogFixture(t)
 	ctx := context.Background()
 	shape := Shape{Text: "Do you require visa sponsorship to work here?", Kind: answerkit.ChooseOne, Options: []string{"Yes", "No"}}
+	equivalent := Shape{Text: "do you require visa sponsorship to work here", Kind: answerkit.ChooseOne, Options: []string{"No", "Yes"}}
 	req := sponsorship()
 	req.Scope = answerkit.Scope{Employer: "Acme", Job: "job-1", Question: "sig"}
-	require.NoError(t, s.RecordVerified(ctx, "first", shape, req, yesNo(), nil))
-	m, ok, err := s.Lookup(ctx, Shape{Text: "do you require visa sponsorship to work here", Kind: answerkit.ChooseOne, Options: []string{"No", "Yes"}})
+	for range 3 {
+		require.NoError(t, s.RecordVerified(ctx, "first", shape, req, yesNo(), nil))
+	}
+	_, ok, err := s.Lookup(ctx, equivalent)
 	require.NoError(t, err)
-	require.True(t, ok, "a second user's equivalent wording reuses the meaning")
+	assert.False(t, ok, "one user's repeated verifications are not enough to share")
+	require.NoError(t, s.RecordVerified(ctx, "second", shape, sponsorship(), yesNo(), nil))
+	m, ok, err := s.Lookup(ctx, equivalent)
+	require.NoError(t, err)
+	require.True(t, ok, "two distinct users agreeing make the meaning usable for equivalent wording")
 	assert.Equal(t, answerkit.Scope{}, m.Requirement.Scope, "one application's scope never becomes global meaning")
 
 	bound, ok := Bind(m, answerkit.Scope{Employer: "Other"}, map[string]string{"job.country": "Australia"})
@@ -76,8 +83,6 @@ func TestVerifiedMeaningIsSharedWithoutScopeAndDisputesStopReuse(t *testing.T) {
 	assert.Equal(t, "Other", bound.Scope.Employer)
 	_, ok = Bind(m, answerkit.Scope{}, nil)
 	assert.False(t, ok, "an unresolved job placeholder fails closed")
-
-	require.NoError(t, s.RecordVerified(ctx, "second", shape, sponsorship(), yesNo(), nil))
 	seen, err := s.Seen(ctx, "second", shape)
 	require.NoError(t, err)
 	assert.Equal(t, 1, seen)
@@ -87,7 +92,16 @@ func TestVerifiedMeaningIsSharedWithoutScopeAndDisputesStopReuse(t *testing.T) {
 	require.NoError(t, s.RecordVerified(ctx, "second", shape, different, yesNo(), nil))
 	_, ok, err = s.Lookup(ctx, shape)
 	require.NoError(t, err)
-	assert.False(t, ok, "conflicting verified interpretations are disputed and not reused")
+	assert.False(t, ok, "a conflicting verified interpretation disputes the meaning")
+}
+
+func TestCountryConceptsRequireACountry(t *testing.T) {
+	s, _ := catalogFixture(t)
+	shape := Shape{Text: "Do you require visa sponsorship to work here?", Kind: answerkit.ChooseOne, Options: []string{"Yes", "No"}}
+	for _, concept := range []string{"sponsorship.current", "sponsorship.future", "work_rights.status"} {
+		err := s.RecordVerified(context.Background(), "first", shape, answerkit.Requirement{Concept: concept, Kind: "fact"}, yesNo(), nil)
+		require.ErrorIs(t, err, ErrNotShareable, concept)
+	}
 }
 
 func TestUnknownConceptsAndIncompleteOptionsAreRejected(t *testing.T) {

@@ -19,8 +19,8 @@ func Render(owner string, fact Fact, req Requirement, control ControlSpec, now t
 	if req.Kind == "narrative" || req.Kind == "document" || control.Kind == UploadControl {
 		return fail(CompositionRequired, "use the composition or document policy")
 	}
-	if !KnownConcept(req.Concept, req.Kind) {
-		return fail(CaptureRequired, "question concept needs a reviewed interpretation")
+	if !KnownConcept(req.Concept, req.Kind) || !HasRequiredQualifiers(req) {
+		return fail(CaptureRequired, "question concept needs a reviewed interpretation with its required qualifiers")
 	}
 	for key, value := range req.Qualifiers {
 		if key == "" || value == "" {

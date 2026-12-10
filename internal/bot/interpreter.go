@@ -134,6 +134,9 @@ type FieldResolution struct {
 	optionalGap bool
 	// learned is an independently verified question meaning for the catalog.
 	learned *answerkit.Requirement
+	// factEvidence quotes the owned facts and names the shared meaning used
+	// by a SourceFact answer, for the answer history.
+	factEvidence []string
 }
 
 // StepInterpretation is the result of interpreting all fields in a snapshot step.

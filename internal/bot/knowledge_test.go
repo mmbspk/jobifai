@@ -13,13 +13,16 @@ import (
 	"github.com/user/jobifai/internal/config"
 	"github.com/user/jobifai/internal/domain"
 	"github.com/user/jobifai/internal/facts"
+	"github.com/user/jobifai/internal/knowledge"
 	"github.com/user/jobifai/internal/questions"
 )
+
+var fixtureUsers = []string{"first", "second", "third"}
 
 func knowledgeFixture(t *testing.T) (*sql.DB, *config.Store, AnswerKnowledge, *questions.Store) {
 	t.Helper()
 	db := openMappingDB(t)
-	for _, user := range []string{"first", "second"} {
+	for _, user := range fixtureUsers {
 		_, err := db.Exec(`INSERT INTO users(id,email,password_hash) VALUES(?,?,?)`, user, user+"@fixture.test", "fixture")
 		require.NoError(t, err)
 	}
@@ -27,25 +30,42 @@ func knowledgeFixture(t *testing.T) (*sql.DB, *config.Store, AnswerKnowledge, *q
 	return db, config.NewStore(db), newAnswerKnowledge(&facts.Store{DB: db}, catalog), catalog
 }
 
-func sponsorshipProfile(requires bool) domain.ResumeProfile {
+// verifyByUsers records the same verified reading for enough distinct users
+// to make it usable.
+func verifyByUsers(t *testing.T, catalog *questions.Store, shape questions.Shape, req answerkit.Requirement, options []questions.OptionMeaning) {
+	t.Helper()
+	for _, user := range fixtureUsers[:questions.MinConfirmations] {
+		require.NoError(t, catalog.RecordVerified(context.Background(), user, shape, req, options, nil))
+	}
+}
+
+// The general default disagrees with the vacancy's country on purpose: only
+// the per-country row may answer.
+func sponsorshipProfile(requiresInAustralia bool) domain.ResumeProfile {
 	p := *basicProfile()
-	p.ApplicationDefaults.RequiresSponsorship = &requires
+	general := !requiresInAustralia
+	p.ApplicationDefaults.RequiresSponsorship = &general
+	p.ApplicationDefaults.WorkRights = []domain.ApplicationWorkRight{{Country: "Australia", RequiresSponsorship: &requiresInAustralia}}
 	return p
+}
+
+func countrySponsorship() answerkit.Requirement {
+	return answerkit.Requirement{Concept: "sponsorship.current", Kind: "fact", Qualifiers: map[string]string{"country": "@job.country"}}
 }
 
 // Wording the deterministic resolver does not handle, so only the catalog or
 // the model can interpret it.
 func unfamiliarSponsorshipField() SnapField {
-	return SnapField{Ref: "f0", Type: SnapTypeRadio, Label: "Would this employment need us to sponsor a work visa for you?", Options: []string{"Yes", "No"}, Required: true}
+	return SnapField{Ref: "f0", Type: SnapTypeRadio, Label: "Would this employment need us to sponsor a work visa for you?", Options: []string{"Yes", "No"}, Required: true, JobLocation: "Sydney, New South Wales, Australia"}
 }
 
-func TestKnowledgeAnswersCataloguedQuestionFromOwnFactsWithoutModel(t *testing.T) {
+func TestKnowledgeAnswersFromTheVacancyCountryRowWithoutModel(t *testing.T) {
 	db, cfg, knowledge, catalog := knowledgeFixture(t)
 	ctx := context.Background()
 	field := unfamiliarSponsorshipField()
 	shape, ok := questionShape(field)
 	require.True(t, ok)
-	require.NoError(t, catalog.RecordVerified(ctx, "first", shape, answerkit.Requirement{Concept: "sponsorship.current", Kind: "fact"}, mustYesNo(t, field.Options), nil))
+	verifyByUsers(t, catalog, shape, countrySponsorship(), mustYesNo(t, field.Options))
 	for user, requires := range map[string]bool{"first": false, "second": true} {
 		p := sponsorshipProfile(requires)
 		require.NoError(t, cfg.Set(user, "resume_profile", p))
@@ -61,7 +81,7 @@ func TestKnowledgeAnswersCataloguedQuestionFromOwnFactsWithoutModel(t *testing.T
 		if requires {
 			want = "Yes"
 		}
-		assert.Equal(t, want, result.Fields[0].Value, "each user is answered from their own facts")
+		assert.Equal(t, want, result.Fields[0].Value, "the vacancy country's row wins over the general default")
 	}
 	store := &DBMappingStore{DB: db, UserID: "first"}
 	p := sponsorshipProfile(false)
@@ -73,21 +93,53 @@ func TestKnowledgeAnswersCataloguedQuestionFromOwnFactsWithoutModel(t *testing.T
 	assert.Zero(t, count, "fact answers are never copied into the mapping cache")
 }
 
-func TestKnowledgeFailsClosedForUnknownConflictingOrChangedFacts(t *testing.T) {
+func TestSponsorshipMeaningsWithoutACountryAreNeverUsedOrShared(t *testing.T) {
 	_, cfg, knowledge, catalog := knowledgeFixture(t)
 	ctx := context.Background()
 	field := unfamiliarSponsorshipField()
 	shape, _ := questionShape(field)
-	require.NoError(t, catalog.RecordVerified(ctx, "first", shape, answerkit.Requirement{Concept: "sponsorship.current", Kind: "fact"}, mustYesNo(t, field.Options), nil))
+	err := catalog.RecordVerified(ctx, "first", shape, answerkit.Requirement{Concept: "sponsorship.current", Kind: "fact"}, mustYesNo(t, field.Options), nil)
+	require.ErrorIs(t, err, questions.ErrNotShareable)
+	p := sponsorshipProfile(true)
+	require.NoError(t, cfg.Set("first", "resume_profile", p))
+	_, ok := knowledge.Resolve(ctx, "first", makeSnap(field), field)
+	assert.False(t, ok)
+	unknownCountry := field
+	unknownCountry.JobLocation = ""
+	verifyByUsers(t, catalog, shape, countrySponsorship(), mustYesNo(t, field.Options))
+	_, ok = knowledge.Resolve(ctx, "first", makeSnap(unknownCountry), unknownCountry)
+	assert.False(t, ok, "an unknown vacancy country falls back to the model path")
+}
+
+func TestOneUsersVerificationIsNotEnoughToShare(t *testing.T) {
+	_, cfg, knowledge, catalog := knowledgeFixture(t)
+	ctx := context.Background()
+	field := unfamiliarSponsorshipField()
+	shape, _ := questionShape(field)
+	for range 3 {
+		require.NoError(t, catalog.RecordVerified(ctx, "first", shape, countrySponsorship(), mustYesNo(t, field.Options), nil))
+	}
+	p := sponsorshipProfile(false)
+	require.NoError(t, cfg.Set("second", "resume_profile", p))
+	_, ok := knowledge.Resolve(ctx, "second", makeSnap(field), field)
+	assert.False(t, ok, "repeat confirmations from one user count once")
+}
+
+func TestKnowledgeFailsClosedForUnknownChangedOrRejectedQuestions(t *testing.T) {
+	_, cfg, knowledge, catalog := knowledgeFixture(t)
+	ctx := context.Background()
+	field := unfamiliarSponsorshipField()
+	shape, _ := questionShape(field)
+	verifyByUsers(t, catalog, shape, countrySponsorship(), mustYesNo(t, field.Options))
 	p := *basicProfile()
-	p.ApplicationDefaults.RequiresSponsorship = nil
+	p.ApplicationDefaults.WorkRights = []domain.ApplicationWorkRight{{Country: "Australia"}}
 	require.NoError(t, cfg.Set("first", "resume_profile", p))
 	_, ok := knowledge.Resolve(ctx, "first", makeSnap(field), field)
 	assert.False(t, ok, "unknown sponsorship is not answered as No")
-	other := field
-	other.Options = []string{"Yes", "No", "Not sure"}
 	p = sponsorshipProfile(false)
 	require.NoError(t, cfg.Set("first", "resume_profile", p))
+	other := field
+	other.Options = []string{"Yes", "No", "Not sure"}
 	_, ok = knowledge.Resolve(ctx, "first", makeSnap(other), other)
 	assert.False(t, ok, "a changed option set is a different question shape")
 	declaration := SnapField{Ref: "f0", Type: SnapTypeCheckbox, Label: "I certify that the information provided is true and complete", Options: []string{"I agree"}}
@@ -97,6 +149,59 @@ func TestKnowledgeFailsClosedForUnknownConflictingOrChangedFacts(t *testing.T) {
 	rejected.ValidationErr = "Please select an option"
 	_, ok = knowledge.Resolve(ctx, "first", makeSnap(rejected), rejected)
 	assert.False(t, ok, "an employer rejection needs a fresh interpretation")
+}
+
+func TestFactAnswersAreRecordedInAnswerHistory(t *testing.T) {
+	_, cfg, knowledge, catalog := knowledgeFixture(t)
+	ctx := context.Background()
+	field := unfamiliarSponsorshipField()
+	shape, _ := questionShape(field)
+	verifyByUsers(t, catalog, shape, countrySponsorship(), mustYesNo(t, field.Options))
+	p := sponsorshipProfile(false)
+	require.NoError(t, cfg.Set("first", "resume_profile", p))
+	snap := makeSnap(field)
+	interp, err := (&StepInterpreter{Knowledge: knowledge, KnowledgeUser: "first"}).InterpretStep(ctx, snap, &p)
+	require.NoError(t, err)
+	require.Equal(t, SourceFact, interp.Fields[0].Source)
+	recorder := &answerRecorderStub{}
+	b := New(Config{UserID: "first", Platform: domain.PlatformLinkedIn, Profile: &p, ApplicationAnswers: recorder})
+	lazy := &lazyDocGen{b: b, ctx: ctx, job: linkedInJob{ID: "1", Title: "Coordinator", Company: "Acme"}}
+	ids, err := b.prepareAnswerReviews(ctx, lazy, snap, interp, &p)
+	require.NoError(t, err)
+	assert.NotEmpty(t, ids["f0"], "the fill is tracked so actual use is recorded")
+	require.Len(t, recorder.proposals, 1)
+	e := recorder.proposals[0]
+	assert.Equal(t, "profile_information", e.Source)
+	assert.Equal(t, "No", e.ProposedAnswer)
+	assert.Contains(t, strings.Join(e.Evidence, "\n"), "Shared question meaning", "the history names the catalog entry used")
+}
+
+func TestOptionalPayQuestionsAreNotFilledFromFacts(t *testing.T) {
+	_, cfg, knowledge, catalog := knowledgeFixture(t)
+	ctx := context.Background()
+	field := SnapField{Ref: "f0", Type: SnapTypeText, Label: "What pay are you hoping for in this position?"}
+	shape, _ := questionShape(field)
+	verifyByUsers(t, catalog, shape, answerkit.Requirement{Concept: "salary", Kind: "fact"}, nil)
+	p := *basicProfile()
+	require.NoError(t, cfg.Set("first", "resume_profile", p))
+	_, ok := knowledge.Resolve(ctx, "first", makeSnap(field), field)
+	assert.False(t, ok)
+}
+
+func TestSavedReviewRebuildsTheSameQuestionShapeAsTheLiveField(t *testing.T) {
+	for _, field := range []SnapField{
+		unfamiliarSponsorshipField(),
+		{Ref: "f0", Type: SnapTypeSelect, Label: "Payroll experience", HelpText: "Pick the closest", Options: []string{"Less than 2 years", "2-4 years"}, Required: true},
+		{Ref: "f0", Type: SnapTypeText, InputType: "number", Label: "Years processing payroll", HelpText: "Whole years"},
+	} {
+		live, ok := questionShape(field)
+		require.True(t, ok)
+		e := reviewEncounterIdentity(nil, makeSnap(field), field, basicProfile(), true)
+		kind, ok := knowledge.KindFor(e.Field.Type, e.Field.InputType)
+		require.True(t, ok)
+		saved := questions.Shape{Text: e.Question, Help: e.Field.HelpText, Kind: kind, Options: e.Field.Options}
+		assert.Equal(t, questions.Signature(live), questions.Signature(saved), field.Label)
+	}
 }
 
 func mustYesNo(t *testing.T, labels []string) []questions.OptionMeaning {
@@ -116,7 +221,7 @@ func noticeProfile(notice string) domain.ResumeProfile {
 	return p
 }
 
-func learningServer(t *testing.T, requirementMatches bool) *countingServer {
+func learningServer(t *testing.T, requirementMatches bool, value string) *countingServer {
 	return newCountingServer(t, func(body []byte) string {
 		if strings.Contains(string(body), "VERIFY_GROUNDED_FORM_ANSWERS_V1") {
 			var verdicts []groundedVerificationVerdict
@@ -130,41 +235,41 @@ func learningServer(t *testing.T, requirementMatches bool) *countingServer {
 		}
 		var proposals []LLMFieldProposal
 		for _, ref := range extractRefsFromPromptBody(body) {
-			proposals = append(proposals, LLMFieldProposal{Ref: ref, Action: "fill", IntentType: FieldIntentLLM, Value: "2 weeks", Evidence: []ProfileEvidence{{Path: "/application_defaults/notice_period", Quote: "2 weeks"}}, Requirement: &answerkit.Requirement{Concept: "notice", Kind: "fact", Scope: answerkit.Scope{Employer: "Acme"}}})
+			proposals = append(proposals, LLMFieldProposal{Ref: ref, Action: "fill", IntentType: FieldIntentLLM, Value: value, Evidence: []ProfileEvidence{{Path: "/application_defaults/notice_period", Quote: value}}, Requirement: &answerkit.Requirement{Concept: "notice", Kind: "fact", Scope: answerkit.Scope{Employer: "Acme"}}})
 		}
 		raw, _ := json.Marshal(proposals)
 		return string(raw)
 	})
 }
 
-func TestVerifiedModelMeaningIsLearnedOnceThenReusedForAnotherUser(t *testing.T) {
+func TestVerifiedMeaningIsSharedAfterTwoUsersThenFreeForAThird(t *testing.T) {
 	_, cfg, knowledge, catalog := knowledgeFixture(t)
 	ctx := context.Background()
 	field := noticeField()
-	first := noticeProfile("2 weeks")
-	require.NoError(t, cfg.Set("first", "resume_profile", first))
-	server := learningServer(t, true)
-	si := &StepInterpreter{LLM: NewLLMFormInterpreter(server.newClient(t)), Knowledge: knowledge, KnowledgeUser: "first"}
-	snap := makeSnap(field)
-	snap.EmployerKey = "Acme"
-	result, err := si.InterpretStep(ctx, snap, &first)
-	require.NoError(t, err)
-	require.False(t, result.Paused)
-	assert.Equal(t, SourceLLM, result.Fields[0].Source)
-	assert.Equal(t, int32(2), server.requests.Load())
 	shape, _ := questionShape(field)
+	for _, user := range []string{"first", "second"} {
+		p := noticeProfile("2 weeks")
+		require.NoError(t, cfg.Set(user, "resume_profile", p))
+		server := learningServer(t, true, "2 weeks")
+		snap := makeSnap(field)
+		snap.EmployerKey = "Acme"
+		result, err := (&StepInterpreter{LLM: NewLLMFormInterpreter(server.newClient(t)), Knowledge: knowledge, KnowledgeUser: user}).InterpretStep(ctx, snap, &p)
+		require.NoError(t, err)
+		require.False(t, result.Paused)
+		assert.Equal(t, SourceLLM, result.Fields[0].Source, "until two users agree, everyone uses the checked model path")
+		assert.Equal(t, int32(2), server.requests.Load())
+	}
 	meaning, ok, err := catalog.Lookup(ctx, shape)
 	require.NoError(t, err)
-	require.True(t, ok, "a verified meaning enters the shared catalog")
-	assert.Equal(t, answerkit.Scope{}, meaning.Requirement.Scope, "the employer scope of the first application is not shared")
+	require.True(t, ok, "two distinct verified readings make the meaning usable")
+	assert.Equal(t, answerkit.Scope{}, meaning.Requirement.Scope, "the employer scope of the first applications is not shared")
 
-	second := noticeProfile("4 weeks")
-	require.NoError(t, cfg.Set("second", "resume_profile", second))
-	secondServer := learningServer(t, true)
-	si = &StepInterpreter{LLM: NewLLMFormInterpreter(secondServer.newClient(t)), Knowledge: knowledge, KnowledgeUser: "second"}
-	result, err = si.InterpretStep(ctx, makeSnap(field), &second)
+	third := noticeProfile("4 weeks")
+	require.NoError(t, cfg.Set("third", "resume_profile", third))
+	server := learningServer(t, true, "4 weeks")
+	result, err := (&StepInterpreter{LLM: NewLLMFormInterpreter(server.newClient(t)), Knowledge: knowledge, KnowledgeUser: "third"}).InterpretStep(ctx, makeSnap(field), &third)
 	require.NoError(t, err)
-	assert.Zero(t, secondServer.requests.Load(), "the second user pays for no model call")
+	assert.Zero(t, server.requests.Load(), "the third user pays for no model call")
 	assert.Equal(t, "4 weeks", result.Fields[0].Value, "and is answered from their own facts")
 }
 
@@ -172,12 +277,14 @@ func TestUnconfirmedMeaningIsNotLearned(t *testing.T) {
 	_, cfg, knowledge, catalog := knowledgeFixture(t)
 	ctx := context.Background()
 	field := noticeField()
-	p := noticeProfile("2 weeks")
-	require.NoError(t, cfg.Set("first", "resume_profile", p))
-	server := learningServer(t, false)
-	result, err := (&StepInterpreter{LLM: NewLLMFormInterpreter(server.newClient(t)), Knowledge: knowledge, KnowledgeUser: "first"}).InterpretStep(ctx, makeSnap(field), &p)
-	require.NoError(t, err)
-	assert.Equal(t, "2 weeks", result.Fields[0].Value, "the answer itself is unaffected")
+	for _, user := range []string{"first", "second"} {
+		p := noticeProfile("2 weeks")
+		require.NoError(t, cfg.Set(user, "resume_profile", p))
+		server := learningServer(t, false, "2 weeks")
+		result, err := (&StepInterpreter{LLM: NewLLMFormInterpreter(server.newClient(t)), Knowledge: knowledge, KnowledgeUser: user}).InterpretStep(ctx, makeSnap(field), &p)
+		require.NoError(t, err)
+		assert.Equal(t, "2 weeks", result.Fields[0].Value, "the answer itself is unaffected")
+	}
 	shape, _ := questionShape(field)
 	_, ok, err := catalog.Lookup(ctx, shape)
 	require.NoError(t, err)

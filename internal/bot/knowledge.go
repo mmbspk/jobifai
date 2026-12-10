@@ -3,6 +3,7 @@ package bot
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strconv"
 	"strings"
 
@@ -97,20 +98,29 @@ func (k *knowledgeBase) Resolve(ctx context.Context, user string, snap StepSnaps
 		Scope:   answerkit.Scope{Question: f.FieldSignature(snap.Platform), Employer: snap.EmployerKey, Job: f.JobID, Platform: snap.Platform},
 		Context: map[string]string{"job.title": f.JobTitle, "job.country": knowledge.CountryFromLocation(f.JobLocation)},
 	}
-	_ = k.base.Questions.RecordSighting(ctx, user, shape)
-	result, used, ok := k.base.Answer(ctx, user, q)
+	result, used, meaning, ok := k.base.Answer(ctx, user, q)
 	if !ok {
+		return FieldResolution{}, false
+	}
+	// Optional fields are filled from facts at no cost, as agreed, except pay:
+	// disclosing an expectation the employer made optional stays a choice.
+	if !f.Required && meaning.Requirement.Concept == "salary" {
 		return FieldResolution{}, false
 	}
 	value, ok := SelectedLabels(result, f.Options)
 	if !ok {
 		return FieldResolution{}, false
 	}
-	answerID := snap.Platform + "\x00" + f.FieldSignature(snap.Platform) + "\x00" + f.JobID
-	if err := k.base.Facts.RecordDependencies(ctx, user, answerID, used); err != nil {
-		return FieldResolution{}, false
+	evidence := make([]string, 0, len(used)+1)
+	for _, fact := range used {
+		for _, e := range fact.Evidence {
+			if e.Quote != "" {
+				evidence = append(evidence, e.Quote)
+			}
+		}
 	}
-	return FieldResolution{Ref: f.Ref, Source: SourceFact, Action: ActionFill, Value: value}, true
+	evidence = append(evidence, fmt.Sprintf("Shared question meaning %s, version %d; concept=%s", meaning.Signature[:12], meaning.Version, meaning.Requirement.Concept))
+	return FieldResolution{Ref: f.Ref, Source: SourceFact, Action: ActionFill, Value: value, factEvidence: evidence}, true
 }
 
 // Learn publishes a verified interpretation. Only choice sets whose meaning is

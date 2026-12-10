@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/rs/zerolog/log"
 	"github.com/user/jobifai/internal/answerkit"
 	"github.com/user/jobifai/internal/facts"
 	"github.com/user/jobifai/internal/questions"
@@ -74,23 +75,28 @@ func CountryFromLocation(location string) string {
 }
 
 // Answer returns exactly one supported rendering from current owned facts, or
-// false. A miss is not evidence that the candidate lacks the information.
-func (b *Base) Answer(ctx context.Context, user string, q Question) (answerkit.Result, []answerkit.Fact, bool) {
+// false. A miss is not evidence that the candidate lacks the information. A
+// sighting is recorded only for catalogued questions.
+func (b *Base) Answer(ctx context.Context, user string, q Question) (answerkit.Result, []answerkit.Fact, questions.Meaning, bool) {
+	var none questions.Meaning
 	if b == nil || user == "" || q.Shape.Kind == answerkit.UploadControl {
-		return answerkit.Result{}, nil, false
+		return answerkit.Result{}, nil, none, false
 	}
 	meaning, found, err := b.Questions.Lookup(ctx, q.Shape)
 	if err != nil || !found {
-		return answerkit.Result{}, nil, false
+		return answerkit.Result{}, nil, none, false
+	}
+	if err := b.Questions.RecordSighting(ctx, user, q.Shape); err != nil {
+		log.Debug().Err(err).Msg("answer knowledge: sighting not recorded")
 	}
 	req, ok := questions.Bind(meaning, q.Scope, q.Context)
 	if !ok || req.Kind != "fact" {
-		return answerkit.Result{}, nil, false
+		return answerkit.Result{}, nil, none, false
 	}
 	spec := q.Spec
 	if len(spec.Options) > 0 {
 		if spec.Options, ok = questions.Options(meaning, spec.Options); !ok {
-			return answerkit.Result{}, nil, false
+			return answerkit.Result{}, nil, none, false
 		}
 	}
 	candidates, err := b.Facts.Find(ctx, user, req.Concept)
@@ -100,27 +106,27 @@ func (b *Base) Answer(ctx context.Context, user string, q Question) (answerkit.R
 		}
 	}
 	if err != nil {
-		return answerkit.Result{}, nil, false
+		return answerkit.Result{}, nil, none, false
 	}
 	var chosen *answerkit.Result
 	var used []answerkit.Fact
 	for _, fact := range candidates {
 		result := answerkit.Render(user, fact, req, spec, b.Now())
 		if result.Outcome == answerkit.Conflict {
-			return answerkit.Result{}, nil, false
+			return answerkit.Result{}, nil, none, false
 		}
 		if result.Outcome != answerkit.Supported {
 			continue
 		}
 		if chosen != nil && (chosen.Text != result.Text || strings.Join(chosen.Selected, ",") != strings.Join(result.Selected, ",")) {
-			return answerkit.Result{}, nil, false
+			return answerkit.Result{}, nil, none, false
 		}
 		r := result
 		chosen = &r
 		used = append(used, fact)
 	}
 	if chosen == nil {
-		return answerkit.Result{}, nil, false
+		return answerkit.Result{}, nil, none, false
 	}
-	return *chosen, used, true
+	return *chosen, used, meaning, true
 }

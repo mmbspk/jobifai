@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"strings"
 
 	"github.com/user/jobifai/internal/answerkit"
 	"github.com/user/jobifai/internal/domain"
@@ -91,15 +90,13 @@ func (s *Store) Refresh(ctx context.Context, user string) (Projection, error) {
 }
 
 func replaceTx(ctx context.Context, tx *sql.Tx, p Projection) error {
-	// Withdrawn sources stay addressable for dependency checks. Historical
-	// application records and exact submitted answers are never modified.
-	if _, err := tx.ExecContext(ctx, `UPDATE candidate_facts SET state='withdrawn' WHERE user_id=?`, p.Owner); err != nil {
-		return err
-	}
+	// The projection is rebuilt whole from authoritative sources. Historical
+	// application records and exact submitted answers live elsewhere and are
+	// never modified here.
 	if _, err := tx.ExecContext(ctx, `DELETE FROM candidate_fact_links WHERE user_id=?`, p.Owner); err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM candidate_fact_search WHERE user_id=?`, p.Owner); err != nil {
+	if _, err := tx.ExecContext(ctx, `DELETE FROM candidate_facts WHERE user_id=?`, p.Owner); err != nil {
 		return err
 	}
 	for _, f := range p.Facts {
@@ -107,16 +104,7 @@ func replaceTx(ctx context.Context, tx *sql.Tx, p Projection) error {
 		if err != nil {
 			return err
 		}
-		if _, err = tx.ExecContext(ctx, `INSERT INTO candidate_facts(user_id,id,concept,fact_hash,definition_json,state) VALUES(?,?,?,?,?,?) ON CONFLICT(user_id,id) DO UPDATE SET concept=excluded.concept,fact_hash=excluded.fact_hash,definition_json=excluded.definition_json,state=excluded.state`, p.Owner, f.ID, f.Concept, digest(f), string(raw), f.Status); err != nil {
-			return err
-		}
-		var passages []string
-		for _, e := range f.Evidence {
-			if e.Quote != "" {
-				passages = append(passages, e.Quote)
-			}
-		}
-		if _, err = tx.ExecContext(ctx, `INSERT INTO candidate_fact_search(user_id,fact_id,passage) VALUES(?,?,?)`, p.Owner, f.ID, strings.Join(passages, "\n")); err != nil {
+		if _, err = tx.ExecContext(ctx, `INSERT INTO candidate_facts(user_id,id,concept,fact_hash,definition_json,state) VALUES(?,?,?,?,?,?)`, p.Owner, f.ID, f.Concept, digest(f), string(raw), f.Status); err != nil {
 			return err
 		}
 	}
@@ -188,86 +176,4 @@ func currentProjection(ctx context.Context, tx *sql.Tx, user string) error {
 		return ErrProjectionStale
 	}
 	return nil
-}
-
-// Search treats input as literal words, not a model-authored FTS expression.
-// It retrieves evidence candidates only; neither ranking nor similarity grants
-// truth, scope or permission. Empty results are not proof of a missing fact.
-func (s *Store) Search(ctx context.Context, user, text string, limit int) ([]answerkit.Fact, error) {
-	words := strings.Fields(text)
-	if len(words) > 16 {
-		words = words[:16]
-	}
-	if len(words) == 0 {
-		return []answerkit.Fact{}, nil
-	}
-	for i, w := range words {
-		words[i] = "\"" + strings.ReplaceAll(w, "\"", "\"\"") + "\""
-	}
-	if limit <= 0 || limit > 20 {
-		limit = 20
-	}
-	return s.query(ctx, user, `SELECT f.definition_json FROM candidate_fact_search s JOIN candidate_facts f ON f.user_id=s.user_id AND f.id=s.fact_id WHERE candidate_fact_search MATCH ? AND s.user_id=? AND f.state='current' ORDER BY rank LIMIT ?`, strings.Join(words, " OR "), user, limit)
-}
-
-// RecordDependencies pins an answer to the precise fact definitions it used.
-// It succeeds only if those definitions still match the current owned index.
-// This is audit/invalidation metadata, never permission to fill or submit.
-func (s *Store) RecordDependencies(ctx context.Context, user, answer string, used []answerkit.Fact) error {
-	if answer == "" || len(used) == 0 {
-		return errors.New("answer dependencies required")
-	}
-	tx, err := s.DB.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = tx.Rollback() }()
-	if _, err = tx.ExecContext(ctx, `UPDATE candidate_fact_projections SET user_id=user_id WHERE user_id=?`, user); err != nil {
-		return err
-	}
-	if err = currentProjection(ctx, tx, user); err != nil {
-		return err
-	}
-	if _, err = tx.ExecContext(ctx, `DELETE FROM candidate_answer_dependencies WHERE user_id=? AND answer_id=?`, user, answer); err != nil {
-		return err
-	}
-	for _, f := range used {
-		if f.Owner != user || f.ID == "" {
-			return ErrProjectionStale
-		}
-		var hash string
-		if err = tx.QueryRowContext(ctx, `SELECT fact_hash FROM candidate_facts WHERE user_id=? AND id=? AND state='current'`, user, f.ID).Scan(&hash); err != nil {
-			return err
-		}
-		if hash != digest(f) {
-			return ErrProjectionStale
-		}
-		if _, err = tx.ExecContext(ctx, `INSERT INTO candidate_answer_dependencies(user_id,answer_id,fact_id,fact_hash) VALUES(?,?,?,?)`, user, answer, f.ID, hash); err != nil {
-			return err
-		}
-	}
-	return tx.Commit()
-}
-
-// DependenciesCurrent must be checked before downstream reuse and effects.
-// Source edits block all reuse until refresh; afterwards only changed/withdrawn
-// dependencies invalidate an answer. Rebuilding indexes alone changes no hashes.
-func (s *Store) DependenciesCurrent(ctx context.Context, user, answer string) (bool, error) {
-	tx, err := s.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
-	if err != nil {
-		return false, err
-	}
-	defer func() { _ = tx.Rollback() }()
-	if err = currentProjection(ctx, tx, user); err != nil {
-		if errors.Is(err, ErrProjectionStale) {
-			return false, nil
-		}
-		return false, err
-	}
-	var count, stale int
-	err = tx.QueryRowContext(ctx, `SELECT COUNT(*),COALESCE(SUM(CASE WHEN f.state<>'current' OR f.fact_hash<>d.fact_hash THEN 1 ELSE 0 END),0) FROM candidate_answer_dependencies d JOIN candidate_facts f ON f.user_id=d.user_id AND f.id=d.fact_id WHERE d.user_id=? AND d.answer_id=?`, user, answer).Scan(&count, &stale)
-	if err != nil {
-		return false, err
-	}
-	return count > 0 && stale == 0, tx.Commit()
 }
