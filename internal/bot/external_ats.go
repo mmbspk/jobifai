@@ -400,7 +400,7 @@ func (b *Bot) greenhouseApply(ctx context.Context, page *rod.Page, lazy *lazyDoc
 		}
 
 		snap := captureStepSnapshot(fields, nil, "greenhouse", stepIdx, stepTitle)
-		scopeJobDependentFields(&snap, lazy.job)
+		scopeApplicationSnapshot(&snap, lazy)
 		lazy.applyCaps(capsFromFormFields(fields))
 		snap.EmployerKey = expectedTenant
 
@@ -413,7 +413,7 @@ func (b *Bot) greenhouseApply(ctx context.Context, page *rod.Page, lazy *lazyDoc
 			if _, err := b.prepareAnswerReviews(ctx, lazy, snap, interp, profile); err != nil {
 				return err
 			}
-			return fmt.Errorf("%w: step %d (%s)", errAdaptiveQuestionReview, stepIdx, interp.PauseReason)
+			return pausedStepError("", stepIdx, interp)
 		}
 
 		recordAdaptiveProposals(ctx, b.cfg.AdaptiveMapping, snap, interp)

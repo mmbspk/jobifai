@@ -63,7 +63,7 @@ func reconnectLinkedInFixture(raw string) string {
 	}
 	html := linkedInWorkerHTML(linkedInExpectedID(raw), "Acme Inc.")
 	html = strings.Replace(html, "<h1>Coordinator at Acme Inc.</h1>", "<h1>Coordinator</h1>", 1)
-	html = strings.Replace(html, `<label for="notice">How soon can you leave?</label><input id="notice">`, "", 1)
+	html = strings.Replace(html, `<label for="notice">How soon can you leave?</label><input id="notice" required>`, "", 1)
 	html = strings.Replace(html, `localStorage.setItem('lastNotice',document.getElementById('notice').value);`, "", 1)
 	return strings.Replace(html, "</main>", `<section class="jobs-description-content__text">`+strings.Repeat("Build reliable software and maintain production systems. ", 8)+`</section></main>`, 1)
 }

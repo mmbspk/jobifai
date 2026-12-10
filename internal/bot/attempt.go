@@ -204,7 +204,7 @@ func classifyApplyOutcome(err error) AttemptOutcome {
 		return OutcomeCancelled
 	case errors.Is(err, context.DeadlineExceeded):
 		return OutcomeTimedOut
-	case isCandidateDeferral(err):
+	case isCandidateDeferral(err), isAnswerFormatHold(err):
 		return OutcomeBlocked
 	default:
 		return OutcomeFailed
@@ -222,6 +222,9 @@ func finishAttempt(db *sql.DB, ac *AttemptContext, outcome AttemptOutcome, stage
 	}
 	if outcome == OutcomeBlocked && stage == "apply" && reasonCode == "apply_error" && strings.Contains(reasonText, errAdaptiveQuestionReview.Error()) {
 		reasonCode = "answer_confirmation"
+	}
+	if outcome == OutcomeBlocked && stage == "apply" && reasonCode == "apply_error" && strings.Contains(reasonText, errAnswerFormatHold.Error()) {
+		reasonCode = "answer_format"
 	}
 	elapsedMS := time.Since(ac.StartedAt).Milliseconds()
 
@@ -259,8 +262,8 @@ func finishAttempt(db *sql.DB, ac *AttemptContext, outcome AttemptOutcome, stage
 		return
 	}
 	if n, _ := res.RowsAffected(); n > 0 {
-		if reasonCode == "answer_confirmation" {
-			_, markErr := db.ExecContext(ctx, `UPDATE jobs_skipped SET failure_code='answer_confirmation' WHERE user_id=? AND id=?`, ac.UserID, ac.JobID)
+		if reasonCode == "answer_confirmation" || reasonCode == "answer_format" {
+			_, markErr := db.ExecContext(ctx, `UPDATE jobs_skipped SET failure_code=? WHERE user_id=? AND id=?`, reasonCode, ac.UserID, ac.JobID)
 			if markErr != nil {
 				log.Warn().Err(markErr).Str("attempt_id", ac.AttemptID).Msg("attempt: could not mark answer deferral")
 			}

@@ -19,7 +19,7 @@ import (
 func workPreferenceWorkerHTML(id, question string) string {
 	page := linkedInWorkerHTML(id, "Acme Inc.")
 	radio := fmt.Sprintf(`<fieldset><legend>%s</legend><label><input id=hybrid-yes name=hybrid type=radio value=yes required>Yes</label><label><input id=hybrid-no name=hybrid type=radio value=no required>No</label></fieldset>`, html.EscapeString(question))
-	page = strings.Replace(page, `<label for="notice">How soon can you leave?</label><input id="notice">`, radio, 1)
+	page = strings.Replace(page, `<label for="notice">How soon can you leave?</label><input id="notice" required>`, radio, 1)
 	page = strings.Replace(page, `localStorage.setItem('lastNotice',document.getElementById('notice').value);`, `const selected=document.querySelector('input[name=hybrid]:checked');if(!selected)return;localStorage.setItem('hybrid-choice',selected.value);`, 1)
 	return page + `<script>
  const openPreferenceForm=document.getElementById('cta').onclick;
@@ -121,7 +121,7 @@ func TestWorkerBrowser_HybridPreferenceSeekCompletesWithoutModel(t *testing.T) {
 		if !strings.Contains(raw, "/apply") {
 			return page
 		}
-		page = strings.Replace(page, `<label for="notice">How soon can you leave?</label><input id="notice">`, `<fieldset><legend>Are you willing to work in a hybrid setting?</legend><label><input name=hybrid type=radio value=yes required>Yes</label><label><input name=hybrid type=radio value=no required>No</label></fieldset>`, 1)
+		page = strings.Replace(page, `<label for="notice">How soon can you leave?</label><input id="notice" required>`, `<fieldset><legend>Are you willing to work in a hybrid setting?</legend><label><input name=hybrid type=radio value=yes required>Yes</label><label><input name=hybrid type=radio value=no required>No</label></fieldset>`, 1)
 		return strings.Replace(page, `localStorage.setItem('lastNotice',document.getElementById('notice').value);`, `const selected=document.querySelector('input[name=hybrid]:checked');if(!selected)return;localStorage.setItem('hybrid-choice',selected.value);`, 1)
 	})
 	job := seekJob{ID: "82345680", URL: "https://au.seek.com/job/82345680", Title: "Coordinator", Company: "Acme Inc.", EasyApply: true}
@@ -168,7 +168,7 @@ func TestWorkerBrowser_LaterSearchTargetAnswersUseThatCityForBothEngines(t *test
 					if !strings.Contains(raw, "/apply") {
 						return page
 					}
-					page = strings.Replace(page, `<label for="notice">How soon can you leave?</label><input id="notice">`, `<fieldset><legend>Are you comfortable working in a hybrid setting?</legend><label><input name=hybrid type=radio value=yes required>Yes</label><label><input name=hybrid type=radio value=no required>No</label></fieldset>`, 1)
+					page = strings.Replace(page, `<label for="notice">How soon can you leave?</label><input id="notice" required>`, `<fieldset><legend>Are you comfortable working in a hybrid setting?</legend><label><input name=hybrid type=radio value=yes required>Yes</label><label><input name=hybrid type=radio value=no required>No</label></fieldset>`, 1)
 					return strings.Replace(page, `localStorage.setItem('lastNotice',document.getElementById('notice').value);`, `const selected=document.querySelector('input[name=hybrid]:checked');if(!selected)return;localStorage.setItem('hybrid-choice',selected.value);`, 1)
 				})
 				target := preferences.SearchTargets[1]

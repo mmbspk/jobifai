@@ -46,9 +46,9 @@ func TestBindingConditions_DeterministicValuesRespectControlLimits(t *testing.T)
 	profile.PersonalInformation.Name = "Long candidate name"
 	profile.ApplicationDefaults.SalaryExpectation = "90000 AUD annually"
 	for _, field := range []SnapField{
-		{Ref: "f0", Label: "First name", Type: SnapTypeText, MaxChars: 3},
-		{Ref: "f0", Label: "Salary", Type: SnapTypeNumber},
-		{Ref: "f0", Label: "Salary", Type: SnapTypeText, HelpText: "Annual amount in EUR"},
+		{Ref: "f0", Label: "First name", Type: SnapTypeText, MaxChars: 3, Required: true},
+		{Ref: "f0", Label: "Salary", Type: SnapTypeNumber, Required: true},
+		{Ref: "f0", Label: "Salary", Type: SnapTypeText, HelpText: "Annual amount in EUR", Required: true},
 	} {
 		t.Run(field.Label+string(field.Type)+field.HelpText, func(t *testing.T) {
 			delegate := &stubLLM{}
@@ -56,6 +56,15 @@ func TestBindingConditions_DeterministicValuesRespectControlLimits(t *testing.T)
 			require.NoError(t, err)
 			require.True(t, result.Paused)
 			assert.Empty(t, result.Fields[0].Value)
+			assert.Zero(t, delegate.calls)
+			assert.True(t, technicalHoldPending(result.Fields[0]), "a known fact that does not fit the control is a technical hold")
+			assert.False(t, candidatePending(result.Fields[0]))
+			optional := field
+			optional.Required = false
+			blank, err := (&StepInterpreter{LLM: delegate}).InterpretStep(context.Background(), makeSnap(optional), profile)
+			require.NoError(t, err)
+			require.False(t, blank.Paused, "an optional field may stay blank when the known fact does not fit")
+			assert.Equal(t, ActionSkip, blank.Fields[0].Action)
 			assert.Zero(t, delegate.calls)
 		})
 	}

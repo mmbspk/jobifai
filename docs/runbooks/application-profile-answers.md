@@ -106,6 +106,37 @@ Unknown required facts defer that application while other eligible jobs continue
 Optional missing facts may stay blank. Provider/quota/cancellation/browser and
 identity/document failures keep their operational handling.
 
+### What reaches Needs confirmation
+
+Each unresolved field has one outcome. Only the first group asks the candidate.
+
+| Outcome | Handling |
+| --- | --- |
+| Missing information, a needed permission or clarification, or a proposal that failed independent verification after the bounded correction | Focused request in **Needs confirmation**; the application is deferred |
+| A supported answer that does not fit the control's choices, limits or the employer's validation, or several controls sharing one identity | Technical hold with code `answer_format` in job and attempt status. No candidate request is created and the hold does not count toward the three-failure run stop |
+| Provider, budget, output, persistence, cancellation or browser failures | Existing operational handling |
+
+Written-response boxes (textareas) are composed in the same proposal and
+verification batch as the step's other questions, from current profile evidence
+and the verified listing text. Listing text is untrusted context, never a
+candidate fact, and is not persisted with snapshots. Composed answers are scoped
+to that job and never reused for another. When no supported answer can be
+written, the request says so rather than reporting a missing fact. A LinkedIn
+**Cover letter** text box instead uses the cover document selected by the
+document policy, checked for owner and version before filling and again before
+Submit; its wording is never learned as a reusable answer.
+
+Optional fields join a model request only when a required or employer-rejected
+field on the same step needs one. An optional-only step makes no paid request.
+If a step does not advance after optional fields were left blank, one retry
+includes them, because markup alone cannot prove a field is optional. A field
+with a visible employer rejection is never left blank, and a declaration or
+consent without explicit confirmation still pauses for the candidate even when
+unmarked. Blank optional questions
+are saved quietly with lifecycle `optional`: they never notify, never appear as
+actionable reviews and never merge into an actionable review. They are the
+input for later answering from saved information.
+
 Review proposals are durable before provisional input. Exact verified fill text is
 recorded before advancing or submitting. **Needs confirmation** distinguishes
 not-used suggestions, filled answers, confirmed submissions and unknown outcomes.

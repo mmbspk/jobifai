@@ -304,7 +304,8 @@ func TestAdaptiveControl_AmbiguousLabelsPauseBeforeActions(t *testing.T) {
 	assert.True(t, interp.Paused)
 	assert.Zero(t, llm.calls)
 	for _, field := range interp.Fields {
-		assert.Equal(t, PendingAmbiguous, field.Reason)
+		assert.Equal(t, PendingDuplicateControl, field.Reason, "duplicate controls are a capture problem, not a candidate question")
+		assert.False(t, candidatePending(field))
 	}
 }
 

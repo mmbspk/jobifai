@@ -126,7 +126,11 @@ func buildFormSemanticRepairPrompt(profile *domain.ResumeProfile, snap StepSnaps
 	if err != nil {
 		return "", err
 	}
-	return buildBatchFormPrompt(profileJSON, fieldsJSON) + `
+	refs := make([]string, 0, len(rejected))
+	for _, failure := range rejected {
+		refs = append(refs, failure.Ref)
+	}
+	return buildBatchFormPrompt(profileJSON, fieldsJSON) + writtenResponsePromptSection(snap, refs) + `
 
 FORM_SEMANTIC_ANSWER_CORRECTION_V1
 Make one NEW proposal for each rejected field above, using the full current profile and evidence catalog. The earlier proposal failed local checks or independent verification. Correct its answer, binding or supporting facts materially; do not repeat an identical rejected claim, shuffle evidence, change typography or ask the verifier to approve it again. Re-read the exact question and available option labels, and recompute date-based experience without arbitrary undercounting or overlap.

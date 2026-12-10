@@ -20,10 +20,10 @@ import (
 // threeFieldForm returns a stable 3-field form snapshot used across cold/warm tests.
 func threeFieldForm(platform string) StepSnapshot {
 	return captureStepSnapshot([]formField{
-		{Type: "text", Question: "Total years of work experience", InputType: "text"},
-		{Type: "radio", Question: "Do you have a driver's licence?", InputType: "radio",
+		{Type: "text", Question: "Total years of work experience", InputType: "text", Required: true},
+		{Type: "radio", Question: "Do you have a driver's licence?", InputType: "radio", Required: true,
 			Options: []formFieldOption{{Label: "Yes"}, {Label: "No"}}},
-		{Type: "text", Question: "Current or most recent job title", InputType: "text"},
+		{Type: "text", Question: "Current or most recent job title", InputType: "text", Required: true},
 	}, nil, platform, 0, "Screening Questions")
 }
 
@@ -184,7 +184,7 @@ func TestMappingCache_PendingResolutions_NotReusable(t *testing.T) {
 	si := &StepInterpreter{LLM: llm, Mapping: store}
 
 	snap := captureStepSnapshot([]formField{
-		{Type: "text", Question: "Portfolio URL", InputType: "text"},
+		{Type: "text", Question: "Portfolio URL", InputType: "text", Required: true},
 	}, nil, "linkedin", 0, "Profile")
 
 	// Provider failures remain operational and grant no cache authority.
@@ -255,11 +255,11 @@ func TestMappingCache_CostSummary(t *testing.T) {
 
 	// Partial miss (1 new field).
 	snap4new := captureStepSnapshot([]formField{
-		{Type: "text", Question: "Total years of work experience", InputType: "text"},
-		{Type: "radio", Question: "Do you have a driver's licence?", InputType: "radio",
+		{Type: "text", Question: "Total years of work experience", InputType: "text", Required: true},
+		{Type: "radio", Question: "Do you have a driver's licence?", InputType: "radio", Required: true,
 			Options: []formFieldOption{{Label: "Yes"}, {Label: "No"}}},
-		{Type: "text", Question: "Current or most recent job title", InputType: "text"},
-		{Type: "text", Question: "Highest level of education completed", InputType: "text"},
+		{Type: "text", Question: "Current or most recent job title", InputType: "text", Required: true},
+		{Type: "text", Question: "Highest level of education completed", InputType: "text", Required: true},
 	}, nil, "seek", 0, "Screening Questions")
 	llm.proposals = []LLMFieldProposal{{Ref: "f3", Action: "fill", IntentType: FieldIntentProfile, BindingKey: "application_defaults.form_answers.education"}}
 	llm.err = nil
@@ -301,7 +301,7 @@ func TestMappingCache_CandidateUpdatesProfile_WarmHitUsesNewValue(t *testing.T) 
 	si := &StepInterpreter{LLM: llm, Mapping: store}
 	// Use a label the deterministic pass won't intercept so the LLM stub fires.
 	snap := captureStepSnapshot([]formField{
-		{Type: "text", Question: "How soon can you start?", InputType: "text"},
+		{Type: "text", Question: "How soon can you start?", InputType: "text", Required: true},
 	}, nil, "linkedin", 0, "Application Defaults")
 
 	// Cold run: LLM proposes a profile binding; value is resolved from profile1.
@@ -368,7 +368,7 @@ func TestMappingCache_ClearedProfileBinding_SurfacesAsUnresolved(t *testing.T) {
 
 	// Store a profile-bound mapping entry for a custom field.
 	snap := captureStepSnapshot([]formField{
-		{Type: "text", Question: "How soon can you start?", InputType: "text"},
+		{Type: "text", Question: "How soon can you start?", InputType: "text", Required: true},
 	}, nil, "linkedin", 0, "Availability")
 	require.NoError(t, reviewFixtureMappings(t, store, snap, []FieldResolution{{
 		Ref:        "f0",

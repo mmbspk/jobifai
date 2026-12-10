@@ -24,7 +24,7 @@ func seekURLApplyFixture(t *testing.T, badge bool) *Manager {
 	manager.seekBrowsers[pageTestUser] = workerFixtureBrowser(t, func(raw string) string {
 		page := seekWorkerHTML(raw)
 		if strings.Contains(raw, "/apply") {
-			page = strings.Replace(page, "<label for=\"notice\">How soon can you leave?</label><input id=\"notice\">", "", 1)
+			page = strings.Replace(page, "<label for=\"notice\">How soon can you leave?</label><input id=\"notice\" required>", "", 1)
 			page = strings.Replace(page, "localStorage.setItem('lastNotice',document.getElementById('notice').value);", "", 1)
 			return strings.Replace(page, "form.innerHTML='<h1 data-automation=\"application-success-title\">Application submitted</h1>'", "history.pushState({},'', '/job/82345680/apply/success');form.innerHTML='"+seekSentBannerFixture+"'", 1)
 		}

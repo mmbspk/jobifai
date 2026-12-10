@@ -168,7 +168,7 @@ func TestLegacyQuestions_UnresolvedWorkRightsStopBothWorkersBeforeNavigation(t *
 				if platform == domain.PlatformSeek {
 					html = seekWorkerHTML(raw)
 				}
-				html = strings.ReplaceAll(html, `<label for="notice">How soon can you leave?</label><input id="notice">`, question)
+				html = strings.ReplaceAll(html, `<label for="notice">How soon can you leave?</label><input id="notice" required>`, question)
 				html = strings.ReplaceAll(html, "next.onclick=()=>{", "next.onclick=()=>{localStorage.setItem('nextClicks','1');")
 				return html
 			})

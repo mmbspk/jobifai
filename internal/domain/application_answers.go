@@ -73,6 +73,9 @@ type ApplicationAnswerEncounter struct {
 	ProfileRevision   string                  `json:"profile_revision"`
 	UseStatus         string                  `json:"use_status"` // not_used|filled|replaced|submitted|submission_unknown
 	CreatedAt         string                  `json:"created_at"`
+	// Optional records a blank optional question for later answering. It is
+	// kept apart from actionable reviews and never notifies.
+	Optional bool `json:"-"`
 }
 
 type ApplicationAnswerReview struct {

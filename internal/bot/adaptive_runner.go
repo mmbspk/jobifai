@@ -164,6 +164,7 @@ func (b *Bot) adaptiveEasyApply(ctx context.Context, page *rod.Page, lazy *lazyD
 		return prefErr
 	}
 	si := &StepInterpreter{
+		DocumentText: b.applicationDocumentTextResolver(lazy),
 		KnownMissing: b.knownMissingChecker(lazy),
 		Preferences:  preferences,
 		LLM:          boundFormLLM(b.cfg.AdaptiveLLM),
@@ -205,11 +206,13 @@ func (b *Bot) adaptiveEasyApply(ctx context.Context, page *rod.Page, lazy *lazyD
 
 	const maxModalSteps = 30
 	rescannedSteps := map[int]int{}
+	optionalRetried := map[int]bool{}
 	var retryFields []formField
 	for stepIdx := 0; stepIdx < maxModalSteps; stepIdx++ {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
+		si.AnswerOptional = optionalRetried[stepIdx]
 
 		// Scan fields for this step.
 		var fields []formField
@@ -244,7 +247,7 @@ func (b *Bot) adaptiveEasyApply(ctx context.Context, page *rod.Page, lazy *lazyD
 			}
 		}
 		b.log.Debug().Int("step", stepIdx).Int("fields", len(fields)).Int("selects", selects).Msg("adaptive: scanned current controls")
-		scopeJobDependentFields(&snap, lazy.job)
+		scopeApplicationSnapshot(&snap, lazy)
 		lazy.applyCaps(capsFromFormFields(fields))
 		snap.EmployerKey = employerScope
 
@@ -259,8 +262,8 @@ func (b *Bot) adaptiveEasyApply(ctx context.Context, page *rod.Page, lazy *lazyD
 			if _, err := b.prepareAnswerReviews(ctx, lazy, snap, interp, profile); err != nil {
 				return err
 			}
-			log.Warn().Int("step", stepIdx).Str("reason", string(interp.PauseReason)).Msg("adaptive: this application was deferred for answer confirmation")
-			return fmt.Errorf("%w: step %d (%s)", errAdaptiveQuestionReview, stepIdx, interp.PauseReason)
+			log.Warn().Int("step", stepIdx).Str("reason", string(interp.PauseReason)).Msg("adaptive: this application was deferred")
+			return pausedStepError("", stepIdx, interp)
 		}
 
 		// Execute: fill fields + navigate.
@@ -295,19 +298,44 @@ func (b *Bot) adaptiveEasyApply(ctx context.Context, page *rod.Page, lazy *lazyD
 				}
 			}
 		}
+		if retryWithOptionalAnswers(err, interp, optionalRetried[stepIdx]) {
+			fresh, freshPage, scanErr := b.scanAdaptiveStep(ctx, page)
+			if scanErr != nil {
+				return fmt.Errorf("adaptive: rescan step %d: %w", stepIdx, scanErr)
+			}
+			if freshPage != nil {
+				filler.page = freshPage
+			}
+			optionalRetried[stepIdx] = true
+			retryFields = append([]formField{}, fresh...)
+			b.log.Debug().Int("step", stepIdx).Msg("adaptive: step did not advance; answering optional fields")
+			stepIdx--
+			continue
+		}
 		if err != nil && result.Outcome != StepOutcomeSubmitted {
 			if errors.Is(err, errAdaptiveStepUnchanged) {
+				filled := map[string]bool{}
+				for _, r := range interp.Fields {
+					filled[r.Ref] = r.Action == ActionFill
+				}
 				pending := StepInterpretation{}
 				for _, field := range snap.Fields {
-					if field.ValidationErr != "" {
-						pending.Fields = append(pending.Fields, FieldResolution{Ref: field.Ref, Source: SourceReview, Action: ActionSkip, Pending: true, Reason: PendingInvalidOption})
+					if field.ValidationErr == "" {
+						continue
 					}
+					// A rejected value we supplied is a representation problem.
+					// A blank field the employer now requires is missing information.
+					reason := PendingInvalidOption
+					if !filled[field.Ref] {
+						reason = PendingMissingProfile
+					}
+					pending.Fields = append(pending.Fields, FieldResolution{Ref: field.Ref, Source: SourceReview, Action: ActionSkip, Pending: true, Reason: reason})
 				}
 				if len(pending.Fields) > 0 {
 					if _, reviewErr := b.prepareAnswerReviews(ctx, lazy, snap, pending, profile); reviewErr != nil {
 						return reviewErr
 					}
-					return fmt.Errorf("%w: employer rejected the supported answer format after bounded correction", errAdaptiveQuestionReview)
+					return pausedStepError("employer rejected the answer after bounded correction at ", stepIdx, pending)
 				}
 			}
 			return fmt.Errorf("adaptive: execute step %d: %w", stepIdx, err)
@@ -582,6 +610,9 @@ func (f *linkedInRodFiller) Fill(ctx context.Context, field SnapField, res Field
 	if res.Action == ActionUpload {
 		return f.bot.fillAdaptiveDocument(ctx, f.page, f.lazy, field)
 	}
+	if res.Source == SourceDocument {
+		return f.bot.fillApplicationDocumentText(ctx, f.page, f.lazy, field, res)
+	}
 
 	var profile *domain.ResumeProfile
 	if f.bot != nil {
@@ -628,6 +659,9 @@ func (f *linkedInRodFiller) IsSubmitReady(ctx context.Context) (bool, error) {
 	}
 	ready := applyPrimaryIsSubmit(kind)
 	if ready && f.lazy != nil {
+		if err := f.bot.verifyApplicationDocumentText(ctx, f.lazy); err != nil {
+			return false, err
+		}
 		if f.lazy.policyBlocked() {
 			return false, fmt.Errorf("documents: %s", f.lazy.holdReason)
 		}
@@ -863,11 +897,13 @@ func (b *Bot) adaptiveSeekApply(ctx context.Context, page *rod.Page, lazy *lazyD
 
 	const maxFormSteps = 15
 	rescannedSteps := map[int]int{}
+	optionalRetried := map[int]bool{}
 	var retryFields []formField
 	for stepIdx := 0; stepIdx < maxFormSteps; stepIdx++ {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
+		si.AnswerOptional = optionalRetried[stepIdx]
 		if b.cfg.BrowserMeter != nil {
 			if !DestructiveActionAllowed(b.cfg.BrowserMeter) {
 				return fmt.Errorf("seek adaptive: %w", b.cfg.BrowserMeter.Err())
@@ -903,7 +939,7 @@ func (b *Bot) adaptiveSeekApply(ctx context.Context, page *rod.Page, lazy *lazyD
 		}
 
 		snap := captureStepSnapshot(fields, nil, "seek", stepIdx, stepTitle)
-		scopeJobDependentFields(&snap, lazy.job)
+		scopeApplicationSnapshot(&snap, lazy)
 		lazy.applyCaps(capsFromFormFields(fields))
 		snap.EmployerKey = employerScope
 
@@ -916,7 +952,7 @@ func (b *Bot) adaptiveSeekApply(ctx context.Context, page *rod.Page, lazy *lazyD
 			if _, err := b.prepareAnswerReviews(ctx, lazy, snap, interp, profile); err != nil {
 				return err
 			}
-			return fmt.Errorf("%w: step %d (%s)", errAdaptiveQuestionReview, stepIdx, interp.PauseReason)
+			return pausedStepError("", stepIdx, interp)
 		}
 
 		recordAdaptiveProposals(ctx, b.cfg.AdaptiveMapping, snap, interp)
@@ -940,6 +976,12 @@ func (b *Bot) adaptiveSeekApply(ctx context.Context, page *rod.Page, lazy *lazyD
 				stepIdx--
 				continue
 			}
+		}
+		if retryWithOptionalAnswers(err, interp, optionalRetried[stepIdx]) {
+			optionalRetried[stepIdx] = true
+			b.log.Debug().Int("step", stepIdx).Msg("seek adaptive: step did not advance; answering optional fields")
+			stepIdx--
+			continue
 		}
 		if err != nil && result.Outcome != StepOutcomeSubmitted {
 			return fmt.Errorf("seek adaptive: execute step %d: %w", stepIdx, err)

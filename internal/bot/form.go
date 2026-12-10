@@ -1765,20 +1765,25 @@ func resolveFormFieldAnswer(answer string, err error, _ string) (string, error) 
 // A missing optional answer may stay empty. A joined operational failure must
 // still stop the form, even when it also carries the question-review sentinel.
 func onlyFormQuestionReview(err error) bool {
-	if err == errAdaptiveQuestionReview {
+	return onlyCause(err, errAdaptiveQuestionReview)
+}
+
+// onlyCause reports whether every leaf cause of err is target.
+func onlyCause(err, target error) bool {
+	if err == target {
 		return true
 	}
 	switch wrapped := err.(type) {
 	case interface{ Unwrap() []error }:
 		causes := wrapped.Unwrap()
 		for _, cause := range causes {
-			if !onlyFormQuestionReview(cause) {
+			if !onlyCause(cause, target) {
 				return false
 			}
 		}
 		return len(causes) > 0
 	case interface{ Unwrap() error }:
-		return onlyFormQuestionReview(wrapped.Unwrap())
+		return onlyCause(wrapped.Unwrap(), target)
 	}
 	return false
 }
@@ -2079,7 +2084,7 @@ func (b *Bot) fillFormStepOnce(ctx context.Context, page *rod.Page, lazy *lazyDo
 			platform = "unknown"
 		}
 		snap := captureStepSnapshot(fields, nil, platform, 0, "shadow-step")
-		scopeJobDependentFields(&snap, lazy.job)
+		scopeApplicationSnapshot(&snap, lazy)
 		snap.EmployerKey = lazy.job.Company
 		b.cfg.ShadowStepFn(ctx, snap)
 	}

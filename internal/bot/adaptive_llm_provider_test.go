@@ -89,10 +89,10 @@ func (cs *countingServer) newClient(t *testing.T) *llm.Client {
 // so the mapping DB entries are compatible.
 func providerThreeFieldSnap() StepSnapshot {
 	return captureStepSnapshot([]formField{
-		{Type: "text", Question: "Total years of work experience", InputType: "text"},
-		{Type: "radio", Question: "Do you have a driver's licence?", InputType: "radio",
+		{Type: "text", Question: "Total years of work experience", InputType: "text", Required: true},
+		{Type: "radio", Question: "Do you have a driver's licence?", InputType: "radio", Required: true,
 			Options: []formFieldOption{{Label: "Yes"}, {Label: "No"}}},
-		{Type: "text", Question: "Current or most recent job title", InputType: "text"},
+		{Type: "text", Question: "Current or most recent job title", InputType: "text", Required: true},
 	}, nil, "linkedin", 0, "Screening Questions")
 }
 
@@ -287,11 +287,11 @@ func TestLLMFormInterpreter_PartialMiss_TwoBatchesWithNewField(t *testing.T) {
 
 	// Partial snap: same 3 known fields + 1 new field.
 	snap4 := captureStepSnapshot([]formField{
-		{Type: "text", Question: "Total years of work experience", InputType: "text"},
-		{Type: "radio", Question: "Do you have a driver's licence?", InputType: "radio",
+		{Type: "text", Question: "Total years of work experience", InputType: "text", Required: true},
+		{Type: "radio", Question: "Do you have a driver's licence?", InputType: "radio", Required: true,
 			Options: []formFieldOption{{Label: "Yes"}, {Label: "No"}}},
-		{Type: "text", Question: "Current or most recent job title", InputType: "text"},
-		{Type: "text", Question: "Earliest available start date", InputType: "text"},
+		{Type: "text", Question: "Current or most recent job title", InputType: "text", Required: true},
+		{Type: "text", Question: "Earliest available start date", InputType: "text", Required: true},
 	}, nil, "linkedin", 0, "Screening Questions")
 
 	interpreter := &LLMFormInterpreter{client: srv.newClient(t)}

@@ -198,6 +198,11 @@ func (a *LLMFormInterpreter) verifyGroundedProposalsWithDiagnostics(ctx context.
 		return nil, nil, ErrLLMUnavailable
 	}
 	prompt := buildGroundedVerificationPrompt(profileJSON, candidatesJSON)
+	candidateRefs := make([]string, 0, len(candidates))
+	for _, candidate := range candidates {
+		candidateRefs = append(candidateRefs, candidate.Ref)
+	}
+	prompt += writtenResponseVerificationSection(snap, candidateRefs)
 	raw, err := chatFormJSON(newFormAnswerOperation(ctx, false), a.client, prompt, formJSONVerification, func(raw string) (string, error) {
 		text := extractJSONArray(raw)
 		var verdicts []groundedVerificationVerdict
