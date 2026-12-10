@@ -278,6 +278,7 @@ func (b *Bot) adaptiveEasyApply(ctx context.Context, page *rod.Page, lazy *lazyD
 		result, err := se.ExecuteStep(ctx, snap, interp, filler)
 		verifiedRefs := writeVerifiedFilledStep(ctx, b.cfg.AdaptiveMapping, snap, interp, result)
 		invalidateFailedMappings(ctx, b.cfg.AdaptiveMapping, snap, interp, result)
+		b.reportFactRejections(ctx, interp, result.FieldsFailed)
 		if adaptiveRecoveryCanRescan(err, result) && rescannedSteps[stepIdx] < se.Bounds.MaxFillAttempts && !interpretationUploads(interp) {
 			fresh, freshPage, changed, scanErr := b.newAdaptiveControls(ctx, page, snap, lazy.job)
 			if scanErr != nil {
@@ -292,6 +293,7 @@ func (b *Bot) adaptiveEasyApply(ctx context.Context, page *rod.Page, lazy *lazyD
 					failed := result
 					failed.FieldsFailed = attachAdaptiveValidationFeedback(fresh, snap, interp, lazy.job)
 					invalidateFailedMappings(ctx, b.cfg.AdaptiveMapping, snap, interp, failed)
+					b.reportFactRejections(ctx, interp, failed.FieldsFailed)
 					retryFields, filler.page = fresh, freshPage
 					rescannedSteps[stepIdx]++
 					b.log.Debug().Int("step", stepIdx).Int("rescan", rescannedSteps[stepIdx]).Msg("adaptive: newly rendered controls require fresh interpretation")
@@ -968,6 +970,7 @@ func (b *Bot) adaptiveSeekApply(ctx context.Context, page *rod.Page, lazy *lazyD
 		result, err := se.ExecuteStep(ctx, snap, interp, filler)
 		verifiedRefs := writeVerifiedFilledStep(ctx, b.cfg.AdaptiveMapping, snap, interp, result)
 		invalidateFailedMappings(ctx, b.cfg.AdaptiveMapping, snap, interp, result)
+		b.reportFactRejections(ctx, interp, result.FieldsFailed)
 		if adaptiveRecoveryCanRescan(err, result) && rescannedSteps[stepIdx] < se.Bounds.MaxFillAttempts && !interpretationUploads(interp) {
 			fresh, freshPage, changed, scanErr := b.newAdaptiveControls(ctx, page, snap, lazy.job)
 			if scanErr != nil {

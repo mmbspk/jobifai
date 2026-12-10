@@ -179,25 +179,70 @@ func (s *Store) RecordVerified(ctx context.Context, user string, shape Shape, re
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
-	_, err = tx.ExecContext(ctx, `INSERT INTO question_meanings(signature,shape_json,requirement_json,options_json) VALUES(?,?,?,?)
- ON CONFLICT(signature) DO UPDATE SET
-  state=CASE WHEN question_meanings.requirement_json=excluded.requirement_json AND question_meanings.options_json=excluded.options_json THEN question_meanings.state ELSE 'disputed' END,
-  updated_at=CURRENT_TIMESTAMP`, sig, string(shapeJSON), string(reqJSON), string(optJSON))
-	if err != nil {
+	var state, storedReq, storedOpts string
+	err = tx.QueryRowContext(ctx, `SELECT state,requirement_json,options_json FROM question_meanings WHERE signature=?`, sig).Scan(&state, &storedReq, &storedOpts)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		if _, err = tx.ExecContext(ctx, `INSERT INTO question_meanings(signature,shape_json,requirement_json,options_json) VALUES(?,?,?,?)`, sig, string(shapeJSON), string(reqJSON), string(optJSON)); err != nil {
+			return err
+		}
+		state, storedReq, storedOpts = StateCandidate, string(reqJSON), string(optJSON)
+	case err != nil:
 		return err
 	}
-	// Count this user's agreement only for the stored reading. One user
-	// confirming repeatedly still counts once.
-	if _, err = tx.ExecContext(ctx, `INSERT INTO question_meaning_confirmations(user_id,signature) SELECT ?,signature FROM question_meanings WHERE signature=? AND state<>'disputed' AND requirement_json=? AND options_json=? ON CONFLICT(user_id,signature) DO NOTHING`, user, sig, string(reqJSON), string(optJSON)); err != nil {
-		return err
-	}
-	if _, err = tx.ExecContext(ctx, `UPDATE question_meanings SET state='verified',updated_at=CURRENT_TIMESTAMP WHERE signature=? AND state='candidate' AND (SELECT COUNT(*) FROM question_meaning_confirmations WHERE signature=?)>=?`, sig, sig, MinConfirmations); err != nil {
-		return err
+	agrees := storedReq == string(reqJSON) && storedOpts == string(optJSON)
+	switch {
+	case state == StateRetired || state == StateDisputed:
+		// Retired and disputed meanings change only through an admin reset.
+	case !agrees:
+		if err = setStateTx(ctx, tx, sig, user, StateDisputed, "A verified reading of this question differs from the stored meaning"); err != nil {
+			return err
+		}
+	default:
+		// Count this user's agreement once, however often they confirm it.
+		if _, err = tx.ExecContext(ctx, `INSERT INTO question_meaning_confirmations(user_id,signature) VALUES(?,?) ON CONFLICT(user_id,signature) DO NOTHING`, user, sig); err != nil {
+			return err
+		}
+		var confirmations int
+		if err = tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM question_meaning_confirmations WHERE signature=?`, sig).Scan(&confirmations); err != nil {
+			return err
+		}
+		if state == StateCandidate && confirmations >= MinConfirmations {
+			if err = setStateTx(ctx, tx, sig, "", StateVerified, "Confirmed by independently verified readings from distinct users"); err != nil {
+				return err
+			}
+		}
 	}
 	if err := sightingTx(ctx, tx, user, sig); err != nil {
 		return err
 	}
 	return tx.Commit()
+}
+
+// Meaning states. Only verified meanings answer questions.
+const (
+	StateCandidate = "candidate"
+	StateVerified  = "verified"
+	StateDisputed  = "disputed"
+	StateRetired   = "retired"
+)
+
+// setStateTx changes a meaning's state and records why. user is the actor,
+// empty for automatic changes.
+func setStateTx(ctx context.Context, tx *sql.Tx, sig, user, state, reason string) error {
+	if _, err := tx.ExecContext(ctx, `UPDATE question_meanings SET state=?,state_reason=?,updated_at=CURRENT_TIMESTAMP WHERE signature=?`, state, reason, sig); err != nil {
+		return err
+	}
+	return eventTx(ctx, tx, sig, user, state, reason)
+}
+
+func eventTx(ctx context.Context, tx *sql.Tx, sig, user, kind, reason string) error {
+	var actor any
+	if user != "" {
+		actor = user
+	}
+	_, err := tx.ExecContext(ctx, `INSERT INTO question_meaning_events(signature,user_id,kind,reason) VALUES(?,?,?,?)`, sig, actor, kind, reason)
+	return err
 }
 
 // MinConfirmations is how many distinct users' independently verified

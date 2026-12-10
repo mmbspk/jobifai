@@ -20,6 +20,7 @@ import (
 	"github.com/user/jobifai/internal/documents"
 	"github.com/user/jobifai/internal/domain"
 	"github.com/user/jobifai/internal/jobpage"
+	"github.com/user/jobifai/internal/questions"
 	"github.com/user/jobifai/internal/quota"
 	"github.com/user/jobifai/internal/resume"
 	"github.com/user/jobifai/internal/retention"
@@ -64,6 +65,9 @@ type Services struct {
 	FetchVerifiedJobPage func(context.Context, string, string) (string, error)
 	ReadJobPage          func(context.Context, string, string) (jobpage.Result, error)
 	ApplicationAnswers   ApplicationAnswersService
+	// QuestionCatalog reviews and retires shared question meanings. Nil
+	// disables the admin catalog endpoints.
+	QuestionCatalog QuestionCatalogAdmin
 	// LLMFactory builds a fresh Extractor+Tailor for the given user from the
 	// current stored config/secrets. Called per-request so changes take effect
 	// immediately without a server restart.
@@ -387,4 +391,13 @@ func parseTime(s string) (time.Time, error) {
 		return t, nil
 	}
 	return time.Time{}, fmt.Errorf("unrecognized timestamp %q", s)
+}
+
+// QuestionCatalogAdmin lists, retires and resets shared question meanings.
+// Entries hold question wording and interpretation only, never answers.
+type QuestionCatalogAdmin interface {
+	List(ctx context.Context, state string, limit int) ([]questions.Entry, error)
+	Events(ctx context.Context, limit int) ([]questions.Event, error)
+	Retire(ctx context.Context, signature, actor, reason string) error
+	Reset(ctx context.Context, signature, actor string) error
 }

@@ -24,6 +24,9 @@ const SourceFact ResolutionSource = "fact"
 type AnswerKnowledge interface {
 	Resolve(ctx context.Context, user string, snap StepSnapshot, f SnapField) (FieldResolution, bool)
 	Learn(ctx context.Context, user string, profile *domain.ResumeProfile, f SnapField, req answerkit.Requirement)
+	// ReportRejected records that the employer's form rejected an answer
+	// rendered from the shared meaning with this signature.
+	ReportRejected(ctx context.Context, user, signature string)
 }
 
 type knowledgeBase struct {
@@ -31,10 +34,17 @@ type knowledgeBase struct {
 }
 
 func newAnswerKnowledge(f *facts.Store, q *questions.Store) AnswerKnowledge {
+	return newSampledAnswerKnowledge(f, q, 0)
+}
+
+// newSampledAnswerKnowledge sends sampleRate of catalog hits back through the
+// checked model path for re-verification.
+func newSampledAnswerKnowledge(f *facts.Store, q *questions.Store, sampleRate float64) AnswerKnowledge {
 	base := knowledge.New(f, q)
 	if base == nil {
 		return nil
 	}
+	base.SampleRate = sampleRate
 	return &knowledgeBase{base: base}
 }
 
@@ -120,7 +130,28 @@ func (k *knowledgeBase) Resolve(ctx context.Context, user string, snap StepSnaps
 		}
 	}
 	evidence = append(evidence, fmt.Sprintf("Shared question meaning %s, version %d; concept=%s", meaning.Signature[:12], meaning.Version, meaning.Requirement.Concept))
-	return FieldResolution{Ref: f.Ref, Source: SourceFact, Action: ActionFill, Value: value, factEvidence: evidence}, true
+	return FieldResolution{Ref: f.Ref, Source: SourceFact, Action: ActionFill, Value: value, factEvidence: evidence, factMeaning: meaning.Signature}, true
+}
+
+func (k *knowledgeBase) ReportRejected(ctx context.Context, user, signature string) {
+	k.base.ReportRejected(ctx, user, signature)
+}
+
+// reportFactRejections tells the catalog which fact answers the employer's
+// form refused, so meanings rejected for several users are disputed.
+func (b *Bot) reportFactRejections(ctx context.Context, interp StepInterpretation, failedRefs []string) {
+	if b.cfg.Knowledge == nil || len(failedRefs) == 0 {
+		return
+	}
+	failed := make(map[string]bool, len(failedRefs))
+	for _, ref := range failedRefs {
+		failed[ref] = true
+	}
+	for _, r := range interp.Fields {
+		if failed[r.Ref] && r.Source == SourceFact && r.factMeaning != "" {
+			b.cfg.Knowledge.ReportRejected(ctx, b.cfg.UserID, r.factMeaning)
+		}
+	}
 }
 
 // Learn publishes a verified interpretation. Option meanings are derived
