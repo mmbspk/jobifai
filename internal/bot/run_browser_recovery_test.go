@@ -27,7 +27,7 @@ func (reconnectScorer) EvaluateJob(context.Context, *domain.ResumeProfile, strin
 // tolerate only the expected dead transport after cancelling its listener.
 func reconnectFixtureBrowser(t *testing.T, dispatch func(string) string) *rod.Browser {
 	t.Helper()
-	br := launchTestBrowser(t)
+	br := launchDedicatedTestBrowser(t)
 	router := br.HijackRequests()
 	router.MustAdd("*", func(request *rod.Hijack) {
 		request.Response.SetHeader("Content-Type", "text/html; charset=utf-8")
@@ -72,6 +72,8 @@ func TestRunBrowserRecoveryContinuesKeywordAfterConfirmedSubmission(t *testing.T
 	for _, mode := range []domain.ApplyEngineMode{domain.ApplyEngineLegacy, domain.ApplyEngineAdaptive} {
 		for _, platform := range []domain.Platform{domain.PlatformLinkedIn, domain.PlatformSeek} {
 			t.Run(string(mode)+"/"+string(platform), func(t *testing.T) {
+				// Each engine/board pair owns its database and dedicated browsers.
+				t.Parallel()
 				database := openMappingDB(t)
 				settings := config.NewStore(database)
 				require.NoError(t, settings.Set(domain.SystemUserID, keyApplyEngineConfig, domain.ApplyEngineConfig{Mode: mode}))

@@ -21,13 +21,11 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/go-rod/rod"
-	"github.com/go-rod/rod/lib/launcher"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	appdb "github.com/user/jobifai/internal/db"
@@ -40,31 +38,6 @@ const jsLinkedInClickCTA = `(expectedID) => {
  const id=expectedID || ((location.pathname.match(/^\/jobs\/view\/([^/]+)/)||[])[1]||'');
  return JSON.parse((` + jsLinkedInResolve + `)(id,true)).action;
 }`
-
-// launchTestBrowser starts a headless Chromium for the test and returns a
-// connected *rod.Browser. Skips the test if Chromium cannot be launched.
-func launchTestBrowser(t *testing.T) *rod.Browser {
-	br, _ := launchTestBrowserEndpoint(t)
-	return br
-}
-
-func launchTestBrowserEndpoint(t *testing.T) (*rod.Browser, string) {
-	t.Helper()
-	l := launcher.New().Headless(true).NoSandbox(os.Getenv("CI") != "")
-	if bin := os.Getenv("ROD_BROWSER_BIN"); bin != "" {
-		l = l.Bin(bin)
-	}
-	u, err := l.Launch()
-	if err != nil {
-		if os.Getenv("CI") != "" {
-			t.Fatalf("Chromium required in CI: %v", err)
-		}
-		t.Skipf("skip browser fixture test: cannot launch Chromium: %v", err)
-	}
-	br := rod.New().ControlURL(u).MustConnect()
-	t.Cleanup(func() { _ = br.Close() })
-	return br, u
-}
 
 // fixtureServer starts an httptest server serving html at /jobs/view/targetJobID
 // and the "wrong" job at /jobs/view/wrongJobID. Returns server + cleanup.

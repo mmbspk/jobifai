@@ -73,7 +73,7 @@ make web-dev        — start Vite dev server (proxies /api → Go on :8081)
 make run            — web-build + build + start server on :8081
 make start          — concurrent dev: Go + Vite dev server
 make dev            — run with air (hot reload)
-make test           — go test ./... -race -count=1
+make test           — Go tests via scripts/ci_plan.py (-race, coverage → coverage.out; internal/bot split into JOBIFAI_BOT_SHARDS=4 processes; use JOBIFAI_BOT_SHARDS=2 on smaller machines)
 make test-web       — Vitest (web/)
 make test-all       — Go + frontend unit tests
 make test-coverage  — Go + frontend coverage reports

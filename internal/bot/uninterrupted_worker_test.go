@@ -230,6 +230,8 @@ func TestUninterruptedWorker_SearchListingApplicationRecovery(t *testing.T) {
 	for _, mode := range []domain.ApplyEngineMode{domain.ApplyEngineLegacy, domain.ApplyEngineAdaptive} {
 		for _, platform := range []domain.Platform{domain.PlatformLinkedIn, domain.PlatformSeek} {
 			t.Run(string(mode)+"/"+string(platform), func(t *testing.T) {
+				// Each engine/board pair owns its database, user and browser.
+				t.Parallel()
 				database := openMappingDB(t)
 				settings := config.NewStore(database)
 				user := "uninterrupted-" + string(mode) + "-" + string(platform)

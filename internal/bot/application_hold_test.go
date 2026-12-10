@@ -84,6 +84,7 @@ func TestApplicationHold_FirstFormBudgetStopsNativeWorker(t *testing.T) {
 	for _, platform := range []domain.Platform{domain.PlatformLinkedIn, domain.PlatformSeek} {
 		for _, mode := range []domain.ApplyEngineMode{domain.ApplyEngineLegacy, domain.ApplyEngineAdaptive} {
 			t.Run(string(platform)+"/"+string(mode), func(t *testing.T) {
+				t.Parallel()
 				b, br, ctx, model, scorer := applicationHoldFixture(t, platform, mode, recovery.BudgetExceeded)
 				page, err := br.Page(proto.TargetCreateTarget{URL: "about:blank"})
 				require.NoError(t, err)
