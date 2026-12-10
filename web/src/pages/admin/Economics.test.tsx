@@ -58,6 +58,7 @@ beforeEach(() => {
     if (url.includes('/admin/economics/tasks')) return Promise.resolve(TASKS_FIXTURE)
     if (url.includes('/admin/economics/models')) return Promise.resolve(MODELS_FIXTURE)
     if (url.includes('/admin/economics/users')) return Promise.resolve(USERS_FIXTURE)
+    if (url.includes('/admin/answer-metrics')) return Promise.resolve({ period: '30d', fields: { total: 0, by_outcome: {} }, reasons: [], applications: { attempts: 0, submitted: 0, by_reason: {}, model_calls: 0, credits: 0 }, catalog: { by_state: {}, sightings: 0, sampled: 0, rejected: 0 } })
     return Promise.resolve({})
   })
 })

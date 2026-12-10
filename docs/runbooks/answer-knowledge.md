@@ -132,6 +132,27 @@ Meanings hold question wording and interpretation only, never answers.
   options, document review stops) never count. Legacy and external ATS paths do
   not report rejections yet.
 
+## Measuring answer quality
+
+**Admin → Economics → Answer quality** shows, for the chosen period:
+
+- **Answered without a model call:** the share of answered questions that came
+  from the profile, facts and shared meanings, saved mappings or documents.
+  This is the main number to watch as coverage widens.
+- **From facts and shared meanings:** the part of that share this knowledge
+  layer contributes.
+- **Model calls and credits per application:** from the usage ledger, for the
+  same application attempts.
+- **Questions by outcome** and **why questions were not answered:** asked the
+  candidate (missing information, permission, verification, composition),
+  technical holds and failures, by reason.
+- **Applications by outcome** and **shared meanings** by state, with sightings,
+  samples and form rejections.
+
+Each question counts once per application attempt, with its final outcome
+(`answer_outcomes`, migration 076). Only an opaque field key, the outcome and
+the reason are stored: never question text, answers or facts.
+
 ## Not included yet
 
 - Paid background rechecks of saved questions. They need an agreed budget and
