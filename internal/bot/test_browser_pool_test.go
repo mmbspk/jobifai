@@ -130,17 +130,40 @@ func launchTestBrowser(t *testing.T) *rod.Browser {
 
 func (p *testBrowserPool) launch(t *testing.T) *rod.Browser {
 	t.Helper()
-	base := p.acquire(t)
+	for attempt := 1; ; attempt++ {
+		base := p.acquire(t)
+		br, err := isolatedTestContext(base)
+		if err != nil {
+			// A process can still answer Version while it shuts down after a
+			// crash or Close, so only a context that opens a tab is handed out.
+			p.discard(base)
+			if attempt == 3 {
+				t.Fatalf("create isolated browser context: %v", err)
+			}
+			continue
+		}
+		t.Cleanup(func() {
+			_ = br.Close()
+			p.release(base)
+		})
+		return br
+	}
+}
+
+func isolatedTestContext(base *rod.Browser) (*rod.Browser, error) {
 	br, err := base.Incognito()
 	if err != nil {
-		p.discard(base)
-		t.Fatalf("create isolated browser context: %v", err)
+		return nil, err
 	}
-	t.Cleanup(func() {
+	probe, err := br.Timeout(10 * time.Second).Page(proto.TargetCreateTarget{})
+	if err == nil {
+		err = probe.Close()
+	}
+	if err != nil {
 		_ = br.Close()
-		p.release(base)
-	})
-	return br
+		return nil, err
+	}
+	return br, nil
 }
 
 // launchDedicatedTestBrowser starts a Chromium process owned by one test, for
