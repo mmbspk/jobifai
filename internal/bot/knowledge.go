@@ -137,14 +137,17 @@ func (k *knowledgeBase) ReportRejected(ctx context.Context, user, signature stri
 	k.base.ReportRejected(ctx, user, signature)
 }
 
-// reportFactRejections tells the catalog which fact answers the employer's
-// form refused, so meanings rejected for several users are disputed.
-func (b *Bot) reportFactRejections(ctx context.Context, interp StepInterpretation, failedRefs []string) {
-	if b.cfg.Knowledge == nil || len(failedRefs) == 0 {
+// reportFactValidationRejections tells the catalog which fact answers the
+// employer's form visibly rejected, so meanings rejected for several users are
+// disputed. Pass only refs from attachAdaptiveValidationFeedback: technical
+// fill failures (detached controls, missing refs, stale options) are not
+// rejections of a meaning.
+func (b *Bot) reportFactValidationRejections(ctx context.Context, interp StepInterpretation, validationRefs []string) {
+	if b.cfg.Knowledge == nil || len(validationRefs) == 0 {
 		return
 	}
-	failed := make(map[string]bool, len(failedRefs))
-	for _, ref := range failedRefs {
+	failed := make(map[string]bool, len(validationRefs))
+	for _, ref := range validationRefs {
 		failed[ref] = true
 	}
 	for _, r := range interp.Fields {

@@ -38,9 +38,11 @@ type Event struct {
 	ID        int64  `json:"id"`
 	Signature string `json:"signature"`
 	Actor     string `json:"actor,omitempty"`
-	Kind      string `json:"kind"`
-	Reason    string `json:"reason,omitempty"`
-	CreatedAt string `json:"created_at"`
+	// ActorEmail is set for admin actions (retire and reset) only.
+	ActorEmail string `json:"actor_email,omitempty"`
+	Kind       string `json:"kind"`
+	Reason     string `json:"reason,omitempty"`
+	CreatedAt  string `json:"created_at"`
 }
 
 func (s *Store) changeState(ctx context.Context, sig, actor, state, reason string, from []string, clearConfirmations bool) error {
@@ -49,10 +51,13 @@ func (s *Store) changeState(ctx context.Context, sig, actor, state, reason strin
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
-	var current string
-	if err := tx.QueryRowContext(ctx, `SELECT state FROM question_meanings WHERE signature=?`, sig).Scan(&current); errors.Is(err, sql.ErrNoRows) {
+	if found, err := lockMeaningTx(ctx, tx, sig); err != nil {
+		return err
+	} else if !found {
 		return ErrUnknownMeaning
-	} else if err != nil {
+	}
+	var current string
+	if err := tx.QueryRowContext(ctx, `SELECT state FROM question_meanings WHERE signature=?`, sig).Scan(&current); err != nil {
 		return err
 	}
 	allowed := false
@@ -68,7 +73,9 @@ func (s *Store) changeState(ctx context.Context, sig, actor, state, reason strin
 				return err
 			}
 		}
-		if _, err := tx.ExecContext(ctx, `UPDATE question_meanings SET version=version+1 WHERE signature=?`, sig); err != nil {
+		// Clear the stored reading too, so a wrong interpretation is replaced
+		// by the next verified reading rather than disputing it.
+		if _, err := tx.ExecContext(ctx, `UPDATE question_meanings SET version=version+1,requirement_json='',options_json='[]' WHERE signature=?`, sig); err != nil {
 			return err
 		}
 	}
@@ -76,6 +83,17 @@ func (s *Store) changeState(ctx context.Context, sig, actor, state, reason strin
 		return err
 	}
 	return tx.Commit()
+}
+
+// lockMeaningTx takes the write lock by touching the row before any read, so
+// concurrent changes serialize. It reports whether the meaning exists.
+func lockMeaningTx(ctx context.Context, tx *sql.Tx, sig string) (bool, error) {
+	result, err := tx.ExecContext(ctx, `UPDATE question_meanings SET signature=signature WHERE signature=?`, sig)
+	if err != nil {
+		return false, err
+	}
+	n, err := result.RowsAffected()
+	return n == 1, err
 }
 
 // Retire stops a meaning from answering anyone's questions immediately. The
@@ -88,14 +106,14 @@ func (s *Store) Retire(ctx context.Context, sig, actor, reason string) error {
 	return s.changeState(ctx, sig, actor, StateRetired, reason, []string{StateCandidate, StateVerified, StateDisputed}, false)
 }
 
-// Reset returns a retired or disputed meaning to candidate with its
-// confirmations and rejections cleared, so it is used again only after
-// distinct users' verified readings agree afresh.
+// Reset returns a retired or disputed meaning to candidate and clears its
+// stored reading, confirmations and rejections. The next verified reading
+// becomes the new candidate meaning, used once distinct users agree on it.
 func (s *Store) Reset(ctx context.Context, sig, actor string) error {
 	if actor == "" {
 		return errors.New("resetting a meaning requires an actor")
 	}
-	return s.changeState(ctx, sig, actor, StateCandidate, "Reset for fresh confirmation", []string{StateRetired, StateDisputed}, true)
+	return s.changeState(ctx, sig, actor, StateCandidate, "Reset: the stored reading was cleared for fresh interpretation", []string{StateRetired, StateDisputed}, true)
 }
 
 // ReportRejected records that this user's form rejected an answer rendered
@@ -109,7 +127,10 @@ func (s *Store) ReportRejected(ctx context.Context, user, sig string) error {
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
-	result, err := tx.ExecContext(ctx, `INSERT INTO question_meaning_rejections(user_id,signature) SELECT ?,signature FROM question_meanings WHERE signature=? ON CONFLICT(user_id,signature) DO NOTHING`, user, sig)
+	if found, err := lockMeaningTx(ctx, tx, sig); err != nil || !found {
+		return err
+	}
+	result, err := tx.ExecContext(ctx, `INSERT INTO question_meaning_rejections(user_id,signature) VALUES(?,?) ON CONFLICT(user_id,signature) DO NOTHING`, user, sig)
 	if err != nil {
 		return err
 	}
@@ -180,6 +201,9 @@ func (s *Store) List(ctx context.Context, state string, limit int) ([]Entry, err
 			raw string
 			dst any
 		}{{shape, &e.Shape}, {req, &e.Requirement}, {opts, &e.Options}} {
+			if part.raw == "" {
+				continue // reset: no stored reading until the next verified one
+			}
 			if err := json.Unmarshal([]byte(part.raw), part.dst); err != nil {
 				return nil, err
 			}
@@ -194,7 +218,8 @@ func (s *Store) Events(ctx context.Context, limit int) ([]Event, error) {
 	if limit <= 0 || limit > 200 {
 		limit = 50
 	}
-	rows, err := s.DB.QueryContext(ctx, `SELECT id,signature,COALESCE(user_id,''),kind,reason,created_at FROM question_meaning_events ORDER BY created_at DESC, id DESC LIMIT ?`, limit)
+	rows, err := s.DB.QueryContext(ctx, `SELECT e.id,e.signature,COALESCE(e.user_id,''),CASE WHEN e.kind IN ('retired','candidate') THEN COALESCE(u.email,'') ELSE '' END,e.kind,e.reason,e.created_at
+ FROM question_meaning_events e LEFT JOIN users u ON u.id=e.user_id ORDER BY e.created_at DESC, e.id DESC LIMIT ?`, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -202,7 +227,7 @@ func (s *Store) Events(ctx context.Context, limit int) ([]Event, error) {
 	out := []Event{}
 	for rows.Next() {
 		var e Event
-		if err := rows.Scan(&e.ID, &e.Signature, &e.Actor, &e.Kind, &e.Reason, &e.CreatedAt); err != nil {
+		if err := rows.Scan(&e.ID, &e.Signature, &e.Actor, &e.ActorEmail, &e.Kind, &e.Reason, &e.CreatedAt); err != nil {
 			return nil, err
 		}
 		out = append(out, e)

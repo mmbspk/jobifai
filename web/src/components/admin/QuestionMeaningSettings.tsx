@@ -20,6 +20,7 @@ function sqliteTime(value: string) {
 }
 
 function describe(m: QuestionMeaning) {
+  if (!m.requirement.concept) return 'Waiting for a new verified reading'
   const qualifiers = Object.entries(m.requirement.qualifiers ?? {}).map(([k, v]) => k + ': ' + v).join(', ')
   return m.requirement.concept + (qualifiers ? ' (' + qualifiers + ')' : '') + (m.requirement.threshold?.number !== undefined ? ', at least ' + m.requirement.threshold.number + ' ' + (m.requirement.threshold.unit ?? '') : '')
 }
@@ -38,7 +39,7 @@ export function QuestionMeaningSettings() {
   const retire = useMutation({ mutationFn: questionMeaningsApi.retire, onSuccess: () => { setRetiring(null); setReason(''); refresh() } })
   const reset = useMutation({ mutationFn: questionMeaningsApi.reset, onSuccess: refresh })
   return <SettingsSection title="Shared question meanings">
-    <p className="text-sm text-muted-foreground">Question meanings learned from independently verified answers and shared across accounts. They hold question wording and interpretation only, never anyone's answers. A meaning is used after two accounts confirm it. Retire a meaning to stop using it immediately.</p>
+    <p className="text-sm text-muted-foreground">Question meanings learned from independently verified answers and shared across accounts. They hold question wording and interpretation only, never anyone's answers. A meaning is used after two accounts confirm it. Retire a wrong meaning to stop using it immediately. Clearing its reading lets the next verified reading replace it.</p>
     <SettingsField label="Show">
       <select aria-label="Meaning state filter" className={inputClassName} value={filter} onChange={e => setFilter(e.target.value as MeaningState | '')}>
         <option value="">All meanings</option>
@@ -59,7 +60,7 @@ export function QuestionMeaningSettings() {
           </div>
         </div> : <div className="flex gap-2">
           {m.state !== 'retired' ? <Button variant="secondary" onClick={() => { setRetiring(m.signature); setReason('') }}>Retire</Button> : null}
-          {m.state === 'retired' || m.state === 'disputed' ? <Button variant="secondary" disabled={reset.isPending} onClick={() => reset.mutate(m.signature)}>Reset for confirmation</Button> : null}
+          {m.state === 'retired' || m.state === 'disputed' ? <Button variant="secondary" disabled={reset.isPending} onClick={() => reset.mutate(m.signature)}>Clear reading and re-learn</Button> : null}
         </div>}
       </li>)}
     </ul> : <p className="text-sm text-muted-foreground">No shared meanings yet. Verified answers add them here.</p>}
@@ -68,7 +69,7 @@ export function QuestionMeaningSettings() {
     <details>
       <summary className="cursor-pointer text-sm font-medium">Recent changes</summary>
       <div className="mt-3 space-y-1 text-sm">
-        {events.isError ? <p role="alert">Could not load recent changes.</p> : events.data?.events.length ? events.data.events.slice(0, 20).map(e => <p key={e.id}>{sqliteTime(e.created_at)} · {e.kind}{e.reason ? ': ' + e.reason : ''}{e.actor ? ' (by ' + e.actor + ')' : ''}</p>) : <p className="text-muted-foreground">No changes yet.</p>}
+        {events.isError ? <p role="alert">Could not load recent changes.</p> : events.data?.events.length ? events.data.events.slice(0, 20).map(e => <p key={e.id}>{sqliteTime(e.created_at)} · {e.kind}{e.reason ? ': ' + e.reason : ''}{e.actor_email ? ' (by ' + e.actor_email + ')' : ''}</p>) : <p className="text-muted-foreground">No changes yet.</p>}
       </div>
     </details>
   </SettingsSection>

@@ -13,7 +13,7 @@ const retired: QuestionMeaning = { ...verified, signature: 'sig-retired', shape:
 
 beforeEach(() => {
   vi.mocked(questionMeaningsApi.list).mockResolvedValue({ meanings: [verified, retired] })
-  vi.mocked(questionMeaningsApi.events).mockResolvedValue({ events: [{ id: 1, signature: 'sig-retired', actor: 'admin-1', kind: 'retired', reason: 'Misread the unit', created_at: '2026-12-10 10:00:00' }] })
+  vi.mocked(questionMeaningsApi.events).mockResolvedValue({ events: [{ id: 1, signature: 'sig-retired', actor: 'admin-1', actor_email: 'admin@example.com', kind: 'retired', reason: 'Misread the unit', created_at: '2026-12-10 10:00:00' }, { id: 2, signature: 'sig-verified', actor: 'candidate-7', kind: 'rejected', reason: 'An employer rejected it', created_at: '2026-12-10 10:01:00' }] })
   vi.mocked(questionMeaningsApi.retire).mockResolvedValue({ message: 'Meaning retired' })
   vi.mocked(questionMeaningsApi.reset).mockResolvedValue({ message: 'Meaning reset' })
 })
@@ -42,9 +42,18 @@ it('retires a meaning only with a reason', async () => {
   await waitFor(() => expect(questionMeaningsApi.retire).toHaveBeenCalledWith({ signature: 'sig-verified', reason: 'Wrong country handling' }, expect.anything()))
 })
 
-it('resets a retired meaning for fresh confirmation', async () => {
+it('clears a retired meaning so it can be re-learned', async () => {
   show()
   const user = userEvent.setup()
-  await user.click(await screen.findByRole('button', { name: 'Reset for confirmation' }))
+  await user.click(await screen.findByRole('button', { name: 'Clear reading and re-learn' }))
   await waitFor(() => expect(questionMeaningsApi.reset).toHaveBeenCalledWith('sig-retired', expect.anything()))
+})
+
+it('names admins on admin actions and never shows account IDs', async () => {
+  show()
+  const user = userEvent.setup()
+  await user.click(await screen.findByText('Recent changes'))
+  expect(await screen.findByText(/retired: Misread the unit \(by admin@example.com\)/)).toBeVisible()
+  expect(screen.queryByText(/candidate-7/)).toBeNull()
+  expect(screen.queryByText(/admin-1/)).toBeNull()
 })

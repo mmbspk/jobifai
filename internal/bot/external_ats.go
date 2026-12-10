@@ -426,7 +426,6 @@ func (b *Bot) greenhouseApply(ctx context.Context, page *rod.Page, lazy *lazyDoc
 		se.AfterFieldFill = b.answerFillRecorder(reviewIDs)
 		result, err := se.ExecuteStep(ctx, snap, interp, filler)
 		invalidateFailedMappings(ctx, b.cfg.AdaptiveMapping, snap, interp, result)
-		b.reportFactRejections(ctx, interp, result.FieldsFailed)
 		if err != nil && result.Outcome != StepOutcomeSubmitted {
 			return fmt.Errorf("external_ats: execute step %d: %w", stepIdx, err)
 		}

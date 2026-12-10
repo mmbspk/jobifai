@@ -179,16 +179,22 @@ func (s *Store) RecordVerified(ctx context.Context, user string, shape Shape, re
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
+	// Write first so this transaction holds the write lock before it reads:
+	// concurrent confirmations then serialize instead of failing as busy.
+	if _, err = tx.ExecContext(ctx, `INSERT INTO question_meanings(signature,shape_json,requirement_json,options_json) VALUES(?,?,?,?) ON CONFLICT(signature) DO UPDATE SET signature=excluded.signature`, sig, string(shapeJSON), string(reqJSON), string(optJSON)); err != nil {
+		return err
+	}
 	var state, storedReq, storedOpts string
-	err = tx.QueryRowContext(ctx, `SELECT state,requirement_json,options_json FROM question_meanings WHERE signature=?`, sig).Scan(&state, &storedReq, &storedOpts)
-	switch {
-	case errors.Is(err, sql.ErrNoRows):
-		if _, err = tx.ExecContext(ctx, `INSERT INTO question_meanings(signature,shape_json,requirement_json,options_json) VALUES(?,?,?,?)`, sig, string(shapeJSON), string(reqJSON), string(optJSON)); err != nil {
+	if err = tx.QueryRowContext(ctx, `SELECT state,requirement_json,options_json FROM question_meanings WHERE signature=?`, sig).Scan(&state, &storedReq, &storedOpts); err != nil {
+		return err
+	}
+	if storedReq == "" {
+		// A reset cleared the stored reading: this verified reading becomes
+		// the new candidate meaning.
+		if _, err = tx.ExecContext(ctx, `UPDATE question_meanings SET shape_json=?,requirement_json=?,options_json=? WHERE signature=?`, string(shapeJSON), string(reqJSON), string(optJSON), sig); err != nil {
 			return err
 		}
-		state, storedReq, storedOpts = StateCandidate, string(reqJSON), string(optJSON)
-	case err != nil:
-		return err
+		storedReq, storedOpts = string(reqJSON), string(optJSON)
 	}
 	agrees := storedReq == string(reqJSON) && storedOpts == string(optJSON)
 	switch {

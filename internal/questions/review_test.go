@@ -73,6 +73,36 @@ func TestRetiredMeaningsStopAnsweringAndLearningCannotReviveThem(t *testing.T) {
 	}())
 }
 
+func TestResetReplacesAWrongReadingWithTheNextVerifiedOne(t *testing.T) {
+	s, shape := reviewFixture(t)
+	ctx := context.Background()
+	sig := Signature(shape)
+	require.NoError(t, s.Retire(ctx, sig, "admin", "Reads current sponsorship; the question asks about the future"))
+	require.NoError(t, s.Reset(ctx, sig, "admin"))
+	entries, err := s.List(ctx, StateCandidate, 10)
+	require.NoError(t, err)
+	require.Len(t, entries, 1)
+	assert.Empty(t, entries[0].Requirement.Concept, "a reset clears the stored reading")
+	future := sponsorship()
+	future.Concept = "sponsorship.future"
+	require.NoError(t, s.RecordVerified(ctx, "third", shape, future, yesNoFixture(), nil))
+	entries, err = s.List(ctx, StateCandidate, 10)
+	require.NoError(t, err)
+	require.Len(t, entries, 1, "the corrected reading is a candidate, not a dispute")
+	assert.Equal(t, "sponsorship.future", entries[0].Requirement.Concept)
+	require.NoError(t, s.RecordVerified(ctx, "first", shape, sponsorship(), yesNoFixture(), nil))
+	_, ok, _ := s.Lookup(ctx, shape)
+	assert.False(t, ok, "repeating the old wrong reading now disputes instead of re-verifying it")
+	require.NoError(t, s.Reset(ctx, sig, "admin"))
+	for _, user := range []string{"third", "second"} {
+		require.NoError(t, s.RecordVerified(ctx, user, shape, future, yesNoFixture(), nil))
+	}
+	m, ok, err := s.Lookup(ctx, shape)
+	require.NoError(t, err)
+	require.True(t, ok)
+	assert.Equal(t, "sponsorship.future", m.Requirement.Concept, "two users agreeing on the corrected reading put it in use")
+}
+
 func TestEmployerRejectionsFromDistinctUsersDisputeAMeaning(t *testing.T) {
 	s, shape := reviewFixture(t)
 	ctx := context.Background()

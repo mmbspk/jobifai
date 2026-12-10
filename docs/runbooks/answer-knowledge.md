@@ -114,17 +114,23 @@ Meanings hold question wording and interpretation only, never answers.
 
 - **Retire** (reason required) stops a meaning answering immediately. The
   checked model path handles the question again.
-- **Reset** returns a retired or disputed meaning to `candidate`, clears its
-  confirmations and rejections and bumps its version, so it is used again only
-  after two fresh agreeing users.
+- **Clear reading and re-learn** (reset) returns a retired or disputed meaning
+  to `candidate`. It clears the stored reading, confirmations and rejections,
+  and bumps the version. The next verified reading becomes the new candidate,
+  and it is used once two distinct users agree on it. Repeating the old wrong
+  reading afterwards disputes it instead of re-verifying it.
 - **Sampling:** the server sends one catalog hit in twenty
   (`knowledge.DefaultSampleRate`) back through the normal model and verifier
   path, chosen deterministically per meaning, user and day. A matching reading
   adds a confirmation; a differing one disputes the meaning. Sampled hits cost a
-  normal model request and are recorded as `sampled` events.
-- **Form rejections:** when an employer's form rejects an answer rendered from
-  a meaning (Adaptive and external ATS paths), it is recorded against that
-  meaning for that user. The Legacy path does not report rejections yet.
+  normal model request and are recorded as `sampled` events. Sampling compares
+  readings, not answers, and a sampled call where the model states no meaning
+  confirms nothing, so `sampled` counts can exceed new confirmations.
+- **Form rejections:** only a visible employer validation message on the
+  fresh scan after filling counts, recorded once per user (LinkedIn and SEEK
+  Adaptive). Technical fill failures (detached or stale controls, unselectable
+  options, document review stops) never count. Legacy and external ATS paths do
+  not report rejections yet.
 
 ## Not included yet
 
@@ -132,4 +138,4 @@ Meanings hold question wording and interpretation only, never answers.
   billing rules.
 - Salary bands and other non-duration option sets.
 - Date-picker and rich-text adapters and the accessibility cross-check.
-- Form-rejection reporting on the Legacy path.
+- Form-rejection reporting on the Legacy and external ATS paths.
