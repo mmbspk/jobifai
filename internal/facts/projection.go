@@ -44,7 +44,7 @@ func factID(source, path string) string { return digest([]string{source, path}) 
 // from the owned table; any ResumeProfile.ConfirmedAnswers sidecar is ignored.
 // All scalar passages are preserved for retrieval, even when no curated concept
 // fits. There is no semantic extraction, duration inference or consent inference.
-func Build(owner string, profile domain.ResumeProfile, prefs domain.WorkPreferences, confirmations []domain.ConfirmedApplicationAnswer) (Projection, error) {
+func Build(owner string, profile domain.ResumeProfile, prefs domain.WorkPreferences, confirmations []domain.ConfirmedApplicationAnswer, asOf time.Time) (Projection, error) {
 	if strings.TrimSpace(owner) == "" {
 		return Projection{}, fmt.Errorf("fact projection requires an owner")
 	}
@@ -209,6 +209,7 @@ func Build(owner string, profile domain.ResumeProfile, prefs domain.WorkPreferen
 			linkContext(&projection, byPath, "profile", path, prefix+"description", "context")
 		}
 	}
+	addDerivedDurations(&projection, byPath, profile, asOf)
 	for _, a := range confirmations {
 		if a.Status != "active" || a.ID == "" || a.Revision < 1 || strings.TrimSpace(a.Meaning.Statement) == "" {
 			continue

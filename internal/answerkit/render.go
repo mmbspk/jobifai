@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"math"
 	"strconv"
+	"strings"
 	"time"
 	"unicode/utf16"
 )
@@ -55,6 +56,7 @@ func Render(owner string, fact Fact, req Requirement, control ControlSpec, now t
 			return fail(Incompatible, "supplied interval cannot determine the threshold")
 		}
 	}
+	unit := EffectiveUnit(req, control)
 	result := Result{Outcome: Supported, FactIDs: []string{fact.ID}}
 	switch control.Kind {
 	case ChooseOne, ChooseMany:
@@ -96,7 +98,7 @@ func Render(owner string, fact Fact, req Requirement, control ControlSpec, now t
 		}
 		return result
 	case NumberControl:
-		if value.Kind != Number || value.Unit != control.Unit {
+		if value.Kind != Number || value.Unit != unit {
 			return fail(Incompatible, "number or unit mismatch")
 		}
 		if !numericFits(*value.Numeric, control) {
@@ -111,7 +113,7 @@ func Render(owner string, fact Fact, req Requirement, control ControlSpec, now t
 	case TextControl, TextareaControl, AutocompleteControl:
 		if value.Kind == Text || value.Kind == Date {
 			result.Text = value.String
-		} else if value.Kind == Number && value.Unit == control.Unit {
+		} else if value.Kind == Number && value.Unit == unit {
 			result.Text = strconv.FormatFloat(*value.Numeric, 'f', -1, 64)
 		} else {
 			return fail(Incompatible, "typed value needs a checked textual representation")
@@ -149,12 +151,14 @@ func scopeAllows(f, r Scope) bool {
 	return (f.Question == "" || f.Question == r.Question) && (f.Employer == "" || f.Employer == r.Employer) && (f.Job == "" || f.Job == r.Job) && (f.Platform == "" || f.Platform == r.Platform) && f.Conditions == r.Conditions
 }
 
+// Qualifier keys match exactly and values case-insensitively after trimming,
+// so "Payroll" and "payroll" are the same skill. No other aliasing happens.
 func sameQualifiers(a, b map[string]string) bool {
 	if len(a) != len(b) {
 		return false
 	}
 	for k, v := range a {
-		if got, ok := b[k]; !ok || got != v {
+		if got, ok := b[k]; !ok || !strings.EqualFold(strings.TrimSpace(got), strings.TrimSpace(v)) {
 			return false
 		}
 	}

@@ -1,0 +1,148 @@
+package questions
+
+import (
+	"regexp"
+	"strconv"
+	"strings"
+
+	"github.com/user/jobifai/internal/answerkit"
+)
+
+var (
+	numberToken = `(\d+(?:\.\d+)?)`
+	unitToken   = `(years?|yrs?|months?|mos?)`
+	optRange    = regexp.MustCompile(`^` + numberToken + `\s*(?:-|–|—|to)\s*` + numberToken + `\s*\+?\s*` + unitToken + `?$`)
+	optPlus     = regexp.MustCompile(`^` + numberToken + `\s*\+\s*` + unitToken + `?$`)
+	optOrMore   = regexp.MustCompile(`^(?:at least\s+)?` + numberToken + `\s*` + unitToken + `?\s*(?:or more|and above|or over|plus)?$`)
+	optMoreThan = regexp.MustCompile(`^(?:more than|over|greater than)\s+` + numberToken + `\s*` + unitToken + `?$`)
+	optLessThan = regexp.MustCompile(`^(?:less than|under|fewer than)\s+` + numberToken + `\s*` + unitToken + `?$`)
+	optNone     = regexp.MustCompile(`^(?:none|no experience|0)$`)
+)
+
+func unitName(token, fallback string) (string, bool) {
+	switch {
+	case token == "":
+		return fallback, fallback != ""
+	case strings.HasPrefix(token, "y"):
+		return "years", true
+	case strings.HasPrefix(token, "m"):
+		return "months", true
+	}
+	return "", false
+}
+
+func num(s string) *float64 {
+	v, err := strconv.ParseFloat(s, 64)
+	if err != nil {
+		return nil
+	}
+	return &v
+}
+
+// durationMeaning reads one duration option label. Labels without a unit use
+// the question's unit. "N or more" and "N+" are inclusive minimums; "more
+// than N" is exclusive. Anything else is not understood.
+func durationMeaning(label, unit string) (answerkit.Value, bool) {
+	l := normalize(label)
+	rangeValue := func(i answerkit.Interval, u string) (answerkit.Value, bool) {
+		v := answerkit.Value{Kind: answerkit.Range, Unit: u, Bounds: &i}
+		return v, v.Validate() == nil
+	}
+	if optNone.MatchString(l) {
+		zero := 0.0
+		return answerkit.Value{Kind: answerkit.Number, Numeric: &zero, Unit: unit}, unit != ""
+	}
+	if m := optRange.FindStringSubmatch(l); m != nil {
+		u, ok := unitName(m[3], unit)
+		if !ok {
+			return answerkit.Value{}, false
+		}
+		return rangeValue(answerkit.Interval{Minimum: num(m[1]), Maximum: num(m[2])}, u)
+	}
+	if m := optPlus.FindStringSubmatch(l); m != nil {
+		u, ok := unitName(m[2], unit)
+		if !ok {
+			return answerkit.Value{}, false
+		}
+		return rangeValue(answerkit.Interval{Minimum: num(m[1])}, u)
+	}
+	if m := optMoreThan.FindStringSubmatch(l); m != nil {
+		u, ok := unitName(m[2], unit)
+		if !ok {
+			return answerkit.Value{}, false
+		}
+		return rangeValue(answerkit.Interval{Minimum: num(m[1]), MinExclusive: true}, u)
+	}
+	if m := optLessThan.FindStringSubmatch(l); m != nil {
+		u, ok := unitName(m[2], unit)
+		if !ok {
+			return answerkit.Value{}, false
+		}
+		zero := 0.0
+		return rangeValue(answerkit.Interval{Minimum: &zero, Maximum: num(m[1]), MaxExclusive: true}, u)
+	}
+	if m := optOrMore.FindStringSubmatch(l); m != nil {
+		u, ok := unitName(m[2], unit)
+		if !ok {
+			return answerkit.Value{}, false
+		}
+		if strings.Contains(l, "or more") || strings.Contains(l, "and above") || strings.Contains(l, "or over") || strings.Contains(l, "plus") || strings.HasPrefix(l, "at least") {
+			return rangeValue(answerkit.Interval{Minimum: num(m[1])}, u)
+		}
+		v := num(m[1])
+		return answerkit.Value{Kind: answerkit.Number, Numeric: v, Unit: u}, v != nil
+	}
+	return answerkit.Value{}, false
+}
+
+// DeriveOptionMeanings interprets current option labels without a model call.
+// Yes/No pairs become booleans for any concept. Duration concepts also accept
+// numeric ranges, minimums and exact counts. If any label is not understood,
+// nothing is derived and the option set is not learned.
+func DeriveOptionMeanings(req answerkit.Requirement, labels []string) ([]OptionMeaning, bool) {
+	if len(labels) == 0 {
+		return nil, false
+	}
+	if out, ok := yesNo(labels); ok {
+		return out, true
+	}
+	unit := answerkit.EffectiveUnit(req, answerkit.ControlSpec{})
+	if unit == "" || req.Threshold != nil {
+		return nil, false
+	}
+	out := make([]OptionMeaning, 0, len(labels))
+	for _, label := range labels {
+		meaning, ok := durationMeaning(label, unit)
+		if !ok {
+			return nil, false
+		}
+		out = append(out, OptionMeaning{Label: label, Meaning: meaning})
+	}
+	return out, true
+}
+
+func yesNo(labels []string) ([]OptionMeaning, bool) {
+	if len(labels) != 2 {
+		return nil, false
+	}
+	var out []OptionMeaning
+	seen := map[bool]bool{}
+	for _, label := range labels {
+		var v bool
+		switch normalize(label) {
+		case "yes":
+			v = true
+		case "no":
+			v = false
+		default:
+			return nil, false
+		}
+		if seen[v] {
+			return nil, false
+		}
+		seen[v] = true
+		value := v
+		out = append(out, OptionMeaning{Label: label, Meaning: answerkit.Value{Kind: answerkit.Boolean, Bool: &value}})
+	}
+	return out, true
+}
