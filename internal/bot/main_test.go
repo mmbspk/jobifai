@@ -13,5 +13,7 @@ func TestMain(m *testing.M) {
 	// successful-migration listing so regression failures remain readable.
 	goose.SetLogger(goose.NopLogger())
 	bot.RegisterTestAutomationRunner()
-	os.Exit(m.Run())
+	code := m.Run()
+	bot.CloseTestBrowsers()
+	os.Exit(code)
 }

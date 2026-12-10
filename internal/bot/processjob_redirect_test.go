@@ -54,6 +54,7 @@ func TestProcessJob_ListingResolution(t *testing.T) {
 		{"verified listing without recognized control", "", `<main data-job-id="4479748087"><h1>Principal Developer at MYOB</h1><div data-job-description>` + verifiedDescription + `</div><button>Continue to employer</button></main>`, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			br := launchTestBrowser(t)
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if tc.path != "" && r.URL.Path == "/jobs/view/4479748087" {
@@ -122,7 +123,7 @@ func TestProcessJob_UnrecognizedControlStillRejectsLowScore(t *testing.T) {
 }
 
 func TestProcessJob_BrowserFailurePreservesReview(t *testing.T) {
-	br := launchTestBrowser(t)
+	br := launchDedicatedTestBrowser(t)
 	require.NoError(t, br.Close())
 	db, err := appdb.Open(filepath.Join(t.TempDir(), "test.db"))
 	require.NoError(t, err)
