@@ -31,6 +31,7 @@ import (
 	"github.com/user/jobifai/internal/llmpolicy"
 	"github.com/user/jobifai/internal/llmreuse"
 	"github.com/user/jobifai/internal/pricing"
+	"github.com/user/jobifai/internal/questions"
 	"github.com/user/jobifai/internal/quota"
 	"github.com/user/jobifai/internal/resource"
 	"github.com/user/jobifai/internal/resume"
@@ -301,6 +302,7 @@ func main() {
 		FileToText:           resume.TextFromReader,
 		FetchJobPage:         resume.FetchJobPage,
 		JobPages:             pageStore,
+		QuestionCatalog:      &questions.Store{DB: database},
 		FetchVerifiedJobPage: botMgr.FetchJobPage,
 		ReadJobPage:          botMgr.ReadJobPage,
 		ApplicationAnswers:   answerSvc,

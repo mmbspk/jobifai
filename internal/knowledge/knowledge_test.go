@@ -1,7 +1,9 @@
 package knowledge
 
 import (
+	"fmt"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/user/jobifai/internal/answerkit"
@@ -25,6 +27,23 @@ func TestWordingMustAgreeWithTheAnswerUnit(t *testing.T) {
 	assert.False(t, WordingFits(months, "months", shape("How many years of payroll experience?")))
 	notice := answerkit.Requirement{Concept: "notice", Kind: "fact"}
 	assert.True(t, WordingFits(notice, "", shape("How many weeks notice must you give?")), "concepts without a unit skip the unit check")
+}
+
+func TestSamplingSendsAShareOfHitsBackDeterministically(t *testing.T) {
+	b := &Base{Now: func() time.Time { return time.Date(2026, 12, 10, 9, 0, 0, 0, time.UTC) }}
+	assert.False(t, b.sampled("user", "sig"), "a zero rate never samples")
+	b.SampleRate = 1
+	assert.True(t, b.sampled("user", "sig"))
+	b.SampleRate = 0.05
+	hits := 0
+	for i := range 2000 {
+		if b.sampled("user", fmt.Sprintf("sig-%d", i)) {
+			hits++
+		}
+	}
+	assert.InDelta(t, 100, hits, 40, "about one hit in twenty")
+	first := b.sampled("user", "sig-7")
+	assert.Equal(t, first, b.sampled("user", "sig-7"), "the same meaning, user and day give the same choice")
 }
 
 func TestTotalExperienceNeedsClearlyTotalWording(t *testing.T) {

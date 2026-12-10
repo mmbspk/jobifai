@@ -98,11 +98,44 @@ exact counts. If any label in a set is not understood, the set is not learned.
 Overlapping ranges fail closed when a value falls in more than one.
 "At least N" questions are learned as Yes/No with a verified threshold.
 
+## Reviewing and retiring meanings
+
+Admins see every shared meaning under **Admin → Automation → Shared question
+meanings**. Each one shows its wording, interpretation, state, confirmations,
+how often it was seen, and form rejections, plus a log of recent changes.
+Meanings hold question wording and interpretation only, never answers.
+
+| State | Answers questions? | How it changes |
+| --- | --- | --- |
+| `candidate` | No | Becomes `verified` once two distinct users' verified readings agree |
+| `verified` | Yes | A differing verified reading, or form rejections from two distinct users, make it `disputed` |
+| `disputed` | No | Only an admin reset |
+| `retired` | No | Only an admin reset; learning cannot bring it back |
+
+- **Retire** (reason required) stops a meaning answering immediately. The
+  checked model path handles the question again.
+- **Clear reading and re-learn** (reset) returns a retired or disputed meaning
+  to `candidate`. It clears the stored reading, confirmations and rejections,
+  and bumps the version. The next verified reading becomes the new candidate,
+  and it is used once two distinct users agree on it. Repeating the old wrong
+  reading afterwards disputes it instead of re-verifying it.
+- **Sampling:** the server sends one catalog hit in twenty
+  (`knowledge.DefaultSampleRate`) back through the normal model and verifier
+  path, chosen deterministically per meaning, user and day. A matching reading
+  adds a confirmation; a differing one disputes the meaning. Sampled hits cost a
+  normal model request and are recorded as `sampled` events. Sampling compares
+  readings, not answers, and a sampled call where the model states no meaning
+  confirms nothing, so `sampled` counts can exceed new confirmations.
+- **Form rejections:** only a visible employer validation message on the
+  fresh scan after filling counts, recorded once per user (LinkedIn and SEEK
+  Adaptive). Technical fill failures (detached or stale controls, unselectable
+  options, document review stops) never count. Legacy and external ATS paths do
+  not report rejections yet.
+
 ## Not included yet
 
 - Paid background rechecks of saved questions. They need an agreed budget and
   billing rules.
 - Salary bands and other non-duration option sets.
 - Date-picker and rich-text adapters and the accessibility cross-check.
-- A review queue or sampling check for catalog entries after they are verified,
-  and a way to retire a wrong entry.
+- Form-rejection reporting on the Legacy and external ATS paths.

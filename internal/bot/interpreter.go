@@ -137,6 +137,8 @@ type FieldResolution struct {
 	// factEvidence quotes the owned facts and names the shared meaning used
 	// by a SourceFact answer, for the answer history.
 	factEvidence []string
+	// factMeaning is the shared meaning signature behind a SourceFact answer.
+	factMeaning string
 }
 
 // StepInterpretation is the result of interpreting all fields in a snapshot step.

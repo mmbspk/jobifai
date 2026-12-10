@@ -13,6 +13,7 @@ import (
 	"github.com/rs/zerolog/log"
 	"github.com/user/jobifai/internal/domain"
 	"github.com/user/jobifai/internal/facts"
+	"github.com/user/jobifai/internal/knowledge"
 	"github.com/user/jobifai/internal/llm"
 	"github.com/user/jobifai/internal/questions"
 	"github.com/user/jobifai/internal/recovery"
@@ -37,7 +38,7 @@ func (m *Manager) configureApplyEngine(cfg *Config, client *llm.Client) {
 	cfg.AdaptiveMapping = &DBMappingStore{DB: m.db, UserID: cfg.UserID}
 	if m.db != nil {
 		cfg.RecoveryStore = &recovery.DBStore{DB: m.db}
-		cfg.Knowledge = newAnswerKnowledge(&facts.Store{DB: m.db}, &questions.Store{DB: m.db})
+		cfg.Knowledge = newSampledAnswerKnowledge(&facts.Store{DB: m.db}, &questions.Store{DB: m.db}, knowledge.DefaultSampleRate)
 	}
 	if client != nil {
 		adapter := NewLLMFormInterpreter(client)

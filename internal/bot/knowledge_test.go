@@ -268,6 +268,78 @@ func TestMonthsQuestionsAreNeverAnsweredOrLearnedWithYears(t *testing.T) {
 	assert.False(t, ok, "and even if catalogued, a years value is never put in a months question")
 }
 
+func TestSampledHitsUseTheModelAndRejectedFactAnswersDisputeTheMeaning(t *testing.T) {
+	db, cfg, _, catalog := knowledgeFixture(t)
+	ctx := context.Background()
+	field := noticeField()
+	shape, _ := questionShape(field)
+	notice := answerkit.Requirement{Concept: "notice", Kind: "fact"}
+	verifyByUsers(t, catalog, shape, notice, nil)
+	p := noticeProfile("2 weeks")
+	require.NoError(t, cfg.Set("third", "resume_profile", p))
+
+	sampling := newSampledAnswerKnowledge(&facts.Store{DB: db}, catalog, 1)
+	server := learningServer(t, true, "2 weeks")
+	result, err := (&StepInterpreter{LLM: NewLLMFormInterpreter(server.newClient(t)), Knowledge: sampling, KnowledgeUser: "third"}).InterpretStep(ctx, makeSnap(field), &p)
+	require.NoError(t, err)
+	assert.Equal(t, SourceLLM, result.Fields[0].Source, "a sampled hit goes through the checked model path")
+	entries, err := catalog.List(ctx, questions.StateVerified, 10)
+	require.NoError(t, err)
+	require.Len(t, entries, 1)
+	assert.Equal(t, 3, entries[0].Confirmations, "the sampled reading confirmed the meaning again")
+
+	plain := newAnswerKnowledge(&facts.Store{DB: db}, catalog)
+	for _, user := range []string{"first", "second"} {
+		require.NoError(t, cfg.Set(user, "resume_profile", p))
+		interp, err := (&StepInterpreter{Knowledge: plain, KnowledgeUser: user}).InterpretStep(ctx, makeSnap(field), &p)
+		require.NoError(t, err)
+		require.Equal(t, SourceFact, interp.Fields[0].Source)
+		b := New(Config{UserID: user, Knowledge: plain})
+		b.reportFactValidationRejections(ctx, interp, []string{"f0"})
+	}
+	_, ok, err := catalog.Lookup(ctx, shape)
+	require.NoError(t, err)
+	assert.False(t, ok, "forms rejecting fact answers for two users dispute the meaning")
+}
+
+func TestOnlyEmployerValidationCountsAsAFormRejection(t *testing.T) {
+	db, cfg, knowledge, catalog := knowledgeFixture(t)
+	ctx := context.Background()
+	controls := []formField{{Type: "text", Question: "How many weeks must you work out before leaving your current role?", InputType: "text", Required: true, ID: "notice"}}
+	snap := captureStepSnapshot(controls, nil, "linkedin", 0, "Screening")
+	shape, ok := questionShape(snap.Fields[0])
+	require.True(t, ok)
+	verifyByUsers(t, catalog, shape, answerkit.Requirement{Concept: "notice", Kind: "fact"}, nil)
+	p := noticeProfile("2 weeks")
+	rejections := func() int {
+		entries, err := catalog.List(ctx, "", 10)
+		require.NoError(t, err)
+		require.Len(t, entries, 1)
+		return entries[0].Rejections
+	}
+	for _, user := range []string{"first", "second"} {
+		require.NoError(t, cfg.Set(user, "resume_profile", p))
+		interp, err := (&StepInterpreter{Knowledge: knowledge, KnowledgeUser: user}).InterpretStep(ctx, snap, &p)
+		require.NoError(t, err)
+		require.Equal(t, SourceFact, interp.Fields[0].Source)
+		b := New(Config{UserID: user, Knowledge: knowledge, DB: db})
+		// A technical failure: the fresh scan shows the control without any
+		// employer validation message (detached, stale or unselectable).
+		before := rejections()
+		technical := append([]formField(nil), controls...)
+		b.reportFactValidationRejections(ctx, interp, attachAdaptiveValidationFeedback(technical, snap, interp, linkedInJob{}))
+		assert.Equal(t, before, rejections(), "technical fill failures are not form rejections")
+		// The employer visibly rejected the answer.
+		rejected := append([]formField(nil), controls...)
+		rejected[0].ValidationErr = "Enter a whole number of weeks"
+		b.reportFactValidationRejections(ctx, interp, attachAdaptiveValidationFeedback(rejected, snap, interp, linkedInJob{}))
+	}
+	assert.Equal(t, 2, rejections())
+	_, ok, err := catalog.Lookup(ctx, shape)
+	require.NoError(t, err)
+	assert.False(t, ok, "visible rejections for two users dispute the meaning")
+}
+
 func mustYesNo(t *testing.T, labels []string) []questions.OptionMeaning {
 	t.Helper()
 	options, ok := yesNoMeanings(labels)

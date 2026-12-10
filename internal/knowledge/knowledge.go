@@ -5,7 +5,10 @@ package knowledge
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/binary"
 	"errors"
+	"math"
 	"regexp"
 	"strings"
 	"time"
@@ -29,13 +32,39 @@ type Base struct {
 	Facts     *facts.Store
 	Questions *questions.Store
 	Now       func() time.Time
+	// SampleRate is the share of catalog hits sent back through the normal
+	// model and verifier path, so a wrong shared meaning can still be
+	// disputed. The choice is deterministic per meaning, user and day.
+	SampleRate float64
 }
+
+// DefaultSampleRate is what the server uses: one hit in twenty.
+const DefaultSampleRate = 0.05
 
 func New(f *facts.Store, q *questions.Store) *Base {
 	if f == nil || q == nil {
 		return nil
 	}
 	return &Base{Facts: f, Questions: q, Now: time.Now}
+}
+
+func (b *Base) sampled(user, signature string) bool {
+	if b.SampleRate <= 0 {
+		return false
+	}
+	h := sha256.Sum256([]byte(signature + "\x00" + user + "\x00" + b.Now().UTC().Format("2006-01-02")))
+	return float64(binary.BigEndian.Uint64(h[:8]))/float64(math.MaxUint64) < b.SampleRate
+}
+
+// ReportRejected records that an employer's form rejected an answer rendered
+// from the meaning with this signature.
+func (b *Base) ReportRejected(ctx context.Context, user, signature string) {
+	if b == nil || signature == "" {
+		return
+	}
+	if err := b.Questions.ReportRejected(ctx, user, signature); err != nil {
+		log.Debug().Err(err).Msg("answer knowledge: rejection not recorded")
+	}
 }
 
 // KindFor maps a captured control type to a neutral control kind. These type
@@ -131,6 +160,14 @@ func (b *Base) Answer(ctx context.Context, user string, q Question) (answerkit.R
 	}
 	if err := b.Questions.RecordSighting(ctx, user, q.Shape); err != nil {
 		log.Debug().Err(err).Msg("answer knowledge: sighting not recorded")
+	}
+	if b.sampled(user, meaning.Signature) {
+		// Let the checked model path answer; its verified reading confirms the
+		// meaning again or disputes it.
+		if err := b.Questions.RecordSampled(ctx, user, meaning.Signature); err != nil {
+			log.Debug().Err(err).Msg("answer knowledge: sample not recorded")
+		}
+		return answerkit.Result{}, nil, none, false
 	}
 	req, ok := questions.Bind(meaning, q.Scope, q.Context)
 	if !ok || req.Kind != "fact" || !WordingFits(req, answerkit.EffectiveUnit(req, q.Spec), q.Shape) {

@@ -292,6 +292,7 @@ func (b *Bot) adaptiveEasyApply(ctx context.Context, page *rod.Page, lazy *lazyD
 					failed := result
 					failed.FieldsFailed = attachAdaptiveValidationFeedback(fresh, snap, interp, lazy.job)
 					invalidateFailedMappings(ctx, b.cfg.AdaptiveMapping, snap, interp, failed)
+					b.reportFactValidationRejections(ctx, interp, failed.FieldsFailed)
 					retryFields, filler.page = fresh, freshPage
 					rescannedSteps[stepIdx]++
 					b.log.Debug().Int("step", stepIdx).Int("rescan", rescannedSteps[stepIdx]).Msg("adaptive: newly rendered controls require fresh interpretation")
@@ -974,6 +975,9 @@ func (b *Bot) adaptiveSeekApply(ctx context.Context, page *rod.Page, lazy *lazyD
 				return fmt.Errorf("seek adaptive: changed form could not be bound: %w", scanErr)
 			}
 			if changed && freshPage != nil {
+				// Only employer validation on the fresh scan counts as a form
+				// rejection; a copy keeps SEEK's retry input unchanged.
+				b.reportFactValidationRejections(ctx, interp, attachAdaptiveValidationFeedback(append([]formField(nil), fresh...), snap, interp, lazy.job))
 				retryFields, filler.page = fresh, freshPage
 				rescannedSteps[stepIdx]++
 				b.log.Debug().Int("step", stepIdx).Int("rescan", rescannedSteps[stepIdx]).Msg("seek adaptive: newly rendered controls require fresh interpretation")

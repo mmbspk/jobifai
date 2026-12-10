@@ -10,6 +10,7 @@ import { inputClassName } from '../../components/ui/input'
 import type { BrowserConfig, HumanBehaviorConfig } from '../../types'
 import { ApplyEngineSettings } from '../../components/admin/ApplyEngineSettings'
 import { JobPageSettings } from '../../components/admin/JobPageSettings'
+import { QuestionMeaningSettings } from '../../components/admin/QuestionMeaningSettings'
 
 export function AdminAutomationPage() {
   const qc = useQueryClient()
@@ -43,6 +44,7 @@ export function AdminAutomationPage() {
 
       <ApplyEngineSettings />
       <JobPageSettings />
+      <QuestionMeaningSettings />
 
       <SettingsSection title="Browser">
         <Switch
