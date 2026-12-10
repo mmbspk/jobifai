@@ -142,13 +142,21 @@ func (k *knowledgeBase) ReportRejected(ctx context.Context, user, signature stri
 // disputed. Pass only refs from attachAdaptiveValidationFeedback: technical
 // fill failures (detached controls, missing refs, stale options) are not
 // rejections of a meaning.
-func (b *Bot) reportFactValidationRejections(ctx context.Context, interp StepInterpretation, validationRefs []string) {
+//
+// Only fields the executor actually filled count: a field left empty by a
+// technical failure can later show the employer's "required" message, which
+// says nothing about the meaning.
+func (b *Bot) reportFactValidationRejections(ctx context.Context, interp StepInterpretation, validationRefs, filledRefs []string) {
 	if b.cfg.Knowledge == nil || len(validationRefs) == 0 {
 		return
 	}
+	filled := make(map[string]bool, len(filledRefs))
+	for _, ref := range filledRefs {
+		filled[ref] = true
+	}
 	failed := make(map[string]bool, len(validationRefs))
 	for _, ref := range validationRefs {
-		failed[ref] = true
+		failed[ref] = filled[ref]
 	}
 	for _, r := range interp.Fields {
 		if failed[r.Ref] && r.Source == SourceFact && r.factMeaning != "" {

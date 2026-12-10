@@ -4,6 +4,7 @@ import { useState } from 'react'
 import { apiGet } from '../../api/client'
 import { PageHeader } from '../../components/shell/PageHeader'
 import { StatCard } from '../../components/StatCard'
+import { AnswerQuality } from '../../components/admin/AnswerQuality'
 import { ADMIN_PERIODS, type AdminPeriod, pct, usdFromMicro } from '../../lib/adminFormat'
 import type { EconomicsOverview } from '../../types'
 
@@ -91,6 +92,8 @@ export function AdminEconomicsPage() {
           <StatCard label="Error rate" value={errRate != null ? pct(errRate) : o ? 'No calls' : '…'} />
         </div>
       </section>
+
+      <AnswerQuality period={period} />
 
       {res && (
         <section className="space-y-2">

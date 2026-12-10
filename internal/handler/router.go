@@ -305,6 +305,7 @@ func NewRouter(svc *Services) *chi.Mux {
 			r.Get("/api/admin/economics/models", adminH.EconomicsModels)
 			r.Get("/api/admin/economics/users", adminH.EconomicsUsers)
 			r.Get("/api/admin/economics/application/{job_id}", adminH.EconomicsApplication)
+			r.Get("/api/admin/answer-metrics", adminH.AnswerMetrics)
 			r.Get("/api/admin/resource-usage/summary", adminH.ResourceUsageSummary)
 			r.Get("/api/admin/resource-usage/events", adminH.ResourceUsageEvents)
 			r.Get("/api/admin/operations/jobs/summary", adminH.OperationsJobsSummary)

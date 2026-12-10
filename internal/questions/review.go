@@ -37,7 +37,9 @@ type Entry struct {
 type Event struct {
 	ID        int64  `json:"id"`
 	Signature string `json:"signature"`
-	Actor     string `json:"actor,omitempty"`
+	// Actor is the acting user ID, kept for audit queries but never sent to
+	// clients; ActorEmail is shown for admin actions only.
+	Actor string `json:"-"`
 	// ActorEmail is set for admin actions (retire and reset) only.
 	ActorEmail string `json:"actor_email,omitempty"`
 	Kind       string `json:"kind"`

@@ -58,7 +58,8 @@ func TestAdminQuestionMeaningsAreAdminOnlyAndRetireAndResetWork(t *testing.T) {
 	require.NoError(t, json.Unmarshal(authGet(t, router, "/api/admin/question-meanings/events", admin).Body.Bytes(), &events))
 	require.NotEmpty(t, events.Events)
 	assert.Equal(t, questions.StateRetired, events.Events[0].Kind)
-	assert.Equal(t, adminID, events.Events[0].Actor, "the acting admin is recorded")
+	assert.Equal(t, "admin-meanings@example.com", events.Events[0].ActorEmail, "the acting admin is shown by email")
+	assert.NotContains(t, authGet(t, router, "/api/admin/question-meanings/events", admin).Body.String(), adminID, "account IDs are never sent")
 
 	require.Equal(t, http.StatusOK, authPost(t, router, "/api/admin/question-meanings/"+sig+"/reset", admin, map[string]string{}).Code)
 	require.NoError(t, json.Unmarshal(authGet(t, router, "/api/admin/question-meanings?state=candidate", admin).Body.Bytes(), &list))

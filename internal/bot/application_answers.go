@@ -89,6 +89,7 @@ func answerReviewReason(r FieldResolution) string {
 // prepareAnswerReviews runs before any provisional fill. Its IDs are stable for
 // this execution; the recorder deduplicates retries and preserves all proposals.
 func (b *Bot) prepareAnswerReviews(ctx context.Context, lazy *lazyDocGen, snap StepSnapshot, interp StepInterpretation, profile *domain.ResumeProfile) (map[string]string, error) {
+	b.recordAnswerOutcomes(ctx, lazy, snap, interp)
 	ids := map[string]string{}
 	if err := b.guardWorkPreferenceResolutions(lazy, snap, interp, profile); err != nil {
 		return nil, err

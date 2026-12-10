@@ -295,7 +295,7 @@ func TestSampledHitsUseTheModelAndRejectedFactAnswersDisputeTheMeaning(t *testin
 		require.NoError(t, err)
 		require.Equal(t, SourceFact, interp.Fields[0].Source)
 		b := New(Config{UserID: user, Knowledge: plain})
-		b.reportFactValidationRejections(ctx, interp, []string{"f0"})
+		b.reportFactValidationRejections(ctx, interp, []string{"f0"}, []string{"f0"})
 	}
 	_, ok, err := catalog.Lookup(ctx, shape)
 	require.NoError(t, err)
@@ -327,12 +327,18 @@ func TestOnlyEmployerValidationCountsAsAFormRejection(t *testing.T) {
 		// employer validation message (detached, stale or unselectable).
 		before := rejections()
 		technical := append([]formField(nil), controls...)
-		b.reportFactValidationRejections(ctx, interp, attachAdaptiveValidationFeedback(technical, snap, interp, linkedInJob{}))
+		b.reportFactValidationRejections(ctx, interp, attachAdaptiveValidationFeedback(technical, snap, interp, linkedInJob{}), []string{"f0"})
 		assert.Equal(t, before, rejections(), "technical fill failures are not form rejections")
-		// The employer visibly rejected the answer.
+		// A field the executor never filled can show "required" later; that
+		// says nothing about the meaning.
+		required := append([]formField(nil), controls...)
+		required[0].ValidationErr = "This field is required"
+		b.reportFactValidationRejections(ctx, interp, attachAdaptiveValidationFeedback(required, snap, interp, linkedInJob{}), nil)
+		assert.Equal(t, before, rejections(), "an unfilled field's validation is not a rejection of the answer")
+		// The employer visibly rejected the answer that was filled.
 		rejected := append([]formField(nil), controls...)
 		rejected[0].ValidationErr = "Enter a whole number of weeks"
-		b.reportFactValidationRejections(ctx, interp, attachAdaptiveValidationFeedback(rejected, snap, interp, linkedInJob{}))
+		b.reportFactValidationRejections(ctx, interp, attachAdaptiveValidationFeedback(rejected, snap, interp, linkedInJob{}), []string{"f0"})
 	}
 	assert.Equal(t, 2, rejections())
 	_, ok, err := catalog.Lookup(ctx, shape)
