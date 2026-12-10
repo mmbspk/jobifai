@@ -54,8 +54,21 @@ func TestSavingAFactReleasesCataloguedGapsWithoutModelCalls(t *testing.T) {
 	svc.RecheckInBackground = true
 	p.Summary = "Saved again"
 	require.NoError(t, svc.SaveProfile(ctx, "candidate", &p, ""))
-	svc.WaitForRechecks()
+	require.True(t, svc.WaitForRechecks(ctx))
 	detail, err = svc.GetReview(ctx, "candidate", background)
 	require.NoError(t, err)
 	assert.Equal(t, "outdated", detail.Lifecycle, "a background recheck releases the gap after the save returns")
+
+	// After shutdown starts, saves still succeed and rechecks stop promptly.
+	stopped, stop := context.WithCancel(ctx)
+	stop()
+	svc.BackgroundContext = stopped
+	pending, err := svc.RecordEncounter(ctx, "candidate", gapEncounter(&p, "after-shutdown", catalogued+"  "))
+	require.NoError(t, err)
+	p.Summary = "Saved during shutdown"
+	require.NoError(t, svc.SaveProfile(ctx, "candidate", &p, ""))
+	require.True(t, svc.WaitForRechecks(ctx))
+	detail, err = svc.GetReview(ctx, "candidate", pending)
+	require.NoError(t, err)
+	assert.Equal(t, "active", detail.Lifecycle, "no recheck work runs after shutdown; the next save repeats it")
 }

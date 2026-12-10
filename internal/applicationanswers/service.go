@@ -51,9 +51,13 @@ type Service struct {
 	// and tests that must observe its result.
 	RecheckInBackground bool
 
-	recheckMu  sync.Mutex
-	recheckWG  sync.WaitGroup
-	rechecking map[string]bool
+	// BackgroundContext bounds background rechecks; the server passes its
+	// shutdown context. Nil uses context.Background.
+	BackgroundContext context.Context
+
+	recheckMu      sync.Mutex
+	recheckWG      sync.WaitGroup
+	rerunRequested map[string]bool
 }
 
 func NewService(database *sql.DB, config ConfigStore) *Service {

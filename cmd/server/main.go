@@ -201,6 +201,7 @@ func main() {
 	botMgr.SetRunLogSink(runLogSink)
 	answerSvc := applicationanswers.NewService(database, cfgStore)
 	answerSvc.RecheckInBackground = true
+	answerSvc.BackgroundContext = shutdownCtx
 	answerSvc.ConfirmMapping = bot.ConfirmFormMappingTx
 	botMgr.SetApplicationAnswers(answerSvc)
 
@@ -451,6 +452,11 @@ func main() {
 	defer cancel()
 	if err := srv.Shutdown(ctx); err != nil {
 		log.Error().Err(err).Msg("graceful shutdown failed")
+	}
+	// Rechecks are atomic and idempotent; waiting only avoids cutting one
+	// off mid-write. The next save repeats any recheck that did not finish.
+	if !answerSvc.WaitForRechecks(ctx) {
+		log.Warn().Msg("application answer rechecks still running at shutdown")
 	}
 	log.Info().Msg("bye")
 }
