@@ -13,7 +13,7 @@ const retired: QuestionMeaning = { ...verified, signature: 'sig-retired', shape:
 
 beforeEach(() => {
   vi.mocked(questionMeaningsApi.list).mockResolvedValue({ meanings: [verified, retired] })
-  vi.mocked(questionMeaningsApi.events).mockResolvedValue({ events: [{ id: 1, signature: 'sig-retired', actor: 'admin-1', actor_email: 'admin@example.com', kind: 'retired', reason: 'Misread the unit', created_at: '2026-12-10 10:00:00' }, { id: 2, signature: 'sig-verified', actor: 'candidate-7', kind: 'rejected', reason: 'An employer rejected it', created_at: '2026-12-10 10:01:00' }] })
+  vi.mocked(questionMeaningsApi.events).mockResolvedValue({ events: [{ id: 1, signature: 'sig-retired', actor_email: 'admin@example.com', kind: 'retired', reason: 'Misread the unit', created_at: '2026-12-10 10:00:00' }, { id: 2, signature: 'sig-verified', kind: 'rejected', reason: 'An employer rejected it', created_at: '2026-12-10 10:01:00' }] })
   vi.mocked(questionMeaningsApi.retire).mockResolvedValue({ message: 'Meaning retired' })
   vi.mocked(questionMeaningsApi.reset).mockResolvedValue({ message: 'Meaning reset' })
 })
@@ -54,6 +54,4 @@ it('names admins on admin actions and never shows account IDs', async () => {
   const user = userEvent.setup()
   await user.click(await screen.findByText('Recent changes'))
   expect(await screen.findByText(/retired: Misread the unit \(by admin@example.com\)/)).toBeVisible()
-  expect(screen.queryByText(/candidate-7/)).toBeNull()
-  expect(screen.queryByText(/admin-1/)).toBeNull()
 })

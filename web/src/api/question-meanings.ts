@@ -16,7 +16,7 @@ export interface QuestionMeaning {
   rejections: number
   updated_at: string
 }
-export interface MeaningEvent { id: number; signature: string; actor?: string; actor_email?: string; kind: string; reason?: string; created_at: string }
+export interface MeaningEvent { id: number; signature: string; actor_email?: string; kind: string; reason?: string; created_at: string }
 
 const path = '/admin/question-meanings'
 export const questionMeaningsApi = {
