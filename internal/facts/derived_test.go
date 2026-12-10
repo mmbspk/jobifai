@@ -16,6 +16,8 @@ func TestPeriodFormatsAndSafeBounds(t *testing.T) {
 	}{
 		{"Jan 2020 – Mar 2023", 3, 3},
 		{"January 2020 - March 2023", 3, 3},
+		{"June 2020 – July 2023", 3, 3},
+		{"Sept 2019 – Sep 2022", 3, 3},
 		{"01/2020 - 03/2023", 3, 3},
 		{"2020-01 - 2023-03", 3, 3},
 		{"2019 – 2022", 2, 4},
@@ -28,7 +30,7 @@ func TestPeriodFormatsAndSafeBounds(t *testing.T) {
 		assert.Equal(t, tc.min, lo, tc.text)
 		assert.Equal(t, tc.max, hi, tc.text)
 	}
-	for _, bad := range []string{"", "sometime", "Smarch 2020 – 2022", "2023 – 2020", "13/2020 - 2021"} {
+	for _, bad := range []string{"", "sometime", "Smarch 2020 – 2022", "Junk 2020 – 2022", "Janu 2020 – 2022", "2023 – 2020", "13/2020 - 2021"} {
 		_, err := ParsePeriod(bad, testDay)
 		assert.Error(t, err, bad)
 	}

@@ -145,6 +145,11 @@ func (k *knowledgeBase) Learn(ctx context.Context, user string, profile *domain.
 		}
 		req.Threshold = &threshold
 	}
+	// The question's own words must agree with the stated meaning before it
+	// is shared: unit and, for total experience, clearly total wording.
+	if !knowledge.WordingFits(req, answerkit.EffectiveUnit(req, answerkit.ControlSpec{}), shape) {
+		return
+	}
 	var options []questions.OptionMeaning
 	if shape.Kind == answerkit.ChooseOne {
 		if options, ok = questions.DeriveOptionMeanings(req, f.Options); !ok {

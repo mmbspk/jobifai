@@ -248,6 +248,26 @@ func TestDerivedDurationAnswersNumberRangeAndThresholdQuestions(t *testing.T) {
 	}
 }
 
+func TestMonthsQuestionsAreNeverAnsweredOrLearnedWithYears(t *testing.T) {
+	_, cfg, knowledge, catalog := knowledgeFixture(t)
+	ctx := context.Background()
+	p := *basicProfile()
+	p.ExperienceDetails = []domain.ExperienceDetail{{Company: "A", EmploymentPeriod: "Jan 2018 – Dec 2022", SkillsAcquired: []string{"Payroll"}}}
+	require.NoError(t, cfg.Set("first", "resume_profile", p))
+	field := SnapField{Ref: "f0", Type: SnapTypeText, Label: "How many months of payroll experience do you have?", Required: true}
+	yearsMeaning := answerkit.Requirement{Concept: "skill.duration", Kind: "fact", Qualifiers: map[string]string{"skill": "payroll"}}
+	for _, user := range []string{"second", "third"} {
+		knowledge.Learn(ctx, user, nil, field, yearsMeaning)
+	}
+	shape, _ := questionShape(field)
+	_, ok, err := catalog.Lookup(ctx, shape)
+	require.NoError(t, err)
+	assert.False(t, ok, "a meaning whose unit contradicts the wording is not shared")
+	verifyByUsers(t, catalog, shape, yearsMeaning, nil)
+	_, ok = knowledge.Resolve(ctx, "first", makeSnap(field), field)
+	assert.False(t, ok, "and even if catalogued, a years value is never put in a months question")
+}
+
 func mustYesNo(t *testing.T, labels []string) []questions.OptionMeaning {
 	t.Helper()
 	options, ok := yesNoMeanings(labels)

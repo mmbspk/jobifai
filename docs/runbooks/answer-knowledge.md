@@ -81,7 +81,13 @@ derived from dated roles in completed calendar years:
   a projection built on another day is rebuilt before use.
 
 Durations are answered in years by default. A requirement may state another
-unit such as months; values are never converted between units.
+unit such as months; values are never converted between units. If the
+question's own wording names a time unit (days, weeks, months, years) that
+differs from the answer's unit, it is neither answered from facts nor learned.
+`experience.duration` is total working experience only: it is used only when
+the wording clearly asks for a total, never for a role, field, industry or
+tool. Thresholds are inclusive minimums ("at least N"); "more than N"
+questions are not learned as thresholds.
 
 ## Option meanings
 

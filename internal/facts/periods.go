@@ -20,12 +20,30 @@ type Bounds struct {
 }
 
 var (
-	months    = map[string]time.Month{"jan": 1, "feb": 2, "mar": 3, "apr": 4, "may": 5, "jun": 6, "jul": 7, "aug": 8, "sep": 9, "sept": 9, "oct": 10, "nov": 11, "dec": 12}
+	months    = map[string]time.Month{"jan": 1, "feb": 2, "mar": 3, "apr": 4, "may": 5, "jun": 6, "jul": 7, "aug": 8, "sep": 9, "oct": 10, "nov": 11, "dec": 12}
 	monthYear = regexp.MustCompile(`^([a-z]+)\.?\s+(\d{4})$`)
 	slashed   = regexp.MustCompile(`^(\d{1,2})/(\d{4})$`)
 	isoMonth  = regexp.MustCompile(`^(\d{4})-(\d{1,2})$`)
 	yearOnly  = regexp.MustCompile(`^(\d{4})$`)
 )
+
+// monthName accepts a three-letter abbreviation, "sept", or the full English
+// month name. Anything else, including other prefixes, is not a month.
+func monthName(name string) (time.Month, bool) {
+	if name == "sept" {
+		return time.September, true
+	}
+	if len(name) == 3 {
+		m, ok := months[name]
+		return m, ok
+	}
+	for m := time.January; m <= time.December; m++ {
+		if name == strings.ToLower(m.String()) {
+			return m, true
+		}
+	}
+	return 0, false
+}
 
 // point returns the earliest and latest first-of-month a date token can mean.
 // Year-only tokens span the whole year. Unknown formats fail.
@@ -33,11 +51,7 @@ func point(token string) (earliest, latest time.Time, err error) {
 	t := strings.ToLower(strings.TrimSpace(token))
 	month := func(y int, m time.Month) time.Time { return time.Date(y, m, 1, 0, 0, 0, 0, time.UTC) }
 	if m := monthYear.FindStringSubmatch(t); m != nil {
-		name := m[1]
-		if len(name) > 4 {
-			name = name[:3]
-		}
-		mon, ok := months[name]
+		mon, ok := monthName(m[1])
 		if !ok {
 			return earliest, latest, errors.New("unknown month")
 		}
@@ -105,7 +119,8 @@ func ParsePeriod(text string, asOf time.Time) (Bounds, error) {
 		if asOf.IsZero() {
 			return Bounds{}, errors.New("ongoing period needs an as-of date")
 		}
-		day := time.Date(asOf.Year(), asOf.Month(), asOf.Day(), 0, 0, 0, 0, time.UTC)
+		utc := asOf.UTC() // the same day ValidUntil and the projection as_of use
+		day := time.Date(utc.Year(), utc.Month(), utc.Day(), 0, 0, 0, 0, time.UTC)
 		endEarly, endLate, b.Ongoing = day, day, true
 	} else {
 		e1, e2, err := point(parts[1])
