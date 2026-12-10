@@ -132,19 +132,30 @@ def merge_atomic_coverage(profiles, destination):
         f'{block} {statements} {count}\n' for block, (statements, count) in sorted(blocks.items())))
 
 
+def bot_shard_count():
+    value = os.environ.get('JOBIFAI_BOT_SHARDS', '4')
+    if not value.isdigit() or int(value) < 1:
+        raise ValueError('JOBIFAI_BOT_SHARDS must be a positive integer')
+    return int(value)
+
+
 def run_go_tests(packages):
-    base = ['go', 'test', '-race', '-count=1', '-timeout=45m']
+    timeout = os.environ.get('GO_TEST_TIMEOUT', '45m')
+    if not re.fullmatch(r'\d+[hms]', timeout):
+        raise ValueError('GO_TEST_TIMEOUT must look like 45m')
+    base = ['go', 'test', '-race', '-count=1', '-timeout=' + timeout]
     bot = next((package for package in packages if package.endswith('/internal/bot')), None)
     if bot is None:
         check(base + ['-coverprofile=coverage.out'] + packages, cwd=ROOT)
         return
-    # This package's sequential Chromium fixtures now exceed one 45-minute
-    # invocation. Run every top-level test/seed/example exactly once in two
-    # bounded processes, retaining race checks and aggregating atomic coverage.
+    # This package's Chromium fixtures exceed one 45-minute invocation. Run
+    # every top-level test/seed/example exactly once across bounded processes,
+    # retaining race checks and aggregating atomic coverage.
     listing = subprocess.check_output(['go', 'test', '-race', '-list', '.', bot], cwd=ROOT).decode()
     names = sorted(set(line for line in listing.splitlines() if re.fullmatch(r'(?:Test|Example|Fuzz)\w*', line)))
     if not names:
         raise ValueError('No bot tests discovered; refusing an empty qualification')
+    shards = bot_shard_count()
     with tempfile.TemporaryDirectory(prefix='jobifai-go-coverage-') as temporary:
         profiles, commands = [], []
         others = [package for package in packages if package != bot]
@@ -152,12 +163,12 @@ def run_go_tests(packages):
             profile = Path(temporary) / 'packages.out'
             check(base + ['-coverprofile=' + str(profile)] + others, cwd=ROOT)
             profiles.append(profile)
-        for index in range(min(2, len(names))):
+        for index in range(min(shards, len(names))):
             profile = Path(temporary) / f'bot-{index}.out'
-            pattern = '^(?:' + '|'.join(re.escape(name) for name in names[index::2]) + ')$'
+            pattern = '^(?:' + '|'.join(re.escape(name) for name in names[index::shards]) + ')$'
             commands.append(base + ['-coverprofile=' + str(profile), '-run', pattern, bot])
             profiles.append(profile)
-        with ThreadPoolExecutor(max_workers=2) as executor:
+        with ThreadPoolExecutor(max_workers=len(commands)) as executor:
             futures = [executor.submit(check, command, cwd=ROOT) for command in commands]
             for future in futures:
                 future.result()
@@ -195,7 +206,11 @@ def main():
             with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as summary:
                 summary.write('### Selected CI checks' + chr(10) + '```json' + chr(10) + json.dumps(result, indent=2) + chr(10) + '```' + chr(10))
     elif args.command in ('go', 'go-lint'):
-        packages = json.loads(os.environ['CI_GO_PACKAGES'])
+        if 'CI_GO_PACKAGES' in os.environ:
+            packages = json.loads(os.environ['CI_GO_PACKAGES'])
+        else:
+            # Local runs (make test) qualify every package the same way CI does.
+            packages = [p['ImportPath'] for p in decode_packages(subprocess.check_output(['go', 'list', '-json', './...'], cwd=ROOT).decode())]
         if not packages:
             raise ValueError('Selected Go job has no packages')
         if args.command == 'go':

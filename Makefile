@@ -3,14 +3,15 @@ BINARY  := ./$(APP)
 MAIN    := ./cmd/server
 IMAGE   := $(APP):latest
 DB      := data/$(APP).db
-# The complete Chromium regression suite can exceed 30 minutes under race
-# detection and coverage on CI. Keep one overridable budget for both targets.
+# The complete Chromium regression suite exceeds one 45-minute run under race
+# detection, so Go tests run through scripts/ci_plan.py exactly as CI does:
+# internal/bot is split across JOBIFAI_BOT_SHARDS parallel processes, each with
+# this overridable time budget.
 GO_TEST_TIMEOUT ?= 45m
+JOBIFAI_BOT_SHARDS ?= 4
+GO_TEST_ENV := GO_TEST_TIMEOUT=$(GO_TEST_TIMEOUT) JOBIFAI_BOT_SHARDS=$(JOBIFAI_BOT_SHARDS)
 
 .PHONY: all build run dev start test test-web test-coverage test-all test-all-e2e lint clean docker docker-run web-dev web-build e2e-server test-e2e test-e2e-ui deploy-gcp deploy-gcp-rollout obs-up obs-down obs-logs
-
-# Application packages only (excludes vendored Go under web/node_modules).
-GO_PACKAGES := $(shell go list ./... | grep -v node_modules)
 
 all: build
 
@@ -42,9 +43,9 @@ start:
 dev:
 	air --build.cmd "bash scripts/build.sh go build -o ./tmp/main $(MAIN)"
 
-## test: run Go tests (race detector)
+## test: run Go tests (race detector, CI sharding)
 test:
-	go test $(GO_PACKAGES) -race -count=1 -timeout $(GO_TEST_TIMEOUT)
+	$(GO_TEST_ENV) python3 scripts/ci_plan.py go
 
 ## test-web: run frontend unit tests (Vitest)
 test-web:
@@ -52,7 +53,7 @@ test-web:
 
 ## test-coverage: Go + frontend coverage reports (informational)
 test-coverage:
-	go test $(GO_PACKAGES) -race -count=1 -timeout $(GO_TEST_TIMEOUT) -coverprofile=coverage.out
+	$(GO_TEST_ENV) python3 scripts/ci_plan.py go
 	go tool cover -func=coverage.out | tail -1
 	cd web && npm run test:coverage
 

@@ -197,7 +197,7 @@ class CIPlanTests(unittest.TestCase):
         with patch.object(ci_plan, 'ROOT', self.root), patch.object(ci_plan.subprocess, 'check_output', return_value=listing), patch.object(ci_plan, 'check', side_effect=run):
             ci_plan.run_go_tests(packages)
         batches = [command for command in commands if '-run' in command]
-        self.assertEqual(2, len(batches))
+        self.assertEqual(4, len(batches))
         names = ['TestZulu', 'TestAlpha', 'ExampleBot', 'Example', 'FuzzAnswer']
         for name in names:
             self.assertEqual(1, sum(bool(re.fullmatch(command[command.index('-run') + 1], name)) for command in batches))
@@ -205,7 +205,33 @@ class CIPlanTests(unittest.TestCase):
             self.assertIn('-race', command)
             self.assertIn('-count=1', command)
             self.assertIn('-timeout=45m', command)
-        self.assertEqual('mode: atomic\napp/bot.go:1.1,2.2 1 3\n', (self.root / 'coverage.out').read_text())
+        self.assertEqual('mode: atomic\napp/bot.go:1.1,2.2 1 5\n', (self.root / 'coverage.out').read_text())
+
+    def test_bot_shard_count_and_timeout_are_configurable_and_validated(self):
+        listing = b'TestA\nTestB\nTestC\nTestD\nTestE\n'
+        commands = []
+        def run(command, **kwargs):
+            commands.append(command)
+            profile = next(arg.split('=', 1)[1] for arg in command if arg.startswith('-coverprofile='))
+            Path(profile).write_text('mode: atomic\napp/bot.go:1.1,2.2 1 1\n')
+        env = {'JOBIFAI_BOT_SHARDS': '3', 'GO_TEST_TIMEOUT': '30m'}
+        with patch.dict(os.environ, env), patch.object(ci_plan, 'ROOT', self.root), patch.object(ci_plan.subprocess, 'check_output', return_value=listing), patch.object(ci_plan, 'check', side_effect=run):
+            ci_plan.run_go_tests(['example.test/app/internal/bot'])
+        self.assertEqual(3, len(commands))
+        for name in ['TestA', 'TestB', 'TestC', 'TestD', 'TestE']:
+            self.assertEqual(1, sum(bool(re.fullmatch(command[command.index('-run') + 1], name)) for command in commands))
+        for command in commands:
+            self.assertIn('-timeout=30m', command)
+        for bad in [{'JOBIFAI_BOT_SHARDS': '0'}, {'JOBIFAI_BOT_SHARDS': 'two'}, {'GO_TEST_TIMEOUT': '45'}, {'GO_TEST_TIMEOUT': '45m -run x'}]:
+            with patch.dict(os.environ, bad), patch.object(ci_plan.subprocess, 'check_output', return_value=listing), patch.object(ci_plan, 'check'), self.assertRaises(ValueError):
+                ci_plan.run_go_tests(['example.test/app/internal/bot'])
+
+    def test_local_go_run_without_a_plan_selects_every_module_package(self):
+        listing = json.dumps({'ImportPath': 'example.test/app', 'Dir': str(self.root)}) + json.dumps({'ImportPath': 'example.test/app/web/node_modules/x', 'Dir': str(self.root / 'web/node_modules/x')})
+        environment = {k: v for k, v in os.environ.items() if k != 'CI_GO_PACKAGES'}
+        with patch('sys.argv', ['ci_plan.py', 'go']), patch.dict(os.environ, environment, clear=True), patch.object(ci_plan.subprocess, 'check_output', return_value=listing.encode()), patch.object(ci_plan, 'run_go_tests') as run:
+            ci_plan.main()
+        run.assert_called_once_with(['example.test/app'])
 
     def test_bot_batch_failure_cannot_publish_successful_coverage(self):
         with patch.object(ci_plan, 'ROOT', self.root), patch.object(ci_plan.subprocess, 'check_output', return_value=b'TestAlpha\nTestBeta\n'), patch.object(ci_plan, 'check', side_effect=RuntimeError('fixture failed')):
