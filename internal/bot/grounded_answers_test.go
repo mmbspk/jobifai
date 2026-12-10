@@ -355,6 +355,7 @@ func TestGroundedAnswers_ExplicitNotesAndFaithfulOptionFormatting(t *testing.T) 
 			require.NoError(t, err)
 			server := newGroundedCountingServer(t, func([]byte) string { return string(raw) })
 			snap := makeSnap(radioField("f0", "Notice period", "Immediately Available", "1-2 weeks", "More than 4 weeks"))
+			snap.Fields[0].Required = true
 			result, err := (&StepInterpreter{LLM: NewLLMFormInterpreter(server.newClient(t))}).InterpretStep(context.Background(), snap, profile)
 			require.NoError(t, err)
 			require.False(t, result.Paused)

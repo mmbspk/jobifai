@@ -121,8 +121,15 @@ func (s *Service) RecordEncounter(ctx context.Context, userID string, e domain.A
 		}
 		keepDismissed := previousLifecycle == "dismissed" && previousConfirmed == e.ConfirmedRevision && previousFact == e.ProfileRevision && previousProposal == e.ProposedAnswer
 		keepResolved := previousLifecycle == "resolved" && previousConfirmed == e.ConfirmedRevision && previousFact == e.ProfileRevision && confirmedAnswer == e.ProposedAnswer
-		notify := !keepDismissed && !keepResolved && (errors.Is(groupErr, sql.ErrNoRows) || previousLifecycle != "active")
-		_, err = tx.ExecContext(ctx, `INSERT INTO application_answer_reviews(id,user_id,group_key,question,status,topic_id,country,employer,platform,context_key,job_scope,profile_revision) VALUES(?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(user_id,group_key) DO UPDATE SET question=excluded.question,status=excluded.status,profile_revision=excluded.profile_revision,lifecycle=CASE WHEN ? THEN 'dismissed' WHEN ? THEN 'resolved' ELSE 'active' END,revision=application_answer_reviews.revision+1,updated_at=CURRENT_TIMESTAMP,resolved_at=CASE WHEN ? THEN application_answer_reviews.resolved_at ELSE NULL END`, uuid.NewString(), userID, group, cleanText(e.Question, 2000), e.Status, e.TopicID, cleanText(e.Country, 120), cleanText(e.Employer, 240), cleanText(e.Platform, 40), e.ContextKey, e.JobScope, e.ProfileRevision, keepDismissed, keepResolved, keepDismissed || keepResolved)
+		notify := !e.Optional && !keepDismissed && !keepResolved && (errors.Is(groupErr, sql.ErrNoRows) || previousLifecycle != "active")
+		openLifecycle := "active"
+		if e.Optional {
+			if e.Source == "profile_information" || e.Source == "confirmed_information" || e.ProposedAnswer != "" {
+				return invalidInput("an optional question record carries no answer")
+			}
+			openLifecycle = "optional"
+		}
+		_, err = tx.ExecContext(ctx, `INSERT INTO application_answer_reviews(id,user_id,group_key,question,status,topic_id,country,employer,platform,context_key,job_scope,profile_revision,lifecycle) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(user_id,group_key) DO UPDATE SET question=excluded.question,status=excluded.status,profile_revision=excluded.profile_revision,lifecycle=CASE WHEN ? THEN 'dismissed' WHEN ? THEN 'resolved' ELSE ? END,revision=application_answer_reviews.revision+1,updated_at=CURRENT_TIMESTAMP,resolved_at=CASE WHEN ? THEN application_answer_reviews.resolved_at ELSE NULL END`, uuid.NewString(), userID, group, cleanText(e.Question, 2000), e.Status, e.TopicID, cleanText(e.Country, 120), cleanText(e.Employer, 240), cleanText(e.Platform, 40), e.ContextKey, e.JobScope, e.ProfileRevision, openLifecycle, keepDismissed, keepResolved, openLifecycle, keepDismissed || keepResolved)
 		if err != nil {
 			return err
 		}
@@ -540,7 +547,12 @@ func encounterGroup(e domain.ApplicationAnswerEncounter) string {
 	if key == "" {
 		key = e.FieldSignature
 	}
-	return digest([]string{key, e.Country, e.Employer, e.Platform, e.JobScope, e.ContextKey, e.TopicID})
+	parts := []string{key, e.Country, e.Employer, e.Platform, e.JobScope, e.ContextKey, e.TopicID}
+	if e.Optional {
+		// Blank optional observations never merge into an actionable review.
+		parts = append(parts, "optional")
+	}
+	return digest(parts)
 }
 
 // KnownMissing matches an unchanged, exact scoped required question. It can

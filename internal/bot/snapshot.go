@@ -106,6 +106,9 @@ type StepSnapshot struct {
 	EmployerKey string      `json:"employer_key,omitempty"` // company / ATS tenant from the job posting
 	Fields      []SnapField `json:"fields"`
 	NavActions  []SnapNav   `json:"nav_actions,omitempty"`
+	// jobDescription is the verified listing text, used only as untrusted
+	// context for written responses. Never persisted or used as a fact.
+	jobDescription string
 }
 
 // FieldByRef returns the SnapField for the given ref, and false if the ref is stale
@@ -173,6 +176,17 @@ func (f SnapField) FieldSignature(platform string) string {
 	return fmt.Sprintf("fs2:%x", h[:16])
 }
 
+// scopeApplicationSnapshot adds the verified listing scope and, for written
+// responses only, the listing text as untrusted composition context.
+func scopeApplicationSnapshot(snap *StepSnapshot, lazy *lazyDocGen) {
+	if lazy == nil {
+		scopeJobDependentFields(snap, linkedInJob{})
+		return
+	}
+	scopeJobDependentFields(snap, lazy.job)
+	snap.jobDescription = lazy.jobDesc
+}
+
 // Context-dependent answers are reusable only for the same vacancy. Candidate
 // facts such as contact information and named skills keep field-level reuse.
 func scopeJobDependentFields(snap *StepSnapshot, job linkedInJob) {
@@ -188,7 +202,7 @@ func scopeJobDependentFields(snap *StepSnapshot, job linkedInJob) {
 		question := f.Label + " " + f.Group + " " + f.HelpText
 		// Eligibility and sponsorship answers can depend on the vacancy's
 		// jurisdiction even when the visible label omits the country.
-		if isJobDependentQuestion(question) || isWorkAuthorizationQuestion(question) || matchesAny(strings.ToLower(question), "sponsor") {
+		if isJobDependentQuestion(question) || isWorkAuthorizationQuestion(question) || matchesAny(strings.ToLower(question), "sponsor") || writtenResponseField(*f) {
 			f.JobContext = fmt.Sprintf("job:%x", digest[:16])
 		}
 	}

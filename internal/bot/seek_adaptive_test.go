@@ -90,8 +90,8 @@ func TestAdaptiveSeekApply_AdaptivePipeline_MultiStepForm(t *testing.T) {
 	// Directly test the adaptive form loop using in-process stubs.
 	// Fields simulate Step 1 of a multi-step SEEK Quick Apply.
 	fields1 := []formField{
-		{Type: "text", Question: "Years of experience", InputType: "text"},
-		{Type: "radio", Question: "Are you legally allowed to work in Australia?", InputType: "radio",
+		{Type: "text", Question: "Years of experience", InputType: "text", Required: true},
+		{Type: "radio", Question: "Are you legally allowed to work in Australia?", InputType: "radio", Required: true,
 			Options: []formFieldOption{{Label: "Yes"}, {Label: "No"}}},
 	}
 	snap1 := captureStepSnapshot(fields1, nil, "seek", 0, "Screening Questions")
@@ -170,7 +170,7 @@ func TestAdaptiveSeekApply_WarmPath_ZeroLLMCalls(t *testing.T) {
 	profile := basicProfile()
 
 	snap := captureStepSnapshot([]formField{
-		{Type: "text", Question: "Years of experience in your field", InputType: "text"},
+		{Type: "text", Question: "Years of experience in your field", InputType: "text", Required: true},
 	}, nil, "seek", 0, "Background")
 
 	// Cold run.
@@ -210,7 +210,7 @@ func TestAdaptiveSeekApply_PersistsMappings_SurvivesWorkerRestart(t *testing.T) 
 	si1 := &StepInterpreter{LLM: llm1, Mapping: store1}
 
 	snap := captureStepSnapshot([]formField{
-		{Type: "text", Question: "What industry are you in?", InputType: "text"},
+		{Type: "text", Question: "What industry are you in?", InputType: "text", Required: true},
 	}, nil, "seek", 0, "Background")
 
 	// Cold run: write mappings.

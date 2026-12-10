@@ -66,6 +66,10 @@ type lazyDocGen struct {
 	holdFile                string // filename involved in an upload-verification hold (diagnostic)
 	resumeVersionID         string
 	coverVersionID          string
+	textCoverVersionID      string
+	textCoverDigest         [32]byte
+	answerOptionalSig       string          // step signature last interpreted with optional fields left blank
+	answerOptionalTried     map[string]bool // step signatures already retried with optional fields
 	refsJSON                string
 	useSiteResume           bool
 	matMu                   sync.Mutex

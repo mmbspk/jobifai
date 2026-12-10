@@ -71,8 +71,19 @@ func answerTopic(f SnapField) string {
 	}
 }
 
-func candidatePending(r FieldResolution) bool {
-	return r.Pending && (r.Reason == PendingMissingProfile || r.Reason == PendingAmbiguous || r.Reason == PendingInvalidOption)
+func answerReviewReason(r FieldResolution) string {
+	switch r.Reason {
+	case PendingMissingProfile:
+		return domain.ApplicationAnswerMissingFactReason
+	case PendingNeedsPermission:
+		return "This declaration needs your explicit confirmation; this application was deferred"
+	case PendingComposition:
+		return "Jobifai could not write a supported answer to this written question from your profile; this application was deferred"
+	case PendingAmbiguous:
+		return "Your saved information allows more than one answer; this application was deferred"
+	default:
+		return "The proposed answer could not be independently verified; this application was deferred"
+	}
 }
 
 // prepareAnswerReviews runs before any provisional fill. Its IDs are stable for
@@ -95,18 +106,22 @@ func (b *Bot) prepareAnswerReviews(ctx context.Context, lazy *lazyDocGen, snap S
 		if !ok {
 			continue
 		}
-		if r.Pending && !candidatePending(r) {
+		if r.Pending && !candidatePending(r) && !technicalHoldPending(r) {
 			return nil, fmt.Errorf("application form could not be resolved: %s", r.Reason)
+		}
+		if technicalHoldPending(r) {
+			// Form representation or capture failures never ask the candidate.
+			continue
 		}
 		provisional := eligibleAnswerReview(snap, f, r, profile)
 		confirmedUse := confirmedResolutionUsed(profile, snap, f, r)
-		if !candidatePending(r) && !provisional && !confirmedUse {
+		if !candidatePending(r) && !provisional && !confirmedUse && !r.optionalGap {
 			continue
 		}
 		if b.cfg.ApplicationAnswers == nil {
 			continue
 		}
-		encounter := reviewEncounterIdentity(lazy, snap, f, profile, candidatePending(r))
+		encounter := reviewEncounterIdentity(lazy, snap, f, profile, candidatePending(r) || r.optionalGap)
 		encounter.ID, encounter.Status, encounter.ProposedAnswer, encounter.Reason, encounter.Source = newAttemptID(), "suggested", r.Value, "Supported phrasing needs your confirmation", string(r.Source)
 		if provisional {
 			encounter.Source = "profile_information"
@@ -116,20 +131,14 @@ func (b *Bot) prepareAnswerReviews(ctx context.Context, lazy *lazyDocGen, snap S
 			encounter.Source = "confirmed_information"
 			encounter.Reason = "Answered from current confirmed information within its reuse scope"
 		}
+		if r.optionalGap {
+			encounter.Status, encounter.ProposedAnswer, encounter.Optional = "required", "", true
+			encounter.Reason = "Optional question left blank; saved so a later answer can be reused"
+		}
 		if candidatePending(r) {
 			encounter.Status = "required"
 			encounter.ProposedAnswer = ""
-			switch r.Reason {
-			case PendingMissingProfile:
-				encounter.Reason = domain.ApplicationAnswerMissingFactReason
-			case PendingInvalidOption:
-				encounter.Reason = "The supported answer does not match the employer's available choices; this application was deferred"
-				if f.ValidationErr != "" {
-					encounter.Reason = "This employer needs a different answer format. Confirm an answer before retrying this application."
-				}
-			default:
-				encounter.Reason = "The proposed answer could not be independently verified; this application was deferred"
-			}
+			encounter.Reason = answerReviewReason(r)
 		}
 		if r.grounded != nil {
 			for _, entry := range r.grounded.evidence {
@@ -169,6 +178,12 @@ func (b *Bot) prepareAnswerReviews(ctx context.Context, lazy *lazyDocGen, snap S
 			}
 		}
 		if _, err := b.cfg.ApplicationAnswers.RecordEncounter(ctx, b.cfg.UserID, encounter); err != nil {
+			if r.optionalGap && !candidatePending(r) {
+				// Saving a blank optional question is a learning aid; it cannot
+				// stop an application whose required answers are resolved.
+				b.log.Warn().Err(err).Str("platform", snap.Platform).Msg("application answers: optional question not saved")
+				continue
+			}
 			return nil, recovery.Fail(recovery.PersistenceFailed, fmt.Errorf("persist answer review: %w", err))
 		}
 		if provisional || confirmedUse {
@@ -367,7 +382,7 @@ func (b *Bot) prepareLegacyAnswers(ctx context.Context, lazy *lazyDocGen, fields
 		return nil
 	}
 	snap := captureStepSnapshot(questions, nil, string(b.cfg.Platform), lazy.answerStepIndex, "legacy-answers")
-	scopeJobDependentFields(&snap, lazy.job)
+	scopeApplicationSnapshot(&snap, lazy)
 	snap.EmployerKey = lazy.job.Company
 	profile := b.currentProfile()
 	lazy.answerProfileDigest = answerEvidenceDigest(profile)
@@ -375,10 +390,24 @@ func (b *Bot) prepareLegacyAnswers(ctx context.Context, lazy *lazyDocGen, fields
 	if prefErr != nil {
 		return prefErr
 	}
-	si := StepInterpreter{LLM: boundFormLLM(b.cfg.AdaptiveLLM), Mapping: b.cfg.AdaptiveMapping, KnownMissing: b.knownMissingChecker(lazy), Preferences: preferences}
+	si := StepInterpreter{LLM: boundFormLLM(b.cfg.AdaptiveLLM), Mapping: b.cfg.AdaptiveMapping, KnownMissing: b.knownMissingChecker(lazy), Preferences: preferences, DocumentText: b.applicationDocumentTextResolver(lazy)}
+	// The same questions returning after optional fields were left blank means
+	// the step did not advance; markup cannot prove they were optional.
+	stepSig := snap.SemanticSignature()
+	si.AnswerOptional = lazy.answerOptionalSig != "" && lazy.answerOptionalSig == stepSig
+	if si.AnswerOptional {
+		if lazy.answerOptionalTried == nil {
+			lazy.answerOptionalTried = map[string]bool{}
+		}
+		lazy.answerOptionalTried[stepSig] = true
+	}
 	interp, err := si.InterpretStep(ctx, snap, profile)
 	if err != nil {
 		return err
+	}
+	lazy.answerOptionalSig = ""
+	if !si.AnswerOptional && !lazy.answerOptionalTried[stepSig] && retryWithOptionalAnswers(errAdaptiveStepUnchanged, interp, false) {
+		lazy.answerOptionalSig = stepSig
 	}
 	recordAdaptiveProposals(ctx, b.cfg.AdaptiveMapping, snap, interp)
 	ids, err := b.prepareAnswerReviews(ctx, lazy, snap, interp, profile)
@@ -386,7 +415,7 @@ func (b *Bot) prepareLegacyAnswers(ctx context.Context, lazy *lazyDocGen, fields
 		return err
 	}
 	if interp.Paused {
-		return errAdaptiveQuestionReview
+		return pausedStepError("legacy ", lazy.answerStepIndex, interp)
 	}
 	lazy.answerPlan = map[string]FieldResolution{}
 	lazy.answerReviewIDs = map[string]string{}

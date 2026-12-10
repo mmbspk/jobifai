@@ -1,0 +1,16 @@
+<!doctype html><html><body>
+<main data-job-id="72345678"><h1>Coordinator</h1><a aria-label="Company, Acme.">Acme</a><button id="cta">Easy Apply</button></main>
+<script>
+window.submits=0;
+document.getElementById('cta').onclick=()=>{
+ const modal=document.createElement('section');modal.className='jobs-easy-apply-modal';modal.setAttribute('role','dialog');
+ modal.innerHTML="<h2>Apply to Acme</h2><label for=name>First name</label><input id=name required><label for=why>Why are you interested in this role?</label><textarea id=why required></textarea><label for=extra>Anything else you would like us to know?</label><textarea id=extra></textarea><button id=next>Next</button>";
+ document.body.appendChild(modal);
+ document.getElementById('next').onclick=()=>{
+  if(!document.getElementById('why').value)return;
+  window.sentWhy=document.getElementById('why').value;window.sentExtra=document.getElementById('extra').value;
+  modal.innerHTML="<h2>Review your application</h2><button data-live-test-easy-apply-submit-button>Submit application</button>";
+  modal.querySelector('button').onclick=e=>{window.submits++;window.trustedSubmit=e.isTrusted;modal.textContent='Your application was sent to Acme';};
+ };
+};
+</script></body></html>

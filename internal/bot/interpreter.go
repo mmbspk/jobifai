@@ -30,6 +30,9 @@ const (
 	SourceProfile ResolutionSource = "profile"
 	// SourcePreferences: resolved from the candidate's saved work preferences.
 	SourcePreferences ResolutionSource = "preferences"
+	// Document wording comes from the policy-selected application document,
+	// not a reusable applicant-answer mapping.
+	SourceDocument ResolutionSource = "document"
 	// SourceMapping: resolved from a verified reuse mapping (story #137).
 	SourceMapping ResolutionSource = "mapping"
 	// SourceLLM: resolved by a batched LLM request.
@@ -55,9 +58,27 @@ const (
 	PendingLLMUnavailable  PendingReason = "llm_unavailable"
 	PendingMalformedOutput PendingReason = "malformed_output"
 	PendingLimitExceeded   PendingReason = "limit_exceeded"
-	PendingAmbiguous       PendingReason = "ambiguous"
-	PendingInvalidOption   PendingReason = "invalid_option" // LLM chose an option not in the field's list
-	PendingUnsupported     PendingReason = "unsupported"    // field type not supported by any handler
+	PendingAmbiguous       PendingReason = "ambiguous" // candidate facts allow more than one answer
+	// PendingInvalidOption: a supported answer does not fit the control's
+	// choices, limits or the employer's validation. It is a technical hold, not
+	// a request for new candidate information.
+	PendingInvalidOption PendingReason = "invalid_option"
+	PendingUnsupported   PendingReason = "unsupported" // field type not supported by any handler
+	// PendingDuplicateControl: several current controls share one identity, so
+	// no answer can be bound safely. A capture problem, never a candidate gap.
+	PendingDuplicateControl PendingReason = "duplicate_control"
+	// PendingNeedsPermission: a declaration or consent without a matching
+	// explicit candidate confirmation.
+	PendingNeedsPermission PendingReason = "needs_permission"
+	// PendingUnverified: a proposal failed independent verification after the
+	// bounded correction. The profile may or may not contain the fact.
+	PendingUnverified PendingReason = "unverified"
+	// PendingComposition: a written-response field for which no supported
+	// answer could be composed from current profile evidence.
+	PendingComposition PendingReason = "composition"
+	// PendingOptional: an optional field left blank without a paid request.
+	// Never pending; recorded as a non-blocking saved question.
+	PendingOptional PendingReason = "optional"
 )
 
 // FieldIntentType classifies how a mapping cache entry should be resolved at warm-hit time.
@@ -95,17 +116,21 @@ const (
 
 // FieldResolution is the resolution outcome for one form field.
 type FieldResolution struct {
-	Ref        string                 `json:"ref"`
-	Source     ResolutionSource       `json:"source"`
-	Action     AllowedAction          `json:"action"`
-	Value      string                 `json:"value,omitempty"`
-	Pending    bool                   `json:"pending,omitempty"`
-	Reason     PendingReason          `json:"reason,omitempty"`
-	IntentType FieldIntentType        `json:"intent_type,omitempty"`
-	BindingKey string                 `json:"binding_key,omitempty"`
-	Provenance VerificationProvenance `json:"provenance,omitempty"`
-	grounded   *groundedAnswerProof
-	cached     *groundedCacheRecord
+	Ref               string                 `json:"ref"`
+	Source            ResolutionSource       `json:"source"`
+	Action            AllowedAction          `json:"action"`
+	Value             string                 `json:"value,omitempty"`
+	Pending           bool                   `json:"pending,omitempty"`
+	Reason            PendingReason          `json:"reason,omitempty"`
+	IntentType        FieldIntentType        `json:"intent_type,omitempty"`
+	BindingKey        string                 `json:"binding_key,omitempty"`
+	Provenance        VerificationProvenance `json:"provenance,omitempty"`
+	grounded          *groundedAnswerProof
+	cached            *groundedCacheRecord
+	documentVersionID string
+	// optionalGap marks an optional question left blank that should be saved
+	// as a non-blocking observation for later answering.
+	optionalGap bool
 }
 
 // StepInterpretation is the result of interpreting all fields in a snapshot step.
@@ -157,6 +182,11 @@ type StepInterpreter struct {
 	Mapping      MappingLookup           // nil → no mapping lookups
 	Preferences  *domain.WorkPreferences // canonical candidate work-arrangement facts
 	KnownMissing func(context.Context, StepSnapshot, SnapField, *domain.ResumeProfile) (bool, error)
+	DocumentText func(context.Context, SnapField) (FieldResolution, bool, error)
+	// AnswerOptional includes optional fields in a model request even when no
+	// required field needs one. Set after a step failed to advance with
+	// optional fields left blank, because markup cannot prove optionality.
+	AnswerOptional bool
 }
 
 // InterpretStep resolves all fields in snap against profile.
@@ -206,7 +236,7 @@ func (si *StepInterpreter) InterpretStep(ctx context.Context, snap StepSnapshot,
 
 	for fieldIndex, f := range snap.Fields {
 		if counts[f.FieldSignature(snap.Platform)] > 1 {
-			result.Fields = append(result.Fields, FieldResolution{Ref: f.Ref, Source: SourceReview, Action: ActionSkip, Pending: true, Reason: PendingAmbiguous})
+			result.Fields = append(result.Fields, FieldResolution{Ref: f.Ref, Source: SourceReview, Action: ActionSkip, Pending: true, Reason: PendingDuplicateControl})
 			continue
 		}
 		if f.Truncated && f.BrowserField == nil {
@@ -219,11 +249,21 @@ func (si *StepInterpreter) InterpretStep(ctx context.Context, snap StepSnapshot,
 				f.Options[i] = option.Label
 			}
 		}
+		if si.DocumentText != nil && (!f.Filled || f.ValidationErr != "") {
+			resolution, handled, err := si.DocumentText(ctx, f)
+			if err != nil {
+				return result, err
+			}
+			if handled {
+				result.Fields = append(result.Fields, resolution)
+				continue
+			}
+		}
 		if f.ValidationErr != "" {
 			// An independently observed rejection needs a fresh proposal, even
 			// for an otherwise valid profile binding or a warm cached answer.
 			if manualDeclaration(f) && !hasConfirmedDeclaration(profile, snap, f) {
-				result.Fields = append(result.Fields, FieldResolution{Ref: f.Ref, Source: SourceReview, Action: ActionSkip, Pending: true, Reason: PendingAmbiguous})
+				result.Fields = append(result.Fields, FieldResolution{Ref: f.Ref, Source: SourceReview, Action: ActionSkip, Pending: true, Reason: PendingNeedsPermission})
 			} else {
 				queueForLLM(fieldIndex, f)
 			}
@@ -308,7 +348,7 @@ func (si *StepInterpreter) InterpretStep(ctx context.Context, snap StepSnapshot,
 					queueForLLM(fieldIndex, f)
 					continue
 				}
-				result.Fields = append(result.Fields, FieldResolution{Ref: f.Ref, Source: SourceReview, Action: ActionSkip, Pending: true, Reason: PendingAmbiguous})
+				result.Fields = append(result.Fields, FieldResolution{Ref: f.Ref, Source: SourceReview, Action: ActionSkip, Pending: true, Reason: PendingNeedsPermission})
 				continue
 			}
 			var evidence []ProfileEvidence
@@ -347,7 +387,7 @@ func (si *StepInterpreter) InterpretStep(ctx context.Context, snap StepSnapshot,
 		}
 		// Not resolved yet — queue for LLM.
 		if manualDeclaration(f) && !hasConfirmedDeclaration(profile, snap, f) {
-			result.Fields = append(result.Fields, FieldResolution{Ref: f.Ref, Source: SourceReview, Action: ActionSkip, Pending: true, Reason: PendingAmbiguous})
+			result.Fields = append(result.Fields, FieldResolution{Ref: f.Ref, Source: SourceReview, Action: ActionSkip, Pending: true, Reason: PendingNeedsPermission})
 			continue
 		}
 		queueForLLM(fieldIndex, f)
@@ -356,6 +396,18 @@ func (si *StepInterpreter) InterpretStep(ctx context.Context, snap StepSnapshot,
 	// Pass 3: batch LLM for remaining fields.
 	if missingLookupErr != nil {
 		return result, missingLookupErr
+	}
+	// An optional answer is not worth a paid request on its own. It joins the
+	// batch only when a required or employer-rejected field needs one anyway.
+	if len(toLLM) > 0 && si.LLM != nil && !si.AnswerOptional && !anyRequiresAnswer(snap, toLLM) {
+		for _, ref := range toLLM {
+			result.Fields = append(result.Fields, FieldResolution{Ref: ref, Source: SourceReview, Action: ActionSkip, Reason: PendingOptional, optionalGap: true})
+		}
+		toLLM = nil
+	}
+	queued := make(map[string]bool, len(toLLM))
+	for _, ref := range toLLM {
+		queued[ref] = true
 	}
 	if len(toLLM) > 0 {
 		if si.LLM == nil {
@@ -382,20 +434,34 @@ func (si *StepInterpreter) InterpretStep(ctx context.Context, snap StepSnapshot,
 				if ok && field.ValidationErr != "" && field.rejectedValue != "" && resolution.Action == ActionFill && strings.TrimSpace(resolution.Value) == strings.TrimSpace(field.rejectedValue) {
 					llmResolutions[i] = FieldResolution{Ref: resolution.Ref, Source: SourceReview, Action: ActionSkip, Pending: true, Reason: PendingInvalidOption}
 				}
+				// A written response the model could not support is a composition
+				// result, not proof that the profile lacks a fact.
+				if ok && writtenResponseField(field) && (llmResolutions[i].Reason == PendingMissingProfile || llmResolutions[i].Reason == PendingUnverified) {
+					llmResolutions[i].Reason = PendingComposition
+				}
 			}
 			result.Fields = append(result.Fields, llmResolutions...)
 			result.LLMUsed = true
 		}
 	}
 
-	// A genuinely missing optional fact can remain blank. Structural/provider
-	// failures still retain their operational handling.
+	// Optional questions without an observed employer rejection can stay blank.
+	// Capture, provider and output failures keep their operational handling.
 	for i := range result.Fields {
 		r := &result.Fields[i]
-		if f, ok := snap.FieldByRef(r.Ref); ok && !f.Required && r.Pending && r.Reason == PendingMissingProfile {
-			r.Pending = false
-			r.Action = ActionSkip
+		f, ok := snap.FieldByRef(r.Ref)
+		if !ok || f.Required || f.ValidationErr != "" || !optionalOmissionReason(r.Reason) {
+			continue
 		}
+		if !r.Pending {
+			// A model skip on an optional field is already non-blocking.
+			if r.Action == ActionSkip && r.Source == SourceReview && queued[r.Ref] && r.Reason != PendingInvalidOption {
+				r.optionalGap = true
+			}
+			continue
+		}
+		gap := queued[r.Ref] && r.Reason != PendingInvalidOption
+		*r = FieldResolution{Ref: r.Ref, Source: SourceReview, Action: ActionSkip, Reason: r.Reason, optionalGap: gap}
 	}
 	// Set Paused if any field is pending.
 	for _, r := range result.Fields {
@@ -437,7 +503,7 @@ func deterministicResolve(f SnapField, profile *domain.ResumeProfile) (FieldReso
 	}
 	contextText := strings.ToLower(f.Label + " " + f.Group + " " + f.HelpText)
 	if manualDeclaration(f) {
-		return FieldResolution{Ref: f.Ref, Source: SourceReview, Action: ActionSkip, Pending: true, Reason: PendingAmbiguous}, true
+		return FieldResolution{Ref: f.Ref, Source: SourceReview, Action: ActionSkip, Pending: true, Reason: PendingNeedsPermission}, true
 	}
 	if resolved, ok := resolveEducationField(f, profile); ok {
 		return resolved, true
@@ -649,11 +715,16 @@ func validateLLMProposals(proposals []LLMFieldProposal, toLLM []string, snap Ste
 		bindingKey := p.BindingKey
 		value := p.Value
 		if action == ActionSkip {
-			out = append(out, FieldResolution{Ref: ref, Source: SourceReview, Action: ActionSkip, Pending: f.Required, Reason: PendingMissingProfile})
+			// A visible employer rejection means the field is effectively required.
+			out = append(out, FieldResolution{Ref: ref, Source: SourceReview, Action: ActionSkip, Pending: f.Required || f.ValidationErr != "", Reason: PendingMissingProfile})
 			continue
 		}
-		if action != ActionFill || manualDeclaration(f) && !confirmedDeclarationCompatible(profile, snap, f, p.Evidence) {
-			out = append(out, FieldResolution{Ref: ref, Source: SourceReview, Action: ActionSkip, Pending: true, Reason: PendingAmbiguous})
+		if action != ActionFill {
+			out = append(out, FieldResolution{Ref: ref, Source: SourceReview, Action: ActionSkip, Pending: true, Reason: PendingUnverified})
+			continue
+		}
+		if manualDeclaration(f) && !confirmedDeclarationCompatible(profile, snap, f, p.Evidence) {
+			out = append(out, FieldResolution{Ref: ref, Source: SourceReview, Action: ActionSkip, Pending: true, Reason: PendingNeedsPermission})
 			continue
 		}
 		if intentType == FieldIntentProfile && knownProfileBinding(bindingKey) {
@@ -666,20 +737,20 @@ func validateLLMProposals(proposals []LLMFieldProposal, toLLM []string, snap Ste
 		}
 		verified := validGroundedProof(p.grounded, profile, snap, f, intentType, bindingKey, value)
 		if !currentWorkRightsTimeValid(profile, f, value, p.Evidence, time.Now()) {
-			out = append(out, FieldResolution{Ref: ref, Source: SourceReview, Action: ActionSkip, Pending: true, Reason: PendingAmbiguous})
+			out = append(out, FieldResolution{Ref: ref, Source: SourceReview, Action: ActionSkip, Pending: true, Reason: PendingUnverified})
 			continue
 		}
 		if p.verificationRequired && !verified {
-			out = append(out, FieldResolution{Ref: ref, Source: SourceReview, Action: ActionSkip, Pending: true, Reason: PendingAmbiguous})
+			out = append(out, FieldResolution{Ref: ref, Source: SourceReview, Action: ActionSkip, Pending: true, Reason: PendingUnverified})
 			continue
 		}
 		usableIntent := (intentType == FieldIntentProfile && knownProfileBinding(bindingKey)) || (intentType == FieldIntentLLM && bindingKey == "" && verified)
 		if !usableIntent {
-			out = append(out, FieldResolution{Ref: ref, Source: SourceReview, Action: ActionSkip, Pending: true, Reason: PendingAmbiguous})
+			out = append(out, FieldResolution{Ref: ref, Source: SourceReview, Action: ActionSkip, Pending: true, Reason: PendingUnverified})
 			continue
 		}
 		if !verified && modelBindingNeedsReview(f, bindingKey) {
-			out = append(out, FieldResolution{Ref: ref, Source: SourceReview, Action: ActionSkip, Pending: true, Reason: PendingAmbiguous})
+			out = append(out, FieldResolution{Ref: ref, Source: SourceReview, Action: ActionSkip, Pending: true, Reason: PendingUnverified})
 			continue
 		}
 		if !verified && isWorkAuthorizationQuestion(f.Label+" "+f.Group+" "+f.HelpText) && !strings.HasPrefix(bindingKey, "application_defaults.form_answers.") {

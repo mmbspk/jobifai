@@ -79,10 +79,12 @@ type stubLLM struct {
 	proposals []LLMFieldProposal
 	err       error
 	calls     int
+	lastRefs  []string
 }
 
-func (s *stubLLM) InterpretFields(_ context.Context, _ *domain.ResumeProfile, _ StepSnapshot, _ []string) ([]LLMFieldProposal, error) {
+func (s *stubLLM) InterpretFields(_ context.Context, _ *domain.ResumeProfile, _ StepSnapshot, refs []string) ([]LLMFieldProposal, error) {
 	s.calls++
+	s.lastRefs = append([]string(nil), refs...)
 	return s.proposals, s.err
 }
 
@@ -277,6 +279,7 @@ func TestInterpreter_SponsorshipOptionMissing_FallsToLLM(t *testing.T) {
 	llm := &stubLLM{proposals: []LLMFieldProposal{{Ref: "f0", Action: "fill", IntentType: FieldIntentProfile, BindingKey: fixtureBinding("Absolutely"), Value: "Absolutely"}}}
 	si := &StepInterpreter{LLM: llm}
 	snap := makeSnap(radioField("f0", "Require Sponsorship", "Absolutely", "Never"))
+	snap.Fields[0].Required = true
 	interp, err := si.InterpretStep(context.Background(), snap, basicProfile())
 	require.NoError(t, err)
 	assert.Equal(t, 1, llm.calls, "LLM must be called for unresolved sponsorship")
@@ -334,6 +337,7 @@ func TestInterpreter_MappingMiss_FallsToLLM(t *testing.T) {
 		Mapping: &stubMapping{}, // empty fieldSig → always miss
 	}
 	snap := makeSnap(selectField("f0", "Job Title", "Engineer", "Manager"))
+	snap.Fields[0].Required = true
 	interp, err := si.InterpretStep(context.Background(), snap, basicProfile())
 	require.NoError(t, err)
 	assert.Equal(t, 1, llm.calls)
@@ -431,6 +435,7 @@ func TestInterpreter_LLMBadOptionForSelect_Pending(t *testing.T) {
 	}}
 	si := &StepInterpreter{LLM: llm}
 	snap := makeSnap(selectField("f0", "Preferred Shift", "Morning", "Afternoon", "Night"))
+	snap.Fields[0].Required = true
 	interp, err := si.InterpretStep(context.Background(), snap, basicProfile())
 	require.NoError(t, err)
 	r := resFor(t, interp, "f0")
@@ -444,6 +449,7 @@ func TestInterpreter_LLMValidOptionForSelect(t *testing.T) {
 	}}
 	si := &StepInterpreter{LLM: llm}
 	snap := makeSnap(selectField("f0", "Preferred Shift", "Morning", "Afternoon", "Night"))
+	snap.Fields[0].Required = true
 	interp, err := si.InterpretStep(context.Background(), snap, basicProfile())
 	require.NoError(t, err)
 	r := resFor(t, interp, "f0")

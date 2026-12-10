@@ -17,7 +17,7 @@ import (
 // while reading the listing. Navigating again creates another unready page.
 func evaluatedLinkedInPageFixture(id string) string {
 	html := linkedInWorkerHTML(id, "Acme Inc.")
-	html = strings.Replace(html, `<label for="notice">How soon can you leave?</label><input id="notice">`, "", 1)
+	html = strings.Replace(html, `<label for="notice">How soon can you leave?</label><input id="notice" required>`, "", 1)
 	html = strings.Replace(html, `localStorage.setItem('lastNotice',document.getElementById('notice').value);`, "", 1)
 	description := `<section class="jobs-description" data-job-description><div id="description" style="height:60px;overflow:hidden">` + strings.Repeat("Build and operate reliable production platforms, review code and support deployments. ", 8) + `</div><button id="show-more" data-testid="expandable-text-button">Show more</button></section>`
 	html = strings.Replace(html, "</main>", description+"</main>", 1)

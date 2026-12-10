@@ -173,7 +173,7 @@ func (b *Bot) answerSalaryFormField(ctx context.Context, lazy *lazyDocGen, contr
 	}
 	snap := captureStepSnapshot([]formField{control}, nil, string(b.cfg.Platform), 0, "")
 	if lazy != nil {
-		scopeJobDependentFields(&snap, lazy.job)
+		scopeApplicationSnapshot(&snap, lazy)
 	}
 	field := snap.Fields[0]
 	profile := b.currentProfile()

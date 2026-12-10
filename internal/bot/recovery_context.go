@@ -156,6 +156,10 @@ func (b *Bot) fillRecoveredLegacyField(ctx context.Context, page *rod.Page, lazy
 	if err := checkRecoveryBrowserGuard(ctx); err != nil {
 		return false, err
 	}
+	if resolution.Source == SourceDocument {
+		result := b.fillApplicationDocumentText(ctx, page, lazy, current, resolution)
+		return result.Filled, result.Err
+	}
 	result := fillAdaptiveControl(ctx, page, current, resolution.Value, b.currentProfile())
 	if result.Err != nil {
 		_ = invalidateRecoveredFormFields(ctx, []formField{field})

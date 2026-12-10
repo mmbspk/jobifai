@@ -287,6 +287,51 @@ func TestApplicationAnswerReviewPaginationAndAtomicConfirm(t *testing.T) {
 	require.Empty(t, after.Encounters[0].AnswerUsed)
 }
 
+func TestApplicationAnswerOptionalQuestionsStayQuietAndSeparate(t *testing.T) {
+	svc, cfg, _ := setup(t)
+	p := domain.ResumeProfile{}
+	require.NoError(t, cfg.Set("candidate", "resume_profile", p))
+	ctx := context.Background()
+	optional := encounter(&p, "optional-1", "spreadsheets", "Australia")
+	optional.Status, optional.ProposedAnswer, optional.Evidence, optional.Optional = "required", "", nil, true
+	optional.Reason = "Optional question left blank; saved so a later answer can be reused"
+	id, err := svc.RecordEncounter(ctx, "candidate", optional)
+	require.NoError(t, err)
+	repeat := optional
+	repeat.ID = "optional-2"
+	again, err := svc.RecordEncounter(ctx, "candidate", repeat)
+	require.NoError(t, err)
+	require.Equal(t, id, again, "repeat sightings collect under one saved question")
+
+	detail, err := svc.GetReview(ctx, "candidate", id)
+	require.NoError(t, err)
+	require.Equal(t, "optional", detail.Lifecycle)
+	require.Equal(t, 2, detail.OccurrenceCount)
+	page, err := svc.ListReviews(ctx, "candidate", "", "active", 20)
+	require.NoError(t, err)
+	require.Empty(t, page.Items, "optional questions never appear as actionable reviews")
+	require.Zero(t, page.UnresolvedCount)
+	require.Zero(t, page.UnreadCount, "optional questions never notify")
+	known, err := svc.KnownMissing(ctx, "candidate", optional)
+	require.NoError(t, err)
+	require.False(t, known)
+
+	actionable := optional
+	actionable.ID, actionable.Optional = "required-1", false
+	actionable.Reason = domain.ApplicationAnswerMissingFactReason
+	requiredID, err := svc.RecordEncounter(ctx, "candidate", actionable)
+	require.NoError(t, err)
+	require.NotEqual(t, id, requiredID, "an optional sighting never merges into or reopens an actionable review")
+	detail, err = svc.GetReview(ctx, "candidate", id)
+	require.NoError(t, err)
+	require.Equal(t, "optional", detail.Lifecycle)
+
+	withAnswer := optional
+	withAnswer.ID, withAnswer.ProposedAnswer = "optional-3", "Five years"
+	_, err = svc.RecordEncounter(ctx, "candidate", withAnswer)
+	require.Error(t, err)
+}
+
 func TestApplicationAnswerStaleProfileAndCrossUserActions(t *testing.T) {
 	svc, cfg, _ := setup(t)
 	p := domain.ResumeProfile{}

@@ -44,6 +44,7 @@ func TestWorkerBrowser_LinkedInReminderContinuesThroughSubmission(t *testing.T) 
 			br := workerFixtureBrowser(t, func(raw string) string {
 				html := strings.Replace(linkedInWorkerHTML(linkedInExpectedID(raw), "Acme Inc."), "Coordinator at Acme Inc.", "Coordinator", 1)
 				html = strings.Replace(html, "How soon can you leave?", "Notice period", 1)
+				html = strings.Replace(html, `<input id="notice" required>`, `<input id="notice">`, 1)
 				html = strings.Replace(html, "<body>", `<body><header id="global-nav">Signed in</header>`, 1)
 				reminder := strings.Replace(linkedInReminderFixture(), "employer’s", "employer's", 1)
 				return strings.Replace(html, "</body>", `<script>const cta=document.getElementById('cta'),application=cta.onclick;cta.onclick=()=>{document.body.insertAdjacentHTML('beforeend',`+strconv.Quote(reminder)+`);document.getElementById('continuation').onclick=()=>{localStorage.setItem('reminderContinues',String(Number(localStorage.getItem('reminderContinues')||0)+1));document.getElementById('reminder').remove();application();};};</script></body>`, 1)
@@ -64,7 +65,7 @@ func linkedInWorkerHTML(id, confirmationCompany string) string {
 	return fmt.Sprintf(`<!DOCTYPE html><html><body><main data-job-id="%s"><h1>Coordinator at Acme Inc.</h1><div class="job-details-jobs-unified-top-card__company-name"><a href="https://www.linkedin.com/company/acme-inc">Acme Inc.</a></div><button id="cta">Easy Apply</button></main>
  <script>document.getElementById('cta').onclick=()=>{
  const modal=document.createElement('div');modal.className='jobs-easy-apply-modal';modal.setAttribute('role','dialog');modal.setAttribute('aria-label','Easy Apply');
- modal.innerHTML='<h2>Apply to Acme Inc.</h2><progress value="1" max="2"></progress><div id="controls"><label for="name">First name</label><input id="name"><label for="notice">How soon can you leave?</label><input id="notice"></div><button id="next" data-live-test-easy-apply-next-button>Next</button>';
+ modal.innerHTML='<h2>Apply to Acme Inc.</h2><progress value="1" max="2"></progress><div id="controls"><label for="name">First name</label><input id="name"><label for="notice">How soon can you leave?</label><input id="notice" required></div><button id="next" data-live-test-easy-apply-next-button>Next</button>';
  document.body.appendChild(modal);
  const next=modal.querySelector('button');next.onclick=()=>{
  localStorage.setItem('lastName',document.getElementById('name').value);localStorage.setItem('lastNotice',document.getElementById('notice').value);
@@ -114,7 +115,7 @@ func TestWorkerBrowser_LinkedInColdWarmThroughHistory(t *testing.T) {
 func seekWorkerHTML(raw string) string {
 	id := seekJobIDFromURL(raw)
 	if strings.Contains(raw, "/apply") {
-		return `<html><body><form data-testid="quick-apply-form"><h1>Your details</h1><progress value="1" max="2"></progress><div id="controls"><label for="name">First name</label><input id="name"><label for="notice">How soon can you leave?</label><input id="notice"></div><button id="next" type="button" data-testid="continue-button">Continue</button></form><aside><button onclick="window.wrongSubmit=true">Submit</button></aside><script>
+		return `<html><body><form data-testid="quick-apply-form"><h1>Your details</h1><progress value="1" max="2"></progress><div id="controls"><label for="name">First name</label><input id="name"><label for="notice">How soon can you leave?</label><input id="notice" required></div><button id="next" type="button" data-testid="continue-button">Continue</button></form><aside><button onclick="window.wrongSubmit=true">Submit</button></aside><script>
   const form=document.querySelector('form'),next=document.getElementById('next');next.onclick=()=>{localStorage.setItem('lastNotice',document.getElementById('notice').value);document.getElementById('controls').innerHTML='';form.querySelector('progress').value=2;next.setAttribute('data-testid','review-submit-application');next.textContent='Submit application';next.onclick=()=>{localStorage.setItem('applied-` + id + `','true');localStorage.setItem('submits',String(Number(localStorage.getItem('submits')||0)+1));form.innerHTML='<h1 data-automation="application-success-title">Application submitted</h1>';};};
   </script></body></html>`
 	}

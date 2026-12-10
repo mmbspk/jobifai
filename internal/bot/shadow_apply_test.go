@@ -70,8 +70,8 @@ func TestShadow_ProducesComparison_WithLLMProposals(t *testing.T) {
 
 	// Simulate two form fields that the legacy path would scan.
 	fields := []formField{
-		{Type: "text", Question: "Years of experience", InputType: "text"},
-		{Type: "radio", Question: "Eligible to work in AU?", InputType: "radio",
+		{Type: "text", Question: "Years of experience", InputType: "text", Required: true},
+		{Type: "radio", Question: "Eligible to work in AU?", InputType: "radio", Required: true,
 			Options: []formFieldOption{{Label: "Yes"}, {Label: "No"}}},
 	}
 	snap := captureStepSnapshot(fields, nil, "linkedin", 0, "Screening")
@@ -147,7 +147,7 @@ func TestShadow_ZeroMappingCacheWrites(t *testing.T) {
 	var observations []ShadowObservation
 	wireShadowObserver(b, ac, &observations)
 
-	fields := []formField{{Type: "text", Question: "Total years in the industry"}}
+	fields := []formField{{Type: "text", Question: "Total years in the industry", Required: true}}
 	snap := captureStepSnapshot(fields, nil, "seek", 0, "Background")
 	b.cfg.ShadowStepFn(context.Background(), snap)
 

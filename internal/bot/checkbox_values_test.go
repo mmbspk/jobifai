@@ -174,7 +174,7 @@ func TestCheckboxValues_SeekWorkerSubmitsSupportedSetAndLearnsIt(t *testing.T) {
 		if !strings.Contains(raw, "/apply") {
 			return page
 		}
-		page = strings.Replace(page, "<label for=\"notice\">How soon can you leave?</label><input id=\"notice\">", checkboxCaptionCard("frameworks", "Which frameworks are you proficient in?", "jQuery", "React.js", "Node.js"), 1)
+		page = strings.Replace(page, "<label for=\"notice\">How soon can you leave?</label><input id=\"notice\" required>", checkboxCaptionCard("frameworks", "Which frameworks are you proficient in?", "jQuery", "React.js", "Node.js"), 1)
 		page = strings.Replace(page, "localStorage.setItem('lastNotice',document.getElementById('notice').value);", "const selected=[...document.querySelectorAll('input[name=frameworks]:checked')];if(selected.length!==2)return;localStorage.setItem('selected-framework-count',String(selected.length));", 1)
 		return strings.Replace(page, "form.innerHTML='<h1 data-automation=\"application-success-title\">Application submitted</h1>'", "history.pushState({},'', '/job/82345681/apply/success');form.innerHTML='"+seekSentBannerFixture+"'", 1)
 	})
