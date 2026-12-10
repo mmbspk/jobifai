@@ -16,7 +16,9 @@ import (
 // browser-level request hijacking applies to every context in the process,
 // and receives a fresh incognito context so cookies, storage and pages never
 // carry over. Fixtures that close or reconnect the browser, or hand its
-// endpoint to production code, use launchDedicatedTestBrowser.
+// endpoint to production code, use launchDedicatedTestBrowser. Settings applied
+// to the whole process rather than the context (for example download
+// behaviour) are not reset between tests and also need a dedicated browser.
 var testBrowsers = &testBrowserPool{maxIdle: 4}
 
 type testBrowserPool struct {
@@ -55,7 +57,8 @@ func (p *testBrowserPool) acquire(t *testing.T) *rod.Browser {
 }
 
 // release returns a browser only when the previous test left no interception
-// enabled; anything uncertain is closed rather than reused.
+// enabled; anything uncertain, or no longer tracked after closeAll, is closed
+// rather than reused.
 func (p *testBrowserPool) release(br *rod.Browser) {
 	if !testBrowserAlive(br) || (proto.FetchDisable{}).Call(br) != nil {
 		p.discard(br)
@@ -63,11 +66,31 @@ func (p *testBrowserPool) release(br *rod.Browser) {
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	if !p.tracks(br) {
+		go func() { _ = br.Close() }()
+		return
+	}
 	if len(p.idle) >= p.maxIdle {
 		go p.discard(br)
 		return
 	}
 	p.idle = append(p.idle, br)
+}
+
+// tracks reports whether br is one of the pool's live processes. Callers hold mu.
+func (p *testBrowserPool) tracks(br *rod.Browser) bool {
+	for _, known := range p.all {
+		if known == br {
+			return true
+		}
+	}
+	return false
+}
+
+func (p *testBrowserPool) processes() int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return len(p.all)
 }
 
 func (p *testBrowserPool) discard(br *rod.Browser) {
@@ -102,15 +125,20 @@ func testBrowserAlive(br *rod.Browser) bool {
 // test locally (fails it in CI) when Chromium cannot be launched.
 func launchTestBrowser(t *testing.T) *rod.Browser {
 	t.Helper()
-	base := testBrowsers.acquire(t)
+	return testBrowsers.launch(t)
+}
+
+func (p *testBrowserPool) launch(t *testing.T) *rod.Browser {
+	t.Helper()
+	base := p.acquire(t)
 	br, err := base.Incognito()
 	if err != nil {
-		testBrowsers.discard(base)
+		p.discard(base)
 		t.Fatalf("create isolated browser context: %v", err)
 	}
 	t.Cleanup(func() {
 		_ = br.Close()
-		testBrowsers.release(base)
+		p.release(base)
 	})
 	return br
 }

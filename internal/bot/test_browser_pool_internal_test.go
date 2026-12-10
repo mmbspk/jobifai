@@ -4,11 +4,20 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/go-rod/rod"
 	"github.com/go-rod/rod/lib/proto"
 	"github.com/stretchr/testify/require"
 )
+
+// These tests use their own pool so they never close processes that other
+// tests hold from the shared pool.
+func newIsolatedTestBrowserPool(t *testing.T) *testBrowserPool {
+	p := &testBrowserPool{maxIdle: 1}
+	t.Cleanup(p.closeAll)
+	return p
+}
 
 func TestPooledTestBrowserReusesProcessWithoutLeakingState(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -16,11 +25,11 @@ func TestPooledTestBrowserReusesProcessWithoutLeakingState(t *testing.T) {
 		_, _ = w.Write([]byte("<html><body>origin</body></html>"))
 	}))
 	t.Cleanup(srv.Close)
-	testBrowsers.closeAll()
+	pool := newIsolatedTestBrowserPool(t)
 
 	var first *rod.Browser
 	t.Run("writer", func(t *testing.T) {
-		br := launchTestBrowser(t)
+		br := pool.launch(t)
 		first = br
 		router := br.HijackRequests()
 		router.MustAdd("*", func(h *rod.Hijack) {
@@ -35,7 +44,7 @@ func TestPooledTestBrowserReusesProcessWithoutLeakingState(t *testing.T) {
 	})
 
 	t.Run("reader", func(t *testing.T) {
-		br := launchTestBrowser(t)
+		br := pool.launch(t)
 		require.NotEqual(t, first.BrowserContextID, br.BrowserContextID)
 		pages, err := br.Pages()
 		require.NoError(t, err)
@@ -53,20 +62,33 @@ func TestPooledTestBrowserReusesProcessWithoutLeakingState(t *testing.T) {
 		require.Empty(t, cookies)
 	})
 
-	testBrowsers.mu.Lock()
-	processes := len(testBrowsers.all)
-	testBrowsers.mu.Unlock()
-	require.Equal(t, 1, processes, "sequential tests share one Chromium process")
+	require.Equal(t, 1, pool.processes(), "sequential tests share one Chromium process")
 }
 
 func TestPooledTestBrowserReplacesAProcessThatDied(t *testing.T) {
-	testBrowsers.closeAll()
+	pool := newIsolatedTestBrowserPool(t)
 	t.Run("crash", func(t *testing.T) {
-		br := launchTestBrowser(t)
+		br := pool.launch(t)
 		require.NoError(t, (proto.BrowserClose{}).Call(br))
 	})
 	t.Run("next", func(t *testing.T) {
-		br := launchTestBrowser(t)
+		br := pool.launch(t)
 		navigateAndWait(t, br, "about:blank")
 	})
+	require.Equal(t, 1, pool.processes(), "the dead process is no longer tracked")
+}
+
+func TestPooledTestBrowserReleasedWhenUntrackedIsClosedNotReused(t *testing.T) {
+	pool := newIsolatedTestBrowserPool(t)
+	base := pool.acquire(t)
+	// A process launched while closeAll ran is live but no longer tracked.
+	pool.mu.Lock()
+	pool.all = nil
+	pool.mu.Unlock()
+	pool.release(base)
+	require.Eventually(t, func() bool { return !testBrowserAlive(base) }, 10*time.Second, 50*time.Millisecond, "an untracked process is closed so CloseTestBrowsers cannot miss it")
+	pool.mu.Lock()
+	idle := len(pool.idle)
+	pool.mu.Unlock()
+	require.Zero(t, idle)
 }
