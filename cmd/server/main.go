@@ -205,6 +205,13 @@ func main() {
 	answerSvc.BackgroundContext = shutdownCtx
 	answerSvc.ConfirmMapping = bot.ConfirmFormMappingTx
 	botMgr.SetApplicationAnswers(answerSvc)
+	// After a profile save's free recheck, answer remaining saved questions in
+	// the background on the user's own credits, within the daily cap.
+	answerSvc.AfterRecheck = func(userID string) {
+		if _, err := botMgr.BackgroundAnswer(shutdownCtx, userID); err != nil && shutdownCtx.Err() == nil {
+			log.Warn().Err(err).Str("user_id", userID).Msg("background answering stopped")
+		}
+	}
 
 	botMgr.SetSessionQuota(quotaSvc)
 	botMgr.SetLLMQuota(quotaSvc)
@@ -429,6 +436,7 @@ func main() {
 				if _, err := auth.SweepExpiredVerificationTokens(database); err != nil {
 					log.Error().Err(err).Msg("sweep verification tokens")
 				}
+				botMgr.BackgroundAnswerAll(shutdownCtx)
 			case <-shutdownCtx.Done():
 				return
 			}
