@@ -436,7 +436,7 @@ func main() {
 				if _, err := auth.SweepExpiredVerificationTokens(database); err != nil {
 					log.Error().Err(err).Msg("sweep verification tokens")
 				}
-				botMgr.BackgroundAnswerAll(shutdownCtx)
+				botMgr.StartBackgroundAnswerAll(shutdownCtx)
 			case <-shutdownCtx.Done():
 				return
 			}
@@ -467,6 +467,9 @@ func main() {
 	// off mid-write. The next save repeats any recheck that did not finish.
 	if !answerSvc.WaitForRechecks(ctx) {
 		log.Warn().Msg("application answer rechecks still running at shutdown")
+	}
+	if !botMgr.WaitForBackgroundAnswering(ctx) {
+		log.Warn().Msg("nightly background answering still running at shutdown")
 	}
 	log.Info().Msg("bye")
 }

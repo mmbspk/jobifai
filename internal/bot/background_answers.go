@@ -165,6 +165,7 @@ func (m *Manager) BackgroundAnswer(ctx context.Context, userID string) (Backgrou
 
 func (m *Manager) runBackgroundBatches(ctx context.Context, userID string, store BackgroundAnswerStore, si *StepInterpreter, profile *domain.ResumeProfile) (BackgroundResult, error) {
 	var result BackgroundResult
+	runRevision := ""
 	for batch := 0; batch < backgroundMaxBatches; batch++ {
 		spent, err := m.backgroundSpentToday(ctx, userID)
 		if err != nil {
@@ -185,7 +186,16 @@ func (m *Manager) runBackgroundBatches(ctx context.Context, userID string, store
 		if len(candidates) == 0 {
 			return result, nil
 		}
-		snap, byRef, unsupported := backgroundSnapshot(candidates)
+		// The profile is read once per run. If the saved information changed
+		// since, stop: the save's own trigger runs again with current facts,
+		// and nothing is recorded against a revision it was not checked with.
+		if runRevision == "" {
+			runRevision = revision
+		} else if revision != runRevision {
+			result.Skipped = "profile changed"
+			return result, nil
+		}
+		snap, byRef, unsupported, duplicates := backgroundSnapshot(candidates)
 		for _, q := range unsupported {
 			if err := store.RecordBackgroundCheck(ctx, userID, q.ReviewID, revision, BackgroundUnsupported); err != nil {
 				return result, err
@@ -208,24 +218,31 @@ func (m *Manager) runBackgroundBatches(ctx context.Context, userID string, store
 			if !ok {
 				continue
 			}
+			// The same question saved for another platform or employer shares
+			// this result, so it is not charged again in a later batch.
+			same := append([]domain.BackgroundQuestion{q}, duplicates[r.Ref]...)
 			outcome := BackgroundUnanswerable
 			if r.Action == ActionFill && !r.Pending && (r.Source != SourceLLM || r.Provenance == ProvenanceVerifiedByModel) {
 				outcome = BackgroundAnswerable
-				result.Answerable++
-				if !q.Optional {
-					released, err := store.ReleaseGap(ctx, userID, q.ReviewID)
-					if err != nil {
-						return result, err
-					}
-					if released {
-						result.Released++
+			}
+			for _, q := range same {
+				if outcome == BackgroundAnswerable {
+					result.Answerable++
+					if !q.Optional {
+						released, err := store.ReleaseGap(ctx, userID, q.ReviewID)
+						if err != nil {
+							return result, err
+						}
+						if released {
+							result.Released++
+						}
 					}
 				}
+				if err := store.RecordBackgroundCheck(ctx, userID, q.ReviewID, revision, outcome); err != nil {
+					return result, err
+				}
+				result.Checked++
 			}
-			if err := store.RecordBackgroundCheck(ctx, userID, q.ReviewID, revision, outcome); err != nil {
-				return result, err
-			}
-			result.Checked++
 		}
 	}
 	return result, nil
@@ -235,8 +252,10 @@ func (m *Manager) runBackgroundBatches(ctx context.Context, userID string, store
 // question shapes are left for a later batch, and controls this path cannot
 // answer (uploads, unsupported controls, declarations and written responses)
 // are not sent at all.
-func backgroundSnapshot(candidates []domain.BackgroundQuestion) (StepSnapshot, map[string]domain.BackgroundQuestion, []domain.BackgroundQuestion) {
+func backgroundSnapshot(candidates []domain.BackgroundQuestion) (StepSnapshot, map[string]domain.BackgroundQuestion, []domain.BackgroundQuestion, map[string][]domain.BackgroundQuestion) {
 	var unsupported []domain.BackgroundQuestion
+	duplicates := map[string][]domain.BackgroundQuestion{}
+	refBySig := map[string]string{}
 	snap := StepSnapshot{V: SnapshotSchemaV1, Platform: "background", StepTitle: "background-answers"}
 	byRef := map[string]domain.BackgroundQuestion{}
 	seen := map[string]bool{}
@@ -253,13 +272,15 @@ func backgroundSnapshot(candidates []domain.BackgroundQuestion) (StepSnapshot, m
 		}
 		sig := f.FieldSignature(snap.Platform)
 		if seen[sig] {
+			duplicates[refBySig[sig]] = append(duplicates[refBySig[sig]], q)
 			continue
 		}
 		seen[sig] = true
+		refBySig[sig] = f.Ref
 		byRef[f.Ref] = q
 		snap.Fields = append(snap.Fields, f)
 	}
-	return snap, byRef, unsupported
+	return snap, byRef, unsupported, duplicates
 }
 
 // BackgroundAnswerAll runs background answering for every user with saved
@@ -283,5 +304,36 @@ func (m *Manager) BackgroundAnswerAll(ctx context.Context) {
 		} else if res.Checked > 0 {
 			log.Info().Str("user_id", user).Int("checked", res.Checked).Int("answerable", res.Answerable).Int("released", res.Released).Msg("background answering finished")
 		}
+	}
+}
+
+// StartBackgroundAnswerAll runs the nightly pass on its own goroutine, so it
+// never delays other periodic work. A pass still running is not restarted.
+func (m *Manager) StartBackgroundAnswerAll(ctx context.Context) {
+	if !m.backgroundNightly.CompareAndSwap(false, true) {
+		return
+	}
+	m.backgroundWG.Add(1)
+	go func() {
+		defer m.backgroundWG.Done()
+		defer m.backgroundNightly.Store(false)
+		m.BackgroundAnswerAll(ctx)
+	}()
+}
+
+// WaitForBackgroundAnswering waits for a nightly pass to finish or ctx to end,
+// for shutdown. Cancelling a pass is safe: unfinished questions are not
+// marked checked.
+func (m *Manager) WaitForBackgroundAnswering(ctx context.Context) bool {
+	done := make(chan struct{})
+	go func() {
+		m.backgroundWG.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+		return true
+	case <-ctx.Done():
+		return false
 	}
 }

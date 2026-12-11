@@ -155,7 +155,17 @@ application, through the same proposal and independent verification path:
   An unchanged gap is never paid for twice; a profile change makes it eligible
   again. Provider, quota and cancellation failures mark nothing as checked.
 - **When it runs:** after a profile save's free recheck, and nightly for all
-  users with saved questions. One run per user at a time.
+  users with saved questions, on its own goroutine that shutdown waits for.
+  One run per user at a time, at most 10 batches per run.
+- **Duplicates:** the same question saved for another platform or employer
+  shares one batch result and is not charged again.
+- **Profile changes mid-run** stop the run; the save's own trigger runs again
+  with current facts, so nothing is recorded against an unchecked revision.
+- **Known limits:** the cap is checked before each batch, so one run can
+  exceed 20 credits by at most one batch. The verified answer itself is not
+  kept: a released gap is answered again by the application's normal path, so
+  background answering mainly pays for catalog learning and for deciding
+  whether to release a gap.
 
 ## Measuring answer quality
 
