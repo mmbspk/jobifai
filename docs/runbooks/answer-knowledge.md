@@ -132,6 +132,41 @@ Meanings hold question wording and interpretation only, never answers.
   options, document review stops) never count. Legacy and external ATS paths do
   not report rejections yet.
 
+## Background answering
+
+Saved questions are answered in the background from the profile, outside any
+application, through the same proposal and independent verification path:
+
+- **What it looks at:** active missing-information gaps, and optional
+  questions seen in at least two applications. Uploads, declarations, written
+  responses and unsupported controls are never sent.
+- **What it does with a verified answer:** the question's meaning is learned
+  into the shared catalog (same two-user rule), and a missing-information gap
+  the profile can now answer is released for ordinary re-evaluation. It never
+  fills a form, starts an application or submits anything.
+- **Cost:** the user's own credits, billed under the task `background_answer`
+  so it shows as its own line in Usage. At most 20 credits per user per UTC
+  day (`bot.BackgroundDailyCredits`), and it pauses when the balance is below
+  100 credits (`bot.BackgroundMinBalance`). Up to 20 questions share one
+  proposal and one verification request. Saving information never fails
+  because of it.
+- **No repeat charges:** each question is checked once per revision of the
+  saved profile and preferences (`background_answer_checks`, migration 077).
+  An unchanged gap is never paid for twice; a profile change makes it eligible
+  again. Provider, quota and cancellation failures mark nothing as checked.
+- **When it runs:** after a profile save's free recheck, and nightly for all
+  users with saved questions, on its own goroutine that shutdown waits for.
+  One run per user at a time, at most 10 batches per run.
+- **Duplicates:** the same question saved for another platform or employer
+  shares one batch result and is not charged again.
+- **Profile changes mid-run** stop the run; the save's own trigger runs again
+  with current facts, so nothing is recorded against an unchecked revision.
+- **Known limits:** the cap is checked before each batch, so one run can
+  exceed 20 credits by at most one batch. The verified answer itself is not
+  kept: a released gap is answered again by the application's normal path, so
+  background answering mainly pays for catalog learning and for deciding
+  whether to release a gap.
+
 ## Measuring answer quality
 
 **Admin → Economics → Answer quality** shows, for the chosen period:
@@ -155,8 +190,8 @@ the reason are stored: never question text, answers or facts.
 
 ## Not included yet
 
-- Paid background rechecks of saved questions. They need an agreed budget and
-  billing rules.
+- A separate "optional questions you can answer" list for optional questions
+  the profile cannot answer.
 - Salary bands and other non-duration option sets.
 - Date-picker and rich-text adapters and the accessibility cross-check.
 - Form-rejection reporting on the Legacy and external ATS paths.

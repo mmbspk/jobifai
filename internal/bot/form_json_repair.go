@@ -6,7 +6,6 @@ import (
 	"errors"
 
 	"github.com/google/uuid"
-	"github.com/user/jobifai/internal/domain"
 	"github.com/user/jobifai/internal/llm"
 	"github.com/user/jobifai/internal/recovery"
 )
@@ -35,7 +34,7 @@ func chatFormJSON(ctx context.Context, client formJSONClient, prompt string, pha
 	if cause := context.Cause(ctx); cause != nil {
 		return "", cause
 	}
-	ctx = llm.WithTask(ctx, domain.TaskFormAnswer)
+	ctx = formAnswerTask(ctx)
 	if err := recovery.ReserveRequest(ctx); err != nil {
 		return "", err
 	}

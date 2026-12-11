@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/go-rod/rod"
@@ -85,6 +86,8 @@ type Manager struct {
 	runLogSink         *RunLogSink                                  // optional; persists dashboard-visible log lines
 	activePrepares     sync.Map                                     // userID+jobID -> prepID; in-process prepare exclusivity
 	applicationAnswers ApplicationAnswerRecorder
+	backgroundNightly  atomic.Bool
+	backgroundWG       sync.WaitGroup
 }
 
 type retentionAfterSubmit interface {

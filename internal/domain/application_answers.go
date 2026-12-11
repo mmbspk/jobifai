@@ -122,3 +122,18 @@ type ApplicationAnswerConfirmation struct {
 	ProfileRevision string                     `json:"profile_revision,omitempty"`
 	Topics          map[string]json.RawMessage `json:"topics,omitempty"`
 }
+
+// BackgroundQuestion is a saved application question that background
+// answering may try to answer from the profile, outside an application.
+type BackgroundQuestion struct {
+	ReviewID       string
+	Question       string
+	FieldSignature string
+	JobID          string
+	Employer       string
+	Platform       string
+	Country        string
+	Field          ApplicationAnswerField
+	Optional       bool
+	Sightings      int
+}

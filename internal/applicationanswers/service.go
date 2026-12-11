@@ -54,6 +54,9 @@ type Service struct {
 	// BackgroundContext bounds background rechecks; the server passes its
 	// shutdown context. Nil uses context.Background.
 	BackgroundContext context.Context
+	// AfterRecheck runs after each background recheck, for follow-up work such
+	// as background answering. It runs on the recheck goroutine.
+	AfterRecheck func(userID string)
 
 	recheckMu      sync.Mutex
 	recheckWG      sync.WaitGroup

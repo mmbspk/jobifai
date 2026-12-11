@@ -70,7 +70,7 @@ func (a *LLMFormInterpreter) interpretFields(ctx context.Context, profile *domai
 	if len(fieldRefs) == 0 {
 		return nil, nil
 	}
-	ctx = llm.WithTask(ctx, domain.TaskFormAnswer)
+	ctx = formAnswerTask(ctx)
 
 	profileJSON, err := marshalGroundedProfile(profile)
 	if err != nil {
@@ -242,4 +242,13 @@ func extractJSONArray(raw string) string {
 		return raw // return as-is; json.Unmarshal will error
 	}
 	return raw[start : end+1]
+}
+
+// formAnswerTask labels form-answer calls for billing, keeping the background
+// answering label so those charges show as their own task in Usage.
+func formAnswerTask(ctx context.Context) context.Context {
+	if llm.CallContextFrom(ctx).Task == domain.TaskBackgroundAnswer {
+		return ctx
+	}
+	return llm.WithTask(ctx, domain.TaskFormAnswer)
 }

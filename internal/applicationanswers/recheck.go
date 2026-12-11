@@ -62,6 +62,9 @@ func (s *Service) scheduleRecheck(userID string) {
 			ctx, cancel := context.WithTimeout(base, 30*time.Second)
 			s.RecheckGaps(ctx, userID)
 			cancel()
+			if s.AfterRecheck != nil && base.Err() == nil {
+				s.AfterRecheck(userID)
+			}
 			s.recheckMu.Lock()
 			if !s.rerunRequested[userID] || base.Err() != nil {
 				delete(s.rerunRequested, userID)
@@ -125,15 +128,11 @@ func (s *Service) RecheckGaps(ctx context.Context, userID string) int {
 			continue
 		}
 		if err := s.transaction(ctx, userID, func(tx *sql.Tx) error {
-			result, err := tx.ExecContext(ctx, `UPDATE application_answer_reviews SET lifecycle='outdated',revision=revision+1,updated_at=CURRENT_TIMESTAMP WHERE id=? AND user_id=? AND lifecycle='active' AND revision=?`, c.reviewID, userID, c.revision)
-			if err != nil {
-				return err
+			ok, err := s.releaseGapTx(ctx, tx, userID, c.reviewID, c.revision)
+			if ok {
+				released++
 			}
-			if n, _ := result.RowsAffected(); n != 1 {
-				return nil
-			}
-			released++
-			return s.releaseAnswerDeferralsTx(ctx, tx, userID, c.reviewID)
+			return err
 		}); err != nil {
 			log.Warn().Err(err).Msg("application answers: gap release failed")
 		}

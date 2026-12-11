@@ -11,6 +11,9 @@ const (
 	TaskFormVision           = "form_vision"
 	TaskApplicationQuestions = "application_questions"
 	TaskJobPageReading       = "job_page_reading"
+	// TaskBackgroundAnswer answers saved application questions outside an
+	// application, on the user's own credits within a daily cap.
+	TaskBackgroundAnswer = "background_answer"
 )
 
 // LegacyTaskModelKeys are keys stored in general_settings.llm.task_models JSON.
