@@ -448,7 +448,7 @@ paths:
       tags: [settings]
       parameters:
         - { name: cursor, in: query, schema: { type: string } }
-        - { name: state, in: query, schema: { type: string, enum: [active, history], default: active } }
+        - { name: state, in: query, schema: { type: string, enum: [active, history, optional], default: active } }
         - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 50, default: 20 } }
       responses:
         "200":

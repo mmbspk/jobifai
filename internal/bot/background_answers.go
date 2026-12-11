@@ -24,7 +24,8 @@ const (
 	// BackgroundBatchSize is the most questions sent in one model request.
 	BackgroundBatchSize = 20
 	// BackgroundOptionalSightings is how often an optional question must have
-	// been seen before background answering spends anything on it.
+	// been seen before background answering spends anything on it. Keep equal
+	// to applicationanswers.MinOptionalSightings, which lists those questions.
 	BackgroundOptionalSightings = 2
 )
 

@@ -54,6 +54,8 @@ export function ApplicationAnswers({ onEditProfile, initialView = 'common', revi
   const reviews = useApplicationAnswerReviews()
   const [historyOpen, setHistoryOpen] = useState(false)
   const history = useApplicationAnswerReviews(historyOpen, 'history')
+  const [optionalOpen, setOptionalOpen] = useState(false)
+  const optional = useApplicationAnswerReviews(optionalOpen, 'optional')
   const detail = useQuery({ queryKey: ['application-answer-review', reviewId], queryFn: () => settingsApi.applicationAnswers.review(reviewId!), enabled: !!reviewId })
   const [view, setView] = useState(initialView === 'confirmation' ? 'confirmation' : 'common')
   const [draft, setDraft] = useState<ApplicationDefaults>({})
@@ -159,6 +161,14 @@ export function ApplicationAnswers({ onEditProfile, initialView = 'common', revi
         <ApplicationAnswerReviews items={items} unresolvedCount={counts?.unresolved_count ?? 0} loading={reviews.isLoading} error={reviews.isError} hasMore={reviews.hasNextPage} loadingMore={reviews.isFetchingNextPage} onLoadMore={() => { void reviews.fetchNextPage() }} onBack={() => setView('common')} />
         {reviews.isError && <Button variant="secondary" onClick={() => { void reviews.refetch() }}>Try loading reviews again</Button>}
         {read.isError && <p role="alert" className="text-sm text-red-400">Could not mark notifications read. Your confirmation decisions are unchanged.</p>}
+        <section className="border-t border-[var(--color-border)] pt-3"><button type="button" aria-expanded={optionalOpen} aria-controls="answer-optional" onClick={() => setOptionalOpen(current => !current)} className="min-h-11 text-sm text-[var(--color-accent)] focus-visible:outline-2 focus-visible:outline-[var(--color-accent)]">{optionalOpen ? 'Hide optional questions you can answer' : 'Show optional questions you can answer'}</button><div id="answer-optional" hidden={!optionalOpen} className="space-y-3 pt-3">
+          <p className="text-xs text-[var(--color-text-dim)]">Applications asked these more than once and your saved information does not answer them. They never hold up an application.</p>
+          {optional.isLoading && <p role="status" className="text-sm">Loading optional questions…</p>}
+          {optional.isError && <p role="alert" className="text-sm text-red-400">Could not load optional questions.</p>}
+          {optional.data?.pages.flatMap(page => page.items).filter(item => item.id !== detail.data?.id).map(item => <ApplicationAnswerReviewRow key={item.id} item={item} />)}
+          {!optional.isLoading && !optional.isError && optional.data?.pages[0].items.length === 0 && <p className="text-sm text-[var(--color-text-dim)]">No optional questions to answer.</p>}
+          {optional.hasNextPage && <Button variant="secondary" loading={optional.isFetchingNextPage} onClick={() => { void optional.fetchNextPage() }}>Load more optional questions</Button>}
+        </div></section>
         <section className="border-t border-[var(--color-border)] pt-3"><button type="button" aria-expanded={historyOpen} aria-controls="answer-history" onClick={() => setHistoryOpen(current => !current)} className="min-h-11 text-sm text-[var(--color-accent)] focus-visible:outline-2 focus-visible:outline-[var(--color-accent)]">{historyOpen ? 'Hide previous decisions' : 'Show previous decisions'}</button><div id="answer-history" hidden={!historyOpen} className="space-y-3 pt-3">
           {history.isLoading && <p role="status" className="text-sm">Loading previous decisions…</p>}
           {history.isError && <p role="alert" className="text-sm text-red-400">Could not load previous decisions.</p>}

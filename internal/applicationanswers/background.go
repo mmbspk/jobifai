@@ -8,6 +8,11 @@ import (
 	"github.com/user/jobifai/internal/domain"
 )
 
+// MinOptionalSightings is how often an optional question must have been seen
+// before background answering spends anything on it, and before it is listed
+// for the candidate to answer.
+const MinOptionalSightings = 2
+
 // backgroundRevision identifies the saved information a background check
 // used: the profile and the work preferences.
 func backgroundRevision(p *domain.ResumeProfile, prefs domain.WorkPreferences) string {
