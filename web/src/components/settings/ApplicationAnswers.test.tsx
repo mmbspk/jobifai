@@ -109,6 +109,22 @@ describe('Application answers', () => {
     await user.click(screen.getByRole('button', { name: 'Save and confirm for future use' }))
     await waitFor(() => expect(settingsApi.applicationAnswers.confirm).toHaveBeenCalledWith('older/item', expect.objectContaining({ answer: 'One weekend per month', revision: 7 })))
   })
+  it('loads optional questions only when opened and lets the candidate answer one', async () => {
+    const user = userEvent.setup()
+    const question = { id: 'optional-1', question: 'Do you hold a forklift licence?', status: 'required' as const, lifecycle: 'optional', revision: 3, profile_revision: 'old', field: { version: 1, type: 'radio', options: ['Yes', 'No'], required: false } }
+    vi.mocked(settingsApi.applicationAnswers.reviews).mockImplementation(async (_cursor, state) => state === 'optional' ? { items: [question], unresolved_count: 0, unread_count: 0 } : { items: [], unresolved_count: 0, unread_count: 0 })
+    vi.mocked(settingsApi.applicationAnswers.confirm).mockResolvedValue({ value: saved.application_defaults, revision: 'r2' })
+    mount()
+    await user.click(screen.getByRole('tab', { name: /Needs confirmation/ }))
+    expect(settingsApi.applicationAnswers.reviews).not.toHaveBeenCalledWith(undefined, 'optional')
+    await user.click(screen.getByRole('button', { name: 'Show optional questions you can answer' }))
+    await screen.findByText('Do you hold a forklift licence?')
+    expect(screen.getByText('Optional question. Answer it if you want it filled next time')).toBeVisible()
+    await user.click(screen.getByRole('button', { name: 'Add answer' }))
+    await user.click(screen.getByLabelText('Yes'))
+    await user.click(screen.getByRole('button', { name: 'Save and confirm for future use' }))
+    await waitFor(() => expect(settingsApi.applicationAnswers.confirm).toHaveBeenCalledWith('optional-1', expect.objectContaining({ answer: 'Yes', revision: 3 })))
+  })
   it('keeps invalid pay input visible when its editor is closed and reopened', async () => {
     const user = userEvent.setup()
     mount()

@@ -266,12 +266,19 @@ func (s *Service) ListReviews(ctx context.Context, userID, cursor, state string,
 		limit = 50
 	}
 	condition := "r.lifecycle='active'"
-	if state == "history" {
-		condition = "r.lifecycle<>'active'"
-	} else if state != "" && state != "active" {
+	args := []any{userID}
+	switch state {
+	case "", "active":
+	case "history":
+		condition = "r.lifecycle NOT IN ('active','optional')"
+	case "optional":
+		// Optional questions seen often enough that background answering
+		// checked them and found nothing in the saved information to use.
+		condition = `r.lifecycle='optional' AND (SELECT COUNT(*) FROM application_answer_encounters c WHERE c.user_id=r.user_id AND c.review_id=r.id)>=? AND EXISTS (SELECT 1 FROM background_answer_checks b WHERE b.user_id=r.user_id AND b.review_id=r.id AND b.outcome='unanswerable')`
+		args = append(args, MinOptionalSightings)
+	default:
 		return p, invalidInput("invalid review state")
 	}
-	args := []any{userID}
 	if cursor != "" {
 		raw, err := base64.RawURLEncoding.DecodeString(cursor)
 		if err != nil || len(raw) > 300 {
@@ -389,7 +396,8 @@ func (s *Service) Confirm(ctx context.Context, userID, id string, request domain
 		if err != nil {
 			return err
 		}
-		if revision != request.Revision || lifecycle != "active" {
+		optional := lifecycle == "optional"
+		if revision != request.Revision || lifecycle != "active" && !optional {
 			return ErrConflict
 		}
 		p, prefs, err := s.readFacts(ctx, tx, userID)
@@ -397,7 +405,9 @@ func (s *Service) Confirm(ctx context.Context, userID, id string, request domain
 			return err
 		}
 		current := ProfileRevision(&p)
-		if observed != current || request.ProfileRevision != "" && request.ProfileRevision != current {
+		// An optional question was left blank and shows no answer built from
+		// the profile, so a profile change since then cannot make it stale.
+		if !optional && (observed != current || request.ProfileRevision != "" && request.ProfileRevision != current) {
 			return ErrConflict
 		}
 		field, err := s.reviewFieldTx(ctx, tx, userID, id)
@@ -520,7 +530,7 @@ func (s *Service) Confirm(ctx context.Context, userID, id string, request domain
 
 func (s *Service) Dismiss(ctx context.Context, userID, id string, revision int64) error {
 	return s.transaction(ctx, userID, func(tx *sql.Tx) error {
-		result, err := tx.ExecContext(ctx, `UPDATE application_answer_reviews SET lifecycle='dismissed',revision=revision+1,resolved_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP WHERE id=? AND user_id=? AND revision=? AND lifecycle='active'`, id, userID, revision)
+		result, err := tx.ExecContext(ctx, `UPDATE application_answer_reviews SET lifecycle='dismissed',revision=revision+1,resolved_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP WHERE id=? AND user_id=? AND revision=? AND lifecycle IN ('active','optional')`, id, userID, revision)
 		if err != nil {
 			return err
 		}

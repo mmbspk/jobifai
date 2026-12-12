@@ -109,6 +109,8 @@ export interface ApplicationAnswerField {
   help_text?: string
 }
 
+export type ApplicationAnswerReviewState = 'active' | 'history' | 'optional'
+
 export interface ApplicationAnswerReviewsResponse {
   items: ApplicationAnswerReview[]
   unresolved_count: number
@@ -120,7 +122,7 @@ export const settingsApi = {
   applicationAnswers: {
     get: () => apiGet<ApplicationAnswersResponse>('/settings/application-answers'),
     set: (body: { topics: Record<string, unknown>; revision: string }) => apiPatch<ApplicationAnswersResponse>('/settings/application-answers', body),
-    reviews: (cursor?: string, state: 'active' | 'history' = 'active') => apiGet<ApplicationAnswerReviewsResponse>('/settings/application-answers/reviews' + (cursor || state === 'history' ? '?' + [cursor ? 'cursor=' + encodeURIComponent(cursor) : '', state === 'history' ? 'state=history' : ''].filter(Boolean).join('&') : '')),
+    reviews: (cursor?: string, state: ApplicationAnswerReviewState = 'active') => apiGet<ApplicationAnswerReviewsResponse>('/settings/application-answers/reviews' + (cursor || state !== 'active' ? '?' + [cursor ? 'cursor=' + encodeURIComponent(cursor) : '', state !== 'active' ? 'state=' + state : ''].filter(Boolean).join('&') : '')),
     review: (id: string) => apiGet<ApplicationAnswerReview>('/settings/application-answers/reviews/' + encodeURIComponent(id)),
     confirm: (id: string, body: { answer: string; revision: number; profile_revision?: string; reuse?: AnswerMeaningConfirmation }) => apiPost<{ value: ApplicationDefaults; revision: string }>('/settings/application-answers/reviews/' + encodeURIComponent(id) + '/confirm', body),
     updateMeaning: (id: string, body: { revision: number; meaning?: AnswerMeaning; scope?: AnswerMeaningConfirmation['scope']; revoke?: boolean }) => apiPatch<ConfirmedApplicationAnswer>('/settings/application-answers/confirmed/' + encodeURIComponent(id), body),

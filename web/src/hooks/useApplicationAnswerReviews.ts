@@ -1,9 +1,9 @@
 import { useInfiniteQuery } from '@tanstack/react-query'
-import { settingsApi } from '../api/settings'
+import { settingsApi, type ApplicationAnswerReviewState } from '../api/settings'
 
-export function useApplicationAnswerReviews(enabled = true, state: 'active' | 'history' = 'active') {
+export function useApplicationAnswerReviews(enabled = true, state: ApplicationAnswerReviewState = 'active') {
   return useInfiniteQuery({
-    queryKey: state === 'active' ? ['application-answer-reviews'] : ['application-answer-reviews', 'history'],
+    queryKey: state === 'active' ? ['application-answer-reviews'] : ['application-answer-reviews', state],
     queryFn: ({ pageParam }) => settingsApi.applicationAnswers.reviews(pageParam, state),
     initialPageParam: undefined as string | undefined,
     getNextPageParam: page => page.next_cursor || undefined,

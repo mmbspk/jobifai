@@ -6,6 +6,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/user/jobifai/internal/applicationanswers"
 	"github.com/user/jobifai/internal/domain"
 )
 
@@ -84,4 +85,62 @@ func TestBackgroundCandidatesSkipUncheckedOnlyOnceAndRespectSightings(t *testing
 	released, err = svc.ReleaseGap(ctx, "other", gap)
 	require.NoError(t, err)
 	assert.False(t, released, "another user's review cannot be released")
+}
+
+func TestOptionalQuestionsListShowsRepeatedUnanswerableOnes(t *testing.T) {
+	svc, cfg, _ := setup(t)
+	ctx := context.Background()
+	p := domain.ResumeProfile{Summary: "Warehouse coordinator"}
+	require.NoError(t, cfg.Set("candidate", "resume_profile", p))
+	once, err := svc.RecordEncounter(ctx, "candidate", optionalEncounter(&p, "once", "first-aid"))
+	require.NoError(t, err)
+	for _, id := range []string{"forklift-1", "forklift-2"} {
+		_, err = svc.RecordEncounter(ctx, "candidate", optionalEncounter(&p, id, "forklift"))
+		require.NoError(t, err)
+	}
+	got, revision, err := svc.BackgroundCandidates(ctx, "candidate", 20, applicationanswers.MinOptionalSightings)
+	require.NoError(t, err)
+	require.Len(t, got, 1)
+	repeated := got[0].ReviewID
+
+	list := func(state string) []string {
+		page, err := svc.ListReviews(ctx, "candidate", "", state, 20)
+		require.NoError(t, err)
+		ids := []string{}
+		for _, item := range page.Items {
+			ids = append(ids, item.ID)
+		}
+		return ids
+	}
+	assert.Empty(t, list("optional"), "nothing is listed before background answering checked it")
+	require.NoError(t, svc.RecordBackgroundCheck(ctx, "candidate", once, revision, "unanswerable"))
+	require.NoError(t, svc.RecordBackgroundCheck(ctx, "candidate", repeated, revision, "unanswerable"))
+	assert.Equal(t, []string{repeated}, list("optional"), "a question seen once stays off the list")
+	assert.Empty(t, list("history"), "open optional questions are not previous decisions")
+	assert.Empty(t, list("active"))
+	other, err := svc.ListReviews(ctx, "other", "", "optional", 20)
+	require.NoError(t, err)
+	assert.Empty(t, other.Items)
+
+	// A profile change since the question was seen does not block answering it.
+	p.Summary = "Warehouse coordinator, saved again"
+	require.NoError(t, svc.SaveProfile(ctx, "candidate", &p, ""))
+	detail, err := svc.GetReview(ctx, "candidate", repeated)
+	require.NoError(t, err)
+	_, err = svc.Confirm(ctx, "candidate", repeated, domain.ApplicationAnswerConfirmation{Answer: "Yes", Revision: detail.Revision, ProfileRevision: detail.ProfileRevision})
+	require.NoError(t, err)
+	assert.Empty(t, list("optional"))
+	assert.Equal(t, []string{repeated}, list("history"))
+	saved, err := svc.GetReview(ctx, "candidate", repeated)
+	require.NoError(t, err)
+	assert.Equal(t, "resolved", saved.Lifecycle)
+
+	require.NoError(t, svc.RecordBackgroundCheck(ctx, "candidate", repeated, revision, "answerable"))
+	_, err = svc.RecordEncounter(ctx, "candidate", optionalEncounter(&p, "first-aid-2", "first-aid"))
+	require.NoError(t, err)
+	assert.Equal(t, []string{once}, list("optional"))
+	detail, err = svc.GetReview(ctx, "candidate", once)
+	require.NoError(t, err)
+	require.NoError(t, svc.Dismiss(ctx, "candidate", once, detail.Revision))
+	assert.Empty(t, list("optional"))
 }

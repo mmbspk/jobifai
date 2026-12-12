@@ -167,6 +167,18 @@ application, through the same proposal and independent verification path:
   background answering mainly pays for catalog learning and for deciding
   whether to release a gap.
 
+## Optional questions you can answer
+
+**Settings → Application answers → Confirmations** has a collapsed list of
+optional questions the candidate may want to answer. A question is listed when
+it was left blank in at least two applications
+(`applicationanswers.MinOptionalSightings`) and background answering checked it
+and found nothing in the saved information to use. Answering one saves it for
+future applications like any confirmed answer; dismissing removes it from the
+list. These questions never hold up an application, never notify, and are not
+counted as unresolved. Open optional questions no longer appear under previous
+decisions.
+
 ## Measuring answer quality
 
 **Admin → Economics → Answer quality** shows, for the chosen period:
@@ -190,8 +202,6 @@ the reason are stored: never question text, answers or facts.
 
 ## Not included yet
 
-- A separate "optional questions you can answer" list for optional questions
-  the profile cannot answer.
 - Salary bands and other non-duration option sets.
 - Date-picker and rich-text adapters and the accessibility cross-check.
 - Form-rejection reporting on the Legacy and external ATS paths.
