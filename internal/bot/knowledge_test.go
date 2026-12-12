@@ -441,7 +441,7 @@ func TestSalaryBandsAreLearnedAndChosenOnlyWhenOneBandHoldsTheExpectation(t *tes
 	p.ApplicationDefaults.SalaryRange = &domain.ApplicationSalaryRange{Minimum: &low, Maximum: &high, Currency: "aud", PayPeriod: "year", Basis: "base"}
 	require.NoError(t, cfg.Set("first", "resume_profile", p))
 	req := answerkit.Requirement{Concept: "salary", Kind: "fact", Qualifiers: map[string]string{"currency": "AUD", "pay_period": "year", "basis": "base"}}
-	field := SnapField{Ref: "f0", Type: SnapTypeSelect, Label: "Expected annual base salary (AUD)", Options: []string{"Under $60,000", "$60,000 - $79,999", "$80,000 - $99,999", "$100,000+"}, Required: true}
+	field := SnapField{Ref: "f0", Type: SnapTypeSelect, Label: "Expected annual base salary (AUD)", Options: []string{"Under $60,000", "$60,000 - $79,999", "$80,000 - $99,999", "$100,000+", "Prefer not to say"}, Required: true}
 	bare := field
 	bare.Label = "Expected annual base salary"
 	for _, user := range []string{"second", "third"} {
@@ -481,4 +481,13 @@ func TestSalaryBandsAreLearnedAndChosenOnlyWhenOneBandHoldsTheExpectation(t *tes
 	require.NoError(t, cfg.Set("first", "resume_profile", p))
 	_, ok = knowledge.Resolve(ctx, "first", makeSnap(field), field)
 	assert.False(t, ok)
+	// Total compensation is not base pay.
+	p.ApplicationDefaults.SalaryRange.PayPeriod, p.ApplicationDefaults.SalaryRange.Basis = "year", "total"
+	require.NoError(t, cfg.Set("first", "resume_profile", p))
+	_, ok = knowledge.Resolve(ctx, "first", makeSnap(field), field)
+	assert.False(t, ok)
+	p.ApplicationDefaults.SalaryRange.Basis = "base"
+	require.NoError(t, cfg.Set("first", "resume_profile", p))
+	_, ok = knowledge.Resolve(ctx, "first", makeSnap(field), field)
+	assert.True(t, ok)
 }

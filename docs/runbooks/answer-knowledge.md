@@ -95,6 +95,10 @@ Option meanings are derived locally, with no model call: Yes/No pairs for any
 concept, and for duration concepts numeric ranges ("1-2 years", "3 to 5"),
 minimums ("5+", "5 or more", "more than 5"), maximums ("less than 1 year") and
 exact counts. If any label in a set is not understood, the set is not learned.
+One known decline label ("Prefer not to say", "Decline to answer", "I'd rather
+not say" and similar fixed wording) is kept as a marked non-answer: it never
+makes a set unlearnable and it is never selected. A set with only decline
+labels, or more than one, is not learned.
 Overlapping ranges fail closed when a value falls in more than one.
 "At least N" questions are learned as Yes/No with a verified threshold.
 A single choice is filled with its label as shown, commas included; in
@@ -112,7 +116,8 @@ or year):
   applies to both amounts.
 - **Currency and period must agree:** a label naming another currency code,
   symbol or pay period, a "$" for a currency that is not a dollar, or any
-  label that is not a band ("Prefer not to say") stops the set being learned.
+  label that is not a band ("Negotiable") stops the set being learned. A
+  decline label such as "Prefer not to say" is allowed and never chosen.
 - **Wording must name both:** the question, its help text or its options must
   name the currency (code, or a symbol such as "A$", "£" or "€") and exactly
   one pay period. A bare "$" does not say which dollar, so "Expected annual
@@ -227,6 +232,5 @@ the reason are stored: never question text, answers or facts.
 ## Not included yet
 
 - Option sets other than Yes/No, durations and salary bands.
-- Decline options such as "Prefer not to say" alongside bands.
 - Date-picker and rich-text adapters and the accessibility cross-check.
 - Form-rejection reporting on the Legacy and external ATS paths.

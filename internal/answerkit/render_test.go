@@ -156,3 +156,23 @@ func TestMalformedValuesAndMeaningKeys(t *testing.T) {
 	assert.False(t, KnownConcept("skill.duration", "permission"))
 	assert.Greater(t, len(Concepts()), 40)
 }
+
+func TestDeclineOptionsAreNeverSelected(t *testing.T) {
+	fact, req := baseFact(), baseReq()
+	decline := Option{ID: "decline", Label: "Prefer not to say", Meaning: Value{Kind: Unknown}, Decline: true}
+	band := Option{ID: "band", Label: "3 to 5 years", Meaning: Value{Kind: Range, Unit: "years", Bounds: &Interval{Minimum: num(3), Maximum: num(5)}}}
+	got := Render("candidate", fact, req, ControlSpec{Kind: ChooseOne, Options: []Option{band, decline}}, today())
+	require.Equal(t, Supported, got.Outcome)
+	assert.Equal(t, []string{"band"}, got.Selected)
+
+	fact.Value = Value{Kind: Number, Numeric: num(8), Unit: "years"}
+	got = Render("candidate", fact, req, ControlSpec{Kind: ChooseOne, Options: []Option{band, decline}}, today())
+	assert.Equal(t, Incompatible, got.Outcome, "no band fits, and declining is never chosen instead")
+
+	got = Render("candidate", baseFact(), req, ControlSpec{Kind: ChooseOne, Options: []Option{decline}}, today())
+	assert.Equal(t, CaptureRequired, got.Outcome)
+	unmarked := decline
+	unmarked.Decline = false
+	got = Render("candidate", baseFact(), req, ControlSpec{Kind: ChooseOne, Options: []Option{band, unmarked}}, today())
+	assert.Equal(t, CaptureRequired, got.Outcome, "an unknown meaning must be marked as a decline")
+}

@@ -64,11 +64,18 @@ func Render(owner string, fact Fact, req Requirement, control ControlSpec, now t
 			return fail(CaptureRequired, "current options unavailable")
 		}
 		seen := map[string]bool{}
+		answers := 0
 		for _, opt := range control.Options {
-			if opt.ID == "" || opt.Label == "" || seen[opt.ID] || opt.Meaning.Validate() != nil || opt.Meaning.Kind == Unknown {
+			if opt.ID == "" || opt.Label == "" || seen[opt.ID] || opt.Meaning.Validate() != nil || (opt.Meaning.Kind == Unknown) != opt.Decline {
 				return fail(CaptureRequired, "current option meanings incomplete or ambiguous")
 			}
 			seen[opt.ID] = true
+			if !opt.Decline {
+				answers++
+			}
+		}
+		if answers == 0 {
+			return fail(CaptureRequired, "current options offer no answer")
 		}
 		if control.Kind == ChooseMany {
 			if value.Kind != Set {
@@ -89,7 +96,7 @@ func Render(owner string, fact Fact, req Requirement, control ControlSpec, now t
 			return result
 		}
 		for _, opt := range control.Options {
-			if represents(opt.Meaning, value) {
+			if !opt.Decline && represents(opt.Meaning, value) {
 				result.Selected = append(result.Selected, opt.ID)
 			}
 		}

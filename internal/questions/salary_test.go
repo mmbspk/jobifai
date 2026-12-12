@@ -52,13 +52,17 @@ func TestSalaryBandsThatDisagreeAreNotLearned(t *testing.T) {
 		"another currency code":   {"USD 50k-60k", "USD 60k+"},
 		"another currency symbol": {"£50k-60k", "£60k+"},
 		"another pay period":      {"$30-40 per hour", "$40+ per hour"},
-		"an unknown label":        {"$50k-60k", "Prefer not to say"},
+		"an unknown label":        {"$50k-60k", "Negotiable"},
+		"two decline labels":      {"$50k-60k", "Prefer not to say", "Decline to answer"},
 		"a reversed band":         {"$80k-60k", "$80k+"},
 	} {
 		_, ok := DeriveOptionMeanings(salary("AUD", "year"), labels)
 		assert.False(t, ok, name)
 	}
-	_, ok := DeriveOptionMeanings(salary("EUR", "year"), []string{"$50k-60k", "$60k+"})
+	euro, ok := DeriveOptionMeanings(salary("EUR", "year"), []string{"€50.000 - €60.000", "€60.000+"})
+	require.True(t, ok)
+	assert.Equal(t, 50.0, *euro[0].Meaning.Bounds.Minimum, "a dot is a decimal point, so 50.000 is 50: far below any saved range, it never matches")
+	_, ok = DeriveOptionMeanings(salary("EUR", "year"), []string{"$50k-60k", "$60k+"})
 	assert.False(t, ok, "a dollar sign is never euros")
 	_, ok = DeriveOptionMeanings(answerkit.Requirement{Concept: "salary", Kind: "fact", Qualifiers: map[string]string{"pay_period": "year"}}, []string{"50k-60k"})
 	assert.False(t, ok, "a pay requirement without a currency reads nothing")
@@ -74,4 +78,21 @@ func TestSalaryWordingMustNameCurrencyAndPeriod(t *testing.T) {
 	assert.False(t, SalaryWordingFits(req, Shape{Text: "Expected salary (AUD)", Options: []string{"$60k-80k", "$80k+"}}), "no pay period is named")
 	assert.False(t, SalaryWordingFits(req, Shape{Text: "Expected salary in AUD, annual or hourly"}), "two pay periods are named")
 	assert.False(t, SalaryWordingFits(salary("AUD", "hour"), Shape{Text: "Expected annual salary (AUD)"}))
+}
+
+func TestDeclineLabelsAreKeptAsNonAnswers(t *testing.T) {
+	options, ok := DeriveOptionMeanings(salary("AUD", "year"), []string{"$50k-60k", "$60k+", "I'd prefer not to say"})
+	require.True(t, ok)
+	require.Len(t, options, 3)
+	assert.True(t, options[2].Decline)
+	assert.Equal(t, answerkit.Unknown, options[2].Meaning.Kind)
+	assert.False(t, options[0].Decline)
+
+	options, ok = DeriveOptionMeanings(answerkit.Requirement{}, []string{"Yes", "No", "Prefer not to answer."})
+	require.True(t, ok)
+	assert.True(t, options[2].Decline)
+	_, ok = DeriveOptionMeanings(answerkit.Requirement{}, []string{"Prefer not to say"})
+	assert.False(t, ok, "a set of only decline labels offers no answer")
+	assert.True(t, IsDeclineLabel("I’d rather not say"))
+	assert.False(t, IsDeclineLabel("Not sure"), "other wording is not guessed")
 }

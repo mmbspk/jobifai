@@ -28,9 +28,12 @@ type Shape struct {
 }
 
 // OptionMeaning is the interpreted meaning of one normalized option label.
+// Decline options ("Prefer not to say") have an Unknown meaning and are never
+// selected.
 type OptionMeaning struct {
 	Label   string          `json:"label"`
 	Meaning answerkit.Value `json:"meaning"`
+	Decline bool            `json:"decline,omitempty"`
 }
 
 type Meaning struct {
@@ -162,12 +165,19 @@ func (s *Store) RecordVerified(ctx context.Context, user string, shape Shape, re
 	}
 	norm := Normalize(shape)
 	normalized := make([]OptionMeaning, 0, len(options))
+	answers := 0
 	for _, o := range options {
 		label := normalize(o.Label)
-		if label == "" || o.Meaning.Validate() != nil || o.Meaning.Kind == answerkit.Unknown {
+		if label == "" || o.Meaning.Validate() != nil || (o.Meaning.Kind == answerkit.Unknown) != o.Decline || o.Decline && !IsDeclineLabel(label) {
 			return errors.Join(ErrNotShareable, errors.New("option meaning is incomplete"))
 		}
-		normalized = append(normalized, OptionMeaning{Label: label, Meaning: o.Meaning})
+		if !o.Decline {
+			answers++
+		}
+		normalized = append(normalized, OptionMeaning{Label: label, Meaning: o.Meaning, Decline: o.Decline})
+	}
+	if len(options) > 0 && answers == 0 {
+		return errors.Join(ErrNotShareable, errors.New("options offer no answer"))
 	}
 	sort.Slice(normalized, func(i, j int) bool { return normalized[i].Label < normalized[j].Label })
 	shapeJSON, _ := json.Marshal(norm)
@@ -314,9 +324,9 @@ func Bind(m Meaning, scope answerkit.Scope, context map[string]string) (answerki
 // Options attaches catalogued option meanings to the CURRENT labels. Any
 // current label without a catalogued meaning makes the control incomplete.
 func Options(m Meaning, current []answerkit.Option) ([]answerkit.Option, bool) {
-	byLabel := make(map[string]answerkit.Value, len(m.Options))
+	byLabel := make(map[string]OptionMeaning, len(m.Options))
 	for _, o := range m.Options {
-		byLabel[o.Label] = o.Meaning
+		byLabel[o.Label] = o
 	}
 	out := make([]answerkit.Option, len(current))
 	for i, o := range current {
@@ -324,7 +334,7 @@ func Options(m Meaning, current []answerkit.Option) ([]answerkit.Option, bool) {
 		if !ok {
 			return nil, false
 		}
-		o.Meaning = meaning
+		o.Meaning, o.Decline = meaning.Meaning, meaning.Decline
 		out[i] = o
 	}
 	return out, true

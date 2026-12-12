@@ -99,11 +99,52 @@ func durationMeaning(label, unit string) (answerkit.Value, bool) {
 // Yes/No pairs become booleans for any concept. Duration concepts also accept
 // numeric ranges, minimums and exact counts, and salary accepts pay bands in
 // the requirement's currency and pay period. If any label is not understood,
-// nothing is derived and the option set is not learned.
+// nothing is derived and the option set is not learned. One known decline
+// label ("Prefer not to say") is kept as a non-answer that is never selected.
 func DeriveOptionMeanings(req answerkit.Requirement, labels []string) ([]OptionMeaning, bool) {
-	if len(labels) == 0 {
+	var answers []string
+	var declines []OptionMeaning
+	for _, label := range labels {
+		if IsDeclineLabel(label) {
+			declines = append(declines, OptionMeaning{Label: label, Meaning: answerkit.Value{Kind: answerkit.Unknown}, Decline: true})
+		} else {
+			answers = append(answers, label)
+		}
+	}
+	if len(answers) == 0 || len(declines) > 1 {
 		return nil, false
 	}
+	out, ok := deriveAnswerMeanings(req, answers)
+	if !ok {
+		return nil, false
+	}
+	return append(out, declines...), true
+}
+
+var declineLabels = map[string]bool{}
+
+func init() {
+	for _, l := range []string{
+		"prefer not to say", "prefer not to answer", "prefer not to disclose", "rather not say",
+		"decline to answer", "decline to state", "decline to say", "decline to disclose",
+		"do not wish to answer", "do not wish to disclose", "don't wish to answer", "don't wish to disclose",
+		"choose not to disclose", "not disclosed",
+	} {
+		declineLabels[l] = true
+		for _, prefix := range []string{"i ", "i'd ", "i would "} {
+			declineLabels[prefix+l] = true
+		}
+	}
+}
+
+// IsDeclineLabel reports whether an option label is a known way of declining
+// to answer, such as "Prefer not to say". Other wording is not guessed.
+func IsDeclineLabel(label string) bool {
+	l := strings.ReplaceAll(normalize(label), "’", "'")
+	return declineLabels[strings.TrimRight(l, ".")]
+}
+
+func deriveAnswerMeanings(req answerkit.Requirement, labels []string) ([]OptionMeaning, bool) {
 	if out, ok := yesNo(labels); ok {
 		return out, true
 	}
