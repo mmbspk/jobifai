@@ -7,6 +7,7 @@ import (
 	"sync"
 
 	"github.com/rs/zerolog/log"
+	"github.com/user/jobifai/internal/applicationanswers"
 	"github.com/user/jobifai/internal/config"
 	"github.com/user/jobifai/internal/domain"
 	"github.com/user/jobifai/internal/facts"
@@ -24,9 +25,9 @@ const (
 	// BackgroundBatchSize is the most questions sent in one model request.
 	BackgroundBatchSize = 20
 	// BackgroundOptionalSightings is how often an optional question must have
-	// been seen before background answering spends anything on it. Keep equal
-	// to applicationanswers.MinOptionalSightings, which lists those questions.
-	BackgroundOptionalSightings = 2
+	// been seen before background answering spends anything on it. It is the
+	// same threshold that lists those questions for the candidate.
+	BackgroundOptionalSightings = applicationanswers.MinOptionalSightings
 )
 
 // Background check outcomes, remembered per question and saved-information

@@ -97,7 +97,8 @@ func durationMeaning(label, unit string) (answerkit.Value, bool) {
 
 // DeriveOptionMeanings interprets current option labels without a model call.
 // Yes/No pairs become booleans for any concept. Duration concepts also accept
-// numeric ranges, minimums and exact counts. If any label is not understood,
+// numeric ranges, minimums and exact counts, and salary accepts pay bands in
+// the requirement's currency and pay period. If any label is not understood,
 // nothing is derived and the option set is not learned.
 func DeriveOptionMeanings(req answerkit.Requirement, labels []string) ([]OptionMeaning, bool) {
 	if len(labels) == 0 {
@@ -105,6 +106,9 @@ func DeriveOptionMeanings(req answerkit.Requirement, labels []string) ([]OptionM
 	}
 	if out, ok := yesNo(labels); ok {
 		return out, true
+	}
+	if req.Concept == "salary" {
+		return salaryOptions(req, labels)
 	}
 	unit := answerkit.EffectiveUnit(req, answerkit.ControlSpec{})
 	if unit == "" || req.Threshold != nil {

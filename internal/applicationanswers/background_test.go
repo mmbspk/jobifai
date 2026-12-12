@@ -143,4 +143,15 @@ func TestOptionalQuestionsListShowsRepeatedUnanswerableOnes(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, svc.Dismiss(ctx, "candidate", once, detail.Revision))
 	assert.Empty(t, list("optional"))
+
+	// Seen again with the same saved information, it stays dismissed. New
+	// saved information is a fair reason to ask again.
+	_, err = svc.RecordEncounter(ctx, "candidate", optionalEncounter(&p, "first-aid-3", "first-aid"))
+	require.NoError(t, err)
+	assert.Empty(t, list("optional"))
+	p.Summary = "Warehouse coordinator, saved a third time"
+	require.NoError(t, svc.SaveProfile(ctx, "candidate", &p, ""))
+	_, err = svc.RecordEncounter(ctx, "candidate", optionalEncounter(&p, "first-aid-4", "first-aid"))
+	require.NoError(t, err)
+	assert.Equal(t, []string{once}, list("optional"))
 }

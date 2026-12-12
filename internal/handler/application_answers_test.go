@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/user/jobifai/internal/applicationanswers"
 	"github.com/user/jobifai/internal/bot"
@@ -186,4 +187,56 @@ func TestApplicationAnswers_HTTPInboxOwnershipReadAndOlderMapping(t *testing.T) 
 	// Legacy direct-ID compatibility also works beyond its list's latest 100.
 	response = authPost(t, router, "/api/settings/form-mappings/"+mappingID+"/confirm", token, map[string]any{"confirmed": true, "binding_key": "application_defaults.notice_period"})
 	require.Equal(t, 200, response.Code, response.Body.String())
+}
+
+func TestApplicationAnswers_HTTPOptionalQuestionsListAndAnswerWithTopics(t *testing.T) {
+	svc, database := newTestServices(t)
+	answers := applicationanswers.NewService(database, svc.Config.(*config.Store))
+	svc.ApplicationAnswers = answers
+	router := handler.NewRouter(svc)
+	token := registerAndLogin(t, router, "optional-http@fixture.test", "password123")
+	other := registerAndLogin(t, router, "optional-http-other@fixture.test", "password123")
+	var userID string
+	require.NoError(t, database.QueryRow(`SELECT id FROM users WHERE email='optional-http@fixture.test'`).Scan(&userID))
+	profile := domain.ResumeProfile{Summary: "Fixture candidate"}
+	require.NoError(t, svc.Config.Set(userID, "resume_profile", profile))
+	ctx := context.Background()
+	var id string
+	for _, encounter := range []string{"optional-1", "optional-2"} {
+		var err error
+		id, err = answers.RecordEncounter(ctx, userID, domain.ApplicationAnswerEncounter{ID: encounter, FieldSignature: "forklift", Question: "Do you hold a forklift licence?", Status: "required", Optional: true, Employer: "Fixture employer", Country: "Australia", Platform: "fixture", ProfileRevision: applicationanswers.ProfileRevision(&profile), Reason: "Optional question left blank", Source: "review", Field: &domain.ApplicationAnswerField{Version: 1, Type: "radio", Options: []string{"Yes", "No"}}})
+		require.NoError(t, err)
+	}
+	_, revision, err := answers.BackgroundCandidates(ctx, userID, 20, applicationanswers.MinOptionalSightings)
+	require.NoError(t, err)
+	require.NoError(t, answers.RecordBackgroundCheck(ctx, userID, id, revision, "unanswerable"))
+
+	list := func(token, state string) domain.ApplicationAnswerReviewPage {
+		response := authGet(t, router, "/api/settings/application-answers/reviews?state="+state, token)
+		require.Equal(t, 200, response.Code, response.Body.String())
+		var page domain.ApplicationAnswerReviewPage
+		require.NoError(t, json.NewDecoder(response.Body).Decode(&page))
+		return page
+	}
+	page := list(token, "optional")
+	require.Len(t, page.Items, 1)
+	assert.Equal(t, id, page.Items[0].ID)
+	assert.Zero(t, page.UnresolvedCount, "optional questions are never unresolved")
+	assert.Empty(t, list(other, "optional").Items)
+	assert.Equal(t, 400, authGet(t, router, "/api/settings/application-answers/reviews?state=everything", token).Code)
+
+	// Answering also saves a common answer: the profile changes in the same
+	// confirmation, and the optional question still resolves.
+	response := authPost(t, router, "/api/settings/application-answers/reviews/"+id+"/confirm", token, map[string]any{"answer": "Yes", "revision": page.Items[0].Revision, "profile_revision": page.Items[0].ProfileRevision, "topics": map[string]any{"sponsorship": map[string]any{"requires_sponsorship": false}}})
+	require.Equal(t, 200, response.Code, response.Body.String())
+	var saved domain.ResumeProfile
+	require.NoError(t, svc.Config.Get(userID, "resume_profile", &saved))
+	require.NotNil(t, saved.ApplicationDefaults.RequiresSponsorship)
+	assert.False(t, *saved.ApplicationDefaults.RequiresSponsorship)
+	require.Len(t, saved.ApplicationDefaults.CustomAnswers, 1)
+	assert.Equal(t, "Yes", saved.ApplicationDefaults.CustomAnswers[0].Answer)
+	assert.Empty(t, list(token, "optional").Items)
+	history := list(token, "history")
+	require.Len(t, history.Items, 1)
+	assert.Equal(t, "resolved", history.Items[0].Lifecycle)
 }
