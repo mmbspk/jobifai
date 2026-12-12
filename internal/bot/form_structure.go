@@ -376,7 +376,7 @@ func (a *formStructureAdapter) Execute(ctx context.Context, s recovery.Snapshot,
 	for _, selection := range plan.Fields {
 		n := nodes[selection.Ref]
 		binding := &recoveredFormBinding{adapter: a, selection: selection, field: n, nodes: nodes}
-		f := formField{Type: selection.Kind, ID: "recovered:" + n.Ref, Question: n.Label, Group: n.Group, HelpText: n.Help, Required: n.Required, InputType: n.Type, MaxChars: n.MaxChars, MinValue: n.Min, MaxValue: n.Max, StepValue: n.Step, Pattern: n.Pattern, Recovered: binding}
+		f := formField{Type: selection.Kind, ID: "recovered:" + n.Ref, Question: n.Label, Group: n.Group, HelpText: n.Help, Required: n.Required, InputType: n.Type, MaxChars: n.MaxChars, MinValue: n.Min, MaxValue: n.Max, StepValue: n.Step, Pattern: n.Pattern, A11yRole: n.Role, Recovered: binding}
 		if id := identities[n.Ref]; id != "" {
 			f.ID = id
 		}

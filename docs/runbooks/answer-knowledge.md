@@ -243,9 +243,69 @@ Each question counts once per application attempt, with its final outcome
 (`answer_outcomes`, migration 076). Only an opaque field key, the outcome and
 the reason are stored: never question text, answers or facts.
 
+## Dates, rich-text editors and the accessibility check
+
+These adapters decide how a captured control takes a fact answer. Each one
+fails closed: anything it cannot establish leaves the field to the existing
+path (mapping, the checked model path or asking the candidate).
+
+**Date controls** take facts of kind date only: the earliest start date and,
+per country, the visa expiry date, when saved as an exact date. Wording such as
+"As soon as possible" never fills a date control.
+
+- **Native date inputs** take the ISO date (YYYY-MM-DD). Their `min` and `max`
+  are inclusive bounds; a date outside them, a bound that is not an ISO date,
+  or a step other than one day is not filled.
+- **Typed date fields and custom date pickers** are filled only when the
+  placeholder, label or help text names the format with day, month and
+  four-digit year tokens, such as "DD/MM/YYYY", "MM-DD-YYYY" or "D.M.YYYY".
+  Day and month order is never guessed from the locale or an example date.
+- **Unknown formats** are never filled from facts: a calendar-style input with
+  no stated format, two different stated formats, tokens that cannot be read
+  ("jj/mm/aaaa", two-digit years), month-only formats ("MM/YYYY"), and native
+  month, week, time and date-time inputs. An HTML `pattern` also stops the fill.
+- **Split day, month and year boxes** share the question of their caption
+  (fieldset legend or group heading), so the three boxes have one catalog
+  meaning and "Day" is never a question on its own. They are filled only when
+  the caption has exactly one day, one month and one year box and every box can
+  show the same date: month lists must offer all twelve months by full name,
+  short name or number, typed boxes need a stated width ("DD") unless they are
+  numeric or a year, and list boxes must offer the value. Otherwise none of
+  them is filled from facts.
+- **Checked after filling:** a typed date must still show the requested value
+  shortly after the fill, so a picker that reformats or clears it counts as a
+  failed fill. An ISO date proposed by another path for a field that states a
+  different format is rejected before filling.
+
+**Rich-text editors** (contenteditable editors found by form structure
+recovery) take plain factual text only:
+
+- An editor recovered as a single text answer is a textarea control. The value
+  must be one line without surrounding spaces, and after filling the editor's
+  visible text must equal it exactly.
+- Editors recovered as written responses stay composition. Written responses
+  and declarations are never filled from facts.
+
+**Accessibility cross-check:** before a fact answer is used, the control's
+explicit ARIA name (`aria-labelledby` or `aria-label`) must agree with the
+captured caption, meaning one's words appear together and in order in the
+other's (a name that adds a hint still agrees). Its ARIA role must suit the
+control kind: a textbox for text, a combobox or listbox for a list, radio roles
+for radio groups, and so on. A disagreement means the caption may belong to
+another control, so the fact answer is not used. Controls with no ARIA name or
+role are not affected. The check reads attributes already captured with the
+form; it makes no model call and no extra browser request.
+
 ## Not included yet
 
 - Option sets other than Yes/No, durations and salary bands.
-- Date-picker and rich-text adapters and the accessibility cross-check.
+- Day lists and long year lists in split dates: the capture keeps at most 20
+  options, so such boxes are not filled from facts.
+- Date pickers that only accept a selection from their calendar, and pickers
+  that are autocomplete controls.
+- Rechecking saved gaps does not see a split date's caption, so a gap saved
+  for a day, month or year box is not released by the recheck. It is also not
+  told a date format, so a gap for a date field with an unknown format can be
+  released and then asked again by the next application.
 - Form-rejection reporting on the external ATS (Greenhouse) path, which needs
   a rescan after a step that did not advance.

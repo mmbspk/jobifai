@@ -75,3 +75,15 @@ func TestProfileSidecarCannotCreateConfirmedAuthority(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, p.Facts)
 }
+
+func TestStartAndVisaExpiryDatesAreExactDates(t *testing.T) {
+	profile := domain.ResumeProfile{ApplicationDefaults: domain.ApplicationDefaults{EarliestStartDate: "2027-02-01", WorkRights: []domain.ApplicationWorkRight{{Country: "Australia", VisaExpiryDate: "2028-06-30"}, {Country: "Canada", VisaExpiryDate: "June 2028"}}}}
+	p, err := Build("candidate", profile, domain.WorkPreferences{}, nil, testDay)
+	require.NoError(t, err)
+	start := scalar(p, "profile", "/application_defaults/earliest_start_date")
+	assert.Equal(t, answerkit.Value{Kind: answerkit.Date, String: "2027-02-01"}, start.Value)
+	expiry := scalar(p, "profile", "/application_defaults/work_rights/0/visa_expiry_date")
+	assert.Equal(t, "work_rights.visa_expiry", expiry.Concept)
+	assert.Equal(t, answerkit.Value{Kind: answerkit.Date, String: "2028-06-30"}, expiry.Value)
+	assert.Equal(t, answerkit.Text, scalar(p, "profile", "/application_defaults/work_rights/1/visa_expiry_date").Value.Kind, "wording that is not an ISO date stays text")
+}

@@ -85,6 +85,14 @@ type SnapField struct {
 	JobLocation       string        `json:"job_location,omitempty"`
 	ValidationErr     string        `json:"validation_err,omitempty"`
 	Filled            bool          `json:"filled,omitempty"` // current value present (privacy: value not stored)
+	// DateFormat is the exact representation a date control takes, read from
+	// the control itself ("YYYY-MM-DD" for native date inputs) or its stated
+	// format. dateFormatUnknown marks a date control whose format is unknown.
+	DateFormat string `json:"date_format,omitempty"`
+	// AccessibleName and AccessibleRole are the explicit ARIA name and role,
+	// local only, cross-checked against Label before a fact answer is used.
+	AccessibleName string `json:"-"`
+	AccessibleRole string `json:"-"`
 }
 
 // SnapNav is a visible navigation action in the step.
@@ -170,6 +178,10 @@ func (f SnapField) FieldSignature(platform string) string {
 	}
 	if f.ProfileRecordPath != "" {
 		parts = append(parts, "record:"+f.ProfileRecordPath)
+	}
+	// Native date inputs are already identified by their input type.
+	if f.DateFormat != "" && f.InputType != "date" {
+		parts = append(parts, "date:"+f.DateFormat)
 	}
 	raw, _ := json.Marshal(parts)
 	h := sha256.Sum256(raw)
@@ -266,6 +278,9 @@ func captureStepSnapshot(fields []formField, navActions []SnapNav, platform stri
 			InputType:         f.InputType,
 			Locale:            f.Locale,
 			Filled:            false, // privacy: never store the actual value
+			DateFormat:        captureDateFormat(f),
+			AccessibleName:    normalizeLabel(f.A11yName),
+			AccessibleRole:    strings.ToLower(strings.TrimSpace(f.A11yRole)),
 		}
 		if f.NativeType != "" {
 			sf.InputType = f.NativeType

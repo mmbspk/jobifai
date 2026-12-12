@@ -53,6 +53,14 @@ func questionShape(f SnapField) (questions.Shape, bool) {
 	if !ok || f.Truncated {
 		return questions.Shape{}, false
 	}
+	// A day, month or year box asks the question of its caption: the three
+	// boxes of one split date share one meaning, never "Day" on its own.
+	if datePartOf(f) != "" {
+		if strings.TrimSpace(f.Group) == "" {
+			return questions.Shape{}, false
+		}
+		return questions.Shape{Text: f.Group, Help: f.HelpText, Kind: answerkit.DateControl}, true
+	}
 	return questions.Shape{Text: f.Label, Help: f.HelpText, Kind: kind, Options: append([]string(nil), f.Options...)}, true
 }
 
@@ -101,12 +109,16 @@ func (k *knowledgeBase) Resolve(ctx context.Context, user string, snap StepSnaps
 		return FieldResolution{}, false
 	}
 	shape, ok := questionShape(f)
+	if !ok || !accessibleIdentityAgrees(f) {
+		return FieldResolution{}, false
+	}
+	spec, ok := dateControlSpec(snap, f, ControlSpecFor(shape.Kind, f.Required, f.ValidationErr, f.MaxChars, f.MinValue, f.MaxValue, f.StepValue, f.Pattern, f.Options))
 	if !ok {
 		return FieldResolution{}, false
 	}
 	q := knowledge.Question{
 		Shape:   shape,
-		Spec:    ControlSpecFor(shape.Kind, f.Required, f.ValidationErr, f.MaxChars, f.MinValue, f.MaxValue, f.StepValue, f.Pattern, f.Options),
+		Spec:    spec,
 		Scope:   answerkit.Scope{Question: f.FieldSignature(snap.Platform), Employer: snap.EmployerKey, Job: f.JobID, Platform: snap.Platform},
 		Context: map[string]string{"job.title": f.JobTitle, "job.country": knowledge.CountryFromLocation(f.JobLocation)},
 	}
@@ -122,6 +134,20 @@ func (k *knowledgeBase) Resolve(ctx context.Context, user string, snap StepSnaps
 	value, ok := SelectedLabels(result, f.Options, shape.Kind == answerkit.ChooseMany || f.Type == SnapTypeCheckbox)
 	if !ok {
 		return FieldResolution{}, false
+	}
+	// Rich-text editors take one plain line, checked as their visible text.
+	if f.InputType == "contenteditable" && !plainEditorText(value) {
+		return FieldResolution{}, false
+	}
+	if datePartOf(f) != "" {
+		for _, fact := range used {
+			if fact.Value.Kind != answerkit.Date || fact.Value.String != used[0].Value.String {
+				return FieldResolution{}, false
+			}
+		}
+		if !splitDateAgrees(snap, f, used[0].Value.String) {
+			return FieldResolution{}, false
+		}
 	}
 	evidence := make([]string, 0, len(used)+1)
 	for _, fact := range used {

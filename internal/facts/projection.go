@@ -158,6 +158,9 @@ func Build(owner string, profile domain.ResumeProfile, prefs domain.WorkPreferen
 				if field == "status" || field == "visa_type" {
 					projection.Facts[index].ValidUntil = right.VisaExpiryDate
 				}
+				if _, err := time.Parse("2006-01-02", projection.Facts[index].Value.String); field == "visa_expiry_date" && err == nil {
+					projection.Facts[index].Value.Kind = answerkit.Date
+				}
 			}
 		}
 	}
