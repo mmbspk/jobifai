@@ -38,7 +38,8 @@ func (m *Manager) configureApplyEngine(cfg *Config, client *llm.Client) {
 	cfg.AdaptiveMapping = &DBMappingStore{DB: m.db, UserID: cfg.UserID}
 	if m.db != nil {
 		cfg.RecoveryStore = &recovery.DBStore{DB: m.db}
-		cfg.Knowledge = newSampledAnswerKnowledge(&facts.Store{DB: m.db}, &questions.Store{DB: m.db}, knowledge.DefaultSampleRate)
+		// Read per run so an admin change applies to the next application.
+		cfg.Knowledge = newSampledAnswerKnowledge(&facts.Store{DB: m.db}, &questions.Store{DB: m.db}, knowledge.LoadSampleRate(m.cfgStore))
 	}
 	if client != nil {
 		adapter := NewLLMFormInterpreter(client)

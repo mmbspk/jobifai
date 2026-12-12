@@ -6,7 +6,7 @@ import { questionMeaningsApi } from '../../api/question-meanings'
 import type { QuestionMeaning } from '../../api/question-meanings'
 import { QuestionMeaningSettings } from './QuestionMeaningSettings'
 
-vi.mock('../../api/question-meanings', () => ({ questionMeaningsApi: { list: vi.fn(), events: vi.fn(), retire: vi.fn(), reset: vi.fn() } }))
+vi.mock('../../api/question-meanings', () => ({ questionMeaningsApi: { list: vi.fn(), events: vi.fn(), retire: vi.fn(), reset: vi.fn(), settings: vi.fn(), saveSettings: vi.fn() } }))
 
 const verified: QuestionMeaning = { signature: 'sig-verified', shape: { text: 'do you require visa sponsorship', kind: 'choose_one', options: ['no', 'yes'] }, requirement: { concept: 'sponsorship.current', kind: 'fact', qualifiers: { country: '@job.country' } }, state: 'verified', version: 1, confirmations: 2, users: 3, sightings: 7, rejections: 0, updated_at: '2026-12-10 10:00:00' }
 const retired: QuestionMeaning = { ...verified, signature: 'sig-retired', shape: { text: 'years of payroll experience', kind: 'number' }, requirement: { concept: 'skill.duration', kind: 'fact', qualifiers: { skill: 'payroll' } }, state: 'retired', state_reason: 'Misread the unit' }
@@ -16,6 +16,8 @@ beforeEach(() => {
   vi.mocked(questionMeaningsApi.events).mockResolvedValue({ events: [{ id: 1, signature: 'sig-retired', actor_email: 'admin@example.com', kind: 'retired', reason: 'Misread the unit', created_at: '2026-12-10 10:00:00' }, { id: 2, signature: 'sig-verified', kind: 'rejected', reason: 'An employer rejected it', created_at: '2026-12-10 10:01:00' }] })
   vi.mocked(questionMeaningsApi.retire).mockResolvedValue({ message: 'Meaning retired' })
   vi.mocked(questionMeaningsApi.reset).mockResolvedValue({ message: 'Meaning reset' })
+  vi.mocked(questionMeaningsApi.settings).mockResolvedValue({ sample_rate: 0.05 })
+  vi.mocked(questionMeaningsApi.saveSettings).mockImplementation(async settings => settings)
 })
 
 function show() {
@@ -54,4 +56,21 @@ it('names admins on admin actions and never shows account IDs', async () => {
   const user = userEvent.setup()
   await user.click(await screen.findByText('Recent changes'))
   expect(await screen.findByText(/retired: Misread the unit \(by admin@example.com\)/)).toBeVisible()
+})
+
+it('shows the check share as a percent and saves it as a share within bounds', async () => {
+  show()
+  const user = userEvent.setup()
+  const input = await screen.findByLabelText('Answers checked again (%)')
+  expect(input).toHaveValue(5)
+  const save = screen.getByRole('button', { name: 'Save check setting' })
+  expect(save).toBeDisabled()
+  await user.clear(input)
+  await user.type(input, '60')
+  expect(screen.getByRole('alert')).toHaveTextContent('Enter a number from 0 to 50.')
+  expect(save).toBeDisabled()
+  await user.clear(input)
+  await user.type(input, '0')
+  await user.click(save)
+  await waitFor(() => expect(questionMeaningsApi.saveSettings).toHaveBeenCalledWith({ sample_rate: 0 }, expect.anything()))
 })

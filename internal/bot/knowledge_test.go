@@ -346,6 +346,96 @@ func TestOnlyEmployerValidationCountsAsAFormRejection(t *testing.T) {
 	assert.False(t, ok, "visible rejections for two users dispute the meaning")
 }
 
+// Legacy rescans a step before filling it again; the same rules apply there.
+func TestLegacyRescanReportsOnlyFilledFactAnswersTheEmployerRejected(t *testing.T) {
+	db, cfg, knowledge, catalog := knowledgeFixture(t)
+	ctx := context.Background()
+	controls := []formField{{Type: "text", Question: "How many weeks must you work out before leaving your current role?", InputType: "text", Required: true, ID: "notice"}}
+	shape, ok := questionShape(captureStepSnapshot(controls, nil, string(domain.PlatformLinkedIn), 0, "legacy-answers").Fields[0])
+	require.True(t, ok)
+	verifyByUsers(t, catalog, shape, answerkit.Requirement{Concept: "notice", Kind: "fact"}, nil)
+	p := noticeProfile("2 weeks")
+	rejections := func() int {
+		entries, err := catalog.List(ctx, "", 10)
+		require.NoError(t, err)
+		require.Len(t, entries, 1)
+		return entries[0].Rejections
+	}
+	rejected := append([]formField(nil), controls...)
+	rejected[0].ValidationErr = "Enter a whole number of weeks"
+	for _, user := range []string{"first", "second"} {
+		require.NoError(t, cfg.Set(user, "resume_profile", p))
+		b := New(Config{UserID: user, Platform: domain.PlatformLinkedIn, Profile: &p, Knowledge: knowledge, ApplicationAnswers: &answerRecorderStub{}, DB: db})
+		lazy := &lazyDocGen{b: b, ctx: ctx, job: linkedInJob{ID: "legacy-job", Title: "Coordinator", Company: "Acme"}}
+		plan := func() FieldResolution {
+			t.Helper()
+			require.NoError(t, b.prepareLegacyAnswers(ctx, lazy, controls))
+			r, ok := lazy.answerPlan[legacyFieldKey(controls[0])]
+			require.True(t, ok)
+			require.Equal(t, SourceFact, r.Source)
+			return r
+		}
+		before := rejections()
+
+		// Never filled (a technical failure stopped it): a later message
+		// says nothing about the meaning.
+		plan()
+		_ = b.prepareLegacyAnswers(ctx, lazy, rejected)
+		assert.Equal(t, before, rejections(), "an unfilled field's validation is not a rejection of the answer")
+
+		// Filled with a different value than planned: not the fact answer.
+		plan()
+		require.NoError(t, b.markLegacyAnswerFilled(ctx, lazy, controls[0], "3"))
+		_ = b.prepareLegacyAnswers(ctx, lazy, rejected)
+		assert.Equal(t, before, rejections(), "only the planned fact value counts")
+
+		// Filled, but the fresh scan shows no employer message.
+		r := plan()
+		require.NoError(t, b.markLegacyAnswerFilled(ctx, lazy, controls[0], r.Value))
+		require.NoError(t, b.prepareLegacyAnswers(ctx, lazy, controls))
+		assert.Equal(t, before, rejections(), "a fresh scan without a validation message is not a rejection")
+
+		// Filled, and the employer visibly rejected it on the fresh scan.
+		require.NoError(t, b.markLegacyAnswerFilled(ctx, lazy, controls[0], lazy.answerPlan[legacyFieldKey(controls[0])].Value))
+		_ = b.prepareLegacyAnswers(ctx, lazy, rejected)
+		assert.Equal(t, before+1, rejections())
+	}
+	_, ok, err := catalog.Lookup(ctx, shape)
+	require.NoError(t, err)
+	assert.False(t, ok, "visible rejections for two users dispute the meaning")
+}
+
+// A required salary question that offers a decline option is still left for
+// the candidate when no band holds the saved range: declining is never a
+// fallback answer.
+func TestRequiredSalaryWithoutAFittingBandIsNeverDeclinedForTheCandidate(t *testing.T) {
+	_, cfg, knowledge, catalog := knowledgeFixture(t)
+	ctx := context.Background()
+	p := *basicProfile()
+	low, high := 120000.0, 130000.0
+	p.ApplicationDefaults.SalaryRange = &domain.ApplicationSalaryRange{Minimum: &low, Maximum: &high, Currency: "aud", PayPeriod: "year", Basis: "base"}
+	require.NoError(t, cfg.Set("first", "resume_profile", p))
+	req := answerkit.Requirement{Concept: "salary", Kind: "fact", Qualifiers: map[string]string{"currency": "AUD", "pay_period": "year", "basis": "base"}}
+	field := SnapField{Ref: "f0", Type: SnapTypeSelect, Label: "Expected annual base salary (AUD)", Options: []string{"$60,000 - $79,999", "$80,000 - $99,999", "Prefer not to say"}, Required: true}
+	for _, user := range []string{"second", "third"} {
+		knowledge.Learn(ctx, user, nil, field, req)
+	}
+	shape, _ := questionShape(field)
+	_, ok, err := catalog.Lookup(ctx, shape)
+	require.NoError(t, err)
+	require.True(t, ok, "the band set with a decline option is learned")
+
+	_, ok = knowledge.Resolve(ctx, "first", makeSnap(field), field)
+	assert.False(t, ok, "no band holds the expectation, and declining is not an answer")
+
+	// The same meaning still answers when a band does hold the expectation.
+	low, high = 85000, 95000
+	require.NoError(t, cfg.Set("first", "resume_profile", p))
+	res, ok := knowledge.Resolve(ctx, "first", makeSnap(field), field)
+	require.True(t, ok)
+	assert.Equal(t, "$80,000 - $99,999", res.Value)
+}
+
 func mustYesNo(t *testing.T, labels []string) []questions.OptionMeaning {
 	t.Helper()
 	options, ok := yesNoMeanings(labels)

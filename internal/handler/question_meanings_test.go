@@ -9,7 +9,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/user/jobifai/internal/answerkit"
+	"github.com/user/jobifai/internal/domain"
 	"github.com/user/jobifai/internal/handler"
+	"github.com/user/jobifai/internal/knowledge"
 	"github.com/user/jobifai/internal/questions"
 )
 
@@ -65,4 +67,37 @@ func TestAdminQuestionMeaningsAreAdminOnlyAndRetireAndResetWork(t *testing.T) {
 	require.NoError(t, json.Unmarshal(authGet(t, router, "/api/admin/question-meanings?state=candidate", admin).Body.Bytes(), &list))
 	require.Len(t, list.Meanings, 1)
 	assert.Zero(t, list.Meanings[0].Confirmations)
+}
+
+func TestAdminQuestionMeaningSampleRateIsAdminOnlyAndBounded(t *testing.T) {
+	svc, db := newTestServices(t)
+	router := handler.NewRouter(svc)
+	candidate := registerAndLogin(t, router, "candidate-sampling@example.com", "password123")
+	admin := registerAndLogin(t, router, "admin-sampling@example.com", "password123")
+	setUserAdmin(t, db, "admin-sampling@example.com")
+	const path = "/api/admin/question-meanings/settings"
+	read := func() domain.QuestionMeaningSettings {
+		t.Helper()
+		rec := authGet(t, router, path, admin)
+		require.Equal(t, http.StatusOK, rec.Code)
+		var settings domain.QuestionMeaningSettings
+		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &settings))
+		return settings
+	}
+
+	require.Equal(t, http.StatusForbidden, authGet(t, router, path, candidate).Code)
+	require.Equal(t, http.StatusForbidden, authPut(t, router, path, candidate, map[string]float64{"sample_rate": 0.2}).Code)
+	assert.Equal(t, knowledge.DefaultSampleRate, read().SampleRate, "the default applies until an admin changes it")
+
+	require.Equal(t, http.StatusOK, authPut(t, router, path, admin, map[string]float64{"sample_rate": 0.2}).Code)
+	assert.Equal(t, 0.2, read().SampleRate)
+	assert.Equal(t, 0.2, knowledge.LoadSampleRate(svc.Config), "bot runs read the saved rate")
+
+	for _, body := range []any{map[string]float64{"sample_rate": -0.01}, map[string]float64{"sample_rate": 0.51}, map[string]any{}, map[string]any{"sample_rate": "0.1"}, map[string]any{"sample_rate": 0.1, "other": true}} {
+		require.Equal(t, http.StatusBadRequest, authPut(t, router, path, admin, body).Code, body)
+	}
+	assert.Equal(t, 0.2, read().SampleRate, "rejected values change nothing")
+
+	require.Equal(t, http.StatusOK, authPut(t, router, path, admin, map[string]float64{"sample_rate": 0}).Code)
+	assert.Zero(t, read().SampleRate, "0 turns the checks off")
 }

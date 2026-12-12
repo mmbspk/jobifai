@@ -25,6 +25,32 @@ function describe(m: QuestionMeaning) {
   return m.requirement.concept + (qualifiers ? ' (' + qualifiers + ')' : '') + (m.requirement.threshold?.number !== undefined ? ', at least ' + m.requirement.threshold.number + ' ' + (m.requirement.threshold.unit ?? '') : '')
 }
 
+const maxSamplePercent = 50
+
+function SampleRateSetting() {
+  const qc = useQueryClient()
+  const settings = useQuery({ queryKey: ['admin-question-meaning-settings'], queryFn: questionMeaningsApi.settings })
+  const [draft, setDraft] = useState<string | null>(null)
+  const save = useMutation({
+    mutationFn: questionMeaningsApi.saveSettings,
+    onSuccess: data => { qc.setQueryData(['admin-question-meaning-settings'], data); setDraft(null) },
+  })
+  if (settings.isError) return <p role="alert">Could not load the check setting.</p>
+  if (!settings.data) return null
+  const value = draft ?? String(Math.round(settings.data.sample_rate * 1000) / 10)
+  const percent = Number(value)
+  const valid = value.trim() !== '' && Number.isFinite(percent) && percent >= 0 && percent <= maxSamplePercent
+  return <div className="space-y-2">
+    <SettingsField label="Answers checked again (%)">
+      <input aria-label="Answers checked again (%)" className={inputClassName} type="number" min={0} max={maxSamplePercent} step={0.5} value={value} onChange={e => setDraft(e.target.value)} />
+    </SettingsField>
+    <p className="text-sm text-muted-foreground">This share of answers from shared meanings is checked again by the AI model and its verifier, so a wrong meaning can still be found and disputed. Each check uses one model request. Use 0 to {maxSamplePercent}. 0 turns the checks off. Changes apply to the next application.</p>
+    {!valid ? <p role="alert">Enter a number from 0 to {maxSamplePercent}.</p> : null}
+    <Button variant="primary" disabled={!valid || draft === null} loading={save.isPending} onClick={() => save.mutate({ sample_rate: percent / 100 })}>Save check setting</Button>
+    {save.isError ? <p role="alert">Could not save the check setting.</p> : null}
+  </div>
+}
+
 export function QuestionMeaningSettings() {
   const qc = useQueryClient()
   const [filter, setFilter] = useState<MeaningState | ''>('')
@@ -40,6 +66,7 @@ export function QuestionMeaningSettings() {
   const reset = useMutation({ mutationFn: questionMeaningsApi.reset, onSuccess: refresh })
   return <SettingsSection title="Shared question meanings">
     <p className="text-sm text-muted-foreground">Question meanings learned from independently verified answers and shared across accounts. They hold question wording and interpretation only, never anyone's answers. A meaning is used after two accounts confirm it. Retire a wrong meaning to stop using it immediately. Clearing its reading lets the next verified reading replace it.</p>
+    <SampleRateSetting />
     <SettingsField label="Show">
       <select aria-label="Meaning state filter" className={inputClassName} value={filter} onChange={e => setFilter(e.target.value as MeaningState | '')}>
         <option value="">All meanings</option>

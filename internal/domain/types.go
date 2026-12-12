@@ -52,6 +52,28 @@ type ApplyEngineConfig struct {
 	ExternalATSEnabled bool `json:"external_ats_enabled"`
 }
 
+// QuestionMeaningSettings is the deployment-wide shared question meaning
+// configuration stored under config key "question_meaning_settings" for the
+// system user.
+type QuestionMeaningSettings struct {
+	// SampleRate is the share of answers from shared meanings that are checked
+	// again by the model and verifier. 0 turns the checks off.
+	SampleRate float64 `json:"sample_rate"`
+}
+
+const (
+	// DefaultQuestionSampleRate checks one answer from a shared meaning in twenty.
+	DefaultQuestionSampleRate = 0.05
+	// MaxQuestionSampleRate bounds the extra model cost of the checks.
+	MaxQuestionSampleRate = 0.5
+)
+
+// ValidQuestionSampleRate reports whether rate is within 0 and
+// MaxQuestionSampleRate. NaN is never valid.
+func ValidQuestionSampleRate(rate float64) bool {
+	return rate >= 0 && rate <= MaxQuestionSampleRate
+}
+
 // EffectiveModeFor returns the pinned engine mode for the given user and platform,
 // resolving platform overrides and pilot user restrictions. The result must be
 // stored with the attempt and must not change mid-flight.
