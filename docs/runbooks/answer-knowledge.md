@@ -97,6 +97,30 @@ minimums ("5+", "5 or more", "more than 5"), maximums ("less than 1 year") and
 exact counts. If any label in a set is not understood, the set is not learned.
 Overlapping ranges fail closed when a value falls in more than one.
 "At least N" questions are learned as Yes/No with a verified threshold.
+A single choice is filled with its label as shown, commas included; in
+checkbox groups, labels containing commas are refused.
+
+### Salary bands
+
+Pay questions with band options ("Under $60,000", "$60,000 - $79,999",
+"60-80k", "$100,000+", "more than 200k p.a.") are read into amounts in the
+requirement's currency (a three-letter code) and pay period (hour, week, month
+or year):
+
+- **Ends:** "X - Y" and "up to Y" include both ends, "X+" and "X or more"
+  include X, "more than X" and "under Y" exclude it. In "60-80k" the suffix
+  applies to both amounts.
+- **Currency and period must agree:** a label naming another currency code,
+  symbol or pay period, a "$" for a currency that is not a dollar, or any
+  label that is not a band ("Prefer not to say") stops the set being learned.
+- **Wording must name both:** the question, its help text or its options must
+  name the currency (code, or a symbol such as "A$", "£" or "€") and exactly
+  one pay period. A bare "$" does not say which dollar, so "Expected annual
+  salary" with "$60k-80k" options is neither learned nor answered.
+- **One band only:** the candidate's saved range must fit inside exactly one
+  band. A range that spans two bands, or a different currency, pay period or
+  basis, is asked about instead. Amounts are never converted.
+- **Optional pay questions** are still never filled from facts.
 
 ## Reviewing and retiring meanings
 
@@ -202,6 +226,7 @@ the reason are stored: never question text, answers or facts.
 
 ## Not included yet
 
-- Salary bands and other non-duration option sets.
+- Option sets other than Yes/No, durations and salary bands.
+- Decline options such as "Prefer not to say" alongside bands.
 - Date-picker and rich-text adapters and the accessibility cross-check.
 - Form-rejection reporting on the Legacy and external ATS paths.

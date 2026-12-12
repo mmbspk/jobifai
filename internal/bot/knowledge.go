@@ -77,16 +77,18 @@ func ControlSpecFor(kind answerkit.ControlKind, required bool, validation string
 	return spec
 }
 
-// SelectedLabels converts rendered option IDs back to the current labels in
-// the executor's comma-separated form. Labels containing commas are refused.
-func SelectedLabels(result answerkit.Result, options []string) (string, bool) {
+// SelectedLabels converts rendered option IDs back to the current labels. A
+// single choice is the label itself, commas included ("$80,000 - $99,999").
+// Checkbox groups use the executor's comma-separated form, so there labels
+// containing commas are refused.
+func SelectedLabels(result answerkit.Result, options []string, group bool) (string, bool) {
 	if len(result.Selected) == 0 {
 		return result.Text, strings.TrimSpace(result.Text) != ""
 	}
 	labels := make([]string, 0, len(result.Selected))
 	for _, id := range result.Selected {
 		i, err := strconv.Atoi(id)
-		if err != nil || i < 0 || i >= len(options) || strings.Contains(options[i], ",") {
+		if err != nil || i < 0 || i >= len(options) || group && strings.Contains(options[i], ",") {
 			return "", false
 		}
 		labels = append(labels, options[i])
@@ -117,7 +119,7 @@ func (k *knowledgeBase) Resolve(ctx context.Context, user string, snap StepSnaps
 	if !f.Required && meaning.Requirement.Concept == "salary" {
 		return FieldResolution{}, false
 	}
-	value, ok := SelectedLabels(result, f.Options)
+	value, ok := SelectedLabels(result, f.Options, shape.Kind == answerkit.ChooseMany || f.Type == SnapTypeCheckbox)
 	if !ok {
 		return FieldResolution{}, false
 	}

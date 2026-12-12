@@ -118,7 +118,11 @@ var (
 // WordingFits is a deterministic check that the question's own words agree
 // with the interpreted requirement, so a model-stated meaning alone cannot
 // put a years value in a months question or a career total in a narrower one.
+// Pay questions must name their currency and pay period.
 func WordingFits(req answerkit.Requirement, unit string, shape questions.Shape) bool {
+	if req.Concept == "salary" && !questions.SalaryWordingFits(req, shape) {
+		return false
+	}
 	text := strings.ToLower(shape.Text + " " + shape.Help)
 	if unit != "" {
 		mentioned := false

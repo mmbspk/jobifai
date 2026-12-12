@@ -432,3 +432,53 @@ func TestUnconfirmedMeaningIsNotLearned(t *testing.T) {
 	require.NoError(t, err)
 	assert.False(t, ok, "a meaning the verifier did not confirm is never shared")
 }
+
+func TestSalaryBandsAreLearnedAndChosenOnlyWhenOneBandHoldsTheExpectation(t *testing.T) {
+	_, cfg, knowledge, catalog := knowledgeFixture(t)
+	ctx := context.Background()
+	p := *basicProfile()
+	low, high := 85000.0, 95000.0
+	p.ApplicationDefaults.SalaryRange = &domain.ApplicationSalaryRange{Minimum: &low, Maximum: &high, Currency: "aud", PayPeriod: "year", Basis: "base"}
+	require.NoError(t, cfg.Set("first", "resume_profile", p))
+	req := answerkit.Requirement{Concept: "salary", Kind: "fact", Qualifiers: map[string]string{"currency": "AUD", "pay_period": "year", "basis": "base"}}
+	field := SnapField{Ref: "f0", Type: SnapTypeSelect, Label: "Expected annual base salary (AUD)", Options: []string{"Under $60,000", "$60,000 - $79,999", "$80,000 - $99,999", "$100,000+"}, Required: true}
+	bare := field
+	bare.Label = "Expected annual base salary"
+	for _, user := range []string{"second", "third"} {
+		knowledge.Learn(ctx, user, nil, field, req)
+		knowledge.Learn(ctx, user, nil, bare, req)
+	}
+	shape, _ := questionShape(field)
+	_, ok, err := catalog.Lookup(ctx, shape)
+	require.NoError(t, err)
+	require.True(t, ok)
+	shape, _ = questionShape(bare)
+	_, ok, err = catalog.Lookup(ctx, shape)
+	require.NoError(t, err)
+	assert.False(t, ok, "a bare dollar sign does not say which currency, so it is not learned")
+
+	model := &stubLLM{}
+	result, err := (&StepInterpreter{LLM: model, Knowledge: knowledge, KnowledgeUser: "first"}).InterpretStep(ctx, makeSnap(field), &p)
+	require.NoError(t, err)
+	require.False(t, result.Paused)
+	assert.Zero(t, model.calls)
+	assert.Equal(t, SourceFact, result.Fields[0].Source)
+	assert.Equal(t, "$80,000 - $99,999", result.Fields[0].Value, "a single choice keeps the commas in its label")
+
+	// An expectation that spans two bands has no faithful single choice.
+	high = 105000
+	require.NoError(t, cfg.Set("first", "resume_profile", p))
+	_, ok = knowledge.Resolve(ctx, "first", makeSnap(field), field)
+	assert.False(t, ok)
+
+	// Another currency or pay period never answers.
+	high = 95000
+	p.ApplicationDefaults.SalaryRange.Currency = "USD"
+	require.NoError(t, cfg.Set("first", "resume_profile", p))
+	_, ok = knowledge.Resolve(ctx, "first", makeSnap(field), field)
+	assert.False(t, ok)
+	p.ApplicationDefaults.SalaryRange.Currency, p.ApplicationDefaults.SalaryRange.PayPeriod = "AUD", "hour"
+	require.NoError(t, cfg.Set("first", "resume_profile", p))
+	_, ok = knowledge.Resolve(ctx, "first", makeSnap(field), field)
+	assert.False(t, ok)
+}

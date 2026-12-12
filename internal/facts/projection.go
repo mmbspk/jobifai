@@ -134,7 +134,7 @@ func Build(owner string, profile domain.ResumeProfile, prefs domain.WorkPreferen
 			if salary.IncludesBenefits != nil {
 				q["includes_benefits"] = strconv.FormatBool(*salary.IncludesBenefits)
 			}
-			f := answerkit.Fact{ID: factID("profile", "/application_defaults/salary_range"), Owner: owner, Concept: "salary", Kind: "fact", Status: "current", Authority: "supplied", Qualifiers: q, Value: answerkit.Value{Kind: answerkit.Range, Unit: salary.Currency, Bounds: &bounds}, Scope: answerkit.Scope{Conditions: strings.TrimSpace(salary.Details + " " + salary.BenefitsDetails)}}
+			f := answerkit.Fact{ID: factID("profile", "/application_defaults/salary_range"), Owner: owner, Concept: "salary", Kind: "fact", Status: "current", Authority: "supplied", Qualifiers: q, Value: answerkit.Value{Kind: answerkit.Range, Unit: strings.ToUpper(strings.TrimSpace(salary.Currency)), Bounds: &bounds}, Scope: answerkit.Scope{Conditions: strings.TrimSpace(salary.Details + " " + salary.BenefitsDetails)}}
 			for _, field := range []string{"minimum", "maximum", "currency", "pay_period", "basis", "includes_benefits", "benefits_details", "details"} {
 				if index, ok := byPath["profile/application_defaults/salary_range/"+field]; ok {
 					f.Evidence = append(f.Evidence, projection.Facts[index].Evidence...)
