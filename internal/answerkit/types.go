@@ -179,10 +179,13 @@ const (
 
 // Option meaning is verified against the CURRENT label and control before use.
 // Values/IDs are private mechanical data; never put them in a shared catalog.
+// Decline marks a non-answer such as "Prefer not to say": its meaning is
+// Unknown and it is never selected.
 type Option struct {
 	ID      string `json:"id"`
 	Label   string `json:"label"`
 	Meaning Value  `json:"meaning"`
+	Decline bool   `json:"decline,omitempty"`
 }
 
 type ControlSpec struct {

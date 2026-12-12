@@ -126,3 +126,29 @@ func TestCurrentOptionsMustAllHaveCataloguedMeanings(t *testing.T) {
 	_, ok = Options(m, []answerkit.Option{{ID: "a", Label: "Yes"}, {ID: "c", Label: "Only with conditions"}})
 	assert.False(t, ok)
 }
+
+func TestDeclineOptionsAreSharedOnlyAsMarkedNonAnswers(t *testing.T) {
+	s, _ := catalogFixture(t)
+	ctx := context.Background()
+	shape := Shape{Text: "Do you require sponsorship", Kind: answerkit.ChooseOne, Options: []string{"Yes", "No", "Prefer not to say"}}
+	unknown := answerkit.Value{Kind: answerkit.Unknown}
+	yes := true
+	for name, options := range map[string][]OptionMeaning{
+		"decline flag on an answer label": append(yesNoFixture(), OptionMeaning{Label: "Negotiable", Meaning: unknown, Decline: true}),
+		"decline with a meaning":          append(yesNoFixture(), OptionMeaning{Label: "Prefer not to say", Meaning: answerkit.Value{Kind: answerkit.Boolean, Bool: &yes}, Decline: true}),
+		"only decline":                    {{Label: "Prefer not to say", Meaning: unknown, Decline: true}},
+	} {
+		require.ErrorIs(t, s.RecordVerified(ctx, "first", shape, sponsorship(), options, nil), ErrNotShareable, name)
+	}
+	options := append(yesNoFixture(), OptionMeaning{Label: "Prefer not to say", Meaning: unknown, Decline: true})
+	for _, user := range []string{"first", "second"} {
+		require.NoError(t, s.RecordVerified(ctx, user, shape, sponsorship(), options, nil))
+	}
+	m, ok, err := s.Lookup(ctx, shape)
+	require.NoError(t, err)
+	require.True(t, ok)
+	got, ok := Options(m, []answerkit.Option{{ID: "0", Label: "Yes"}, {ID: "1", Label: "No"}, {ID: "2", Label: "Prefer not to say"}})
+	require.True(t, ok)
+	assert.True(t, got[2].Decline)
+	assert.False(t, got[0].Decline)
+}
