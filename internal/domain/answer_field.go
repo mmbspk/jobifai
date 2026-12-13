@@ -34,11 +34,15 @@ type ApplicationAnswerField struct {
 	HelpText     string   `json:"help_text,omitempty"`
 }
 
+// MaxAnswerFieldOptions bounds a saved question's choices. It matches the
+// bound used to show a long dropdown's full choices to interpretation.
+const MaxAnswerFieldOptions = 512
+
 func (f *ApplicationAnswerField) Validate() error {
 	if f == nil {
 		return nil
 	}
-	if f.Version != 1 || len(f.Options) > 128 || len(f.OptionValues) > 128 || f.MaxChars < 0 || f.MaxChars > 100000 {
+	if f.Version != 1 || len(f.Options) > MaxAnswerFieldOptions || len(f.OptionValues) > MaxAnswerFieldOptions || f.MaxChars < 0 || f.MaxChars > 100000 {
 		return fmt.Errorf("%w: unsupported or oversized original control", ErrInvalidAnswerField)
 	}
 	for _, value := range append(append([]string{}, f.Options...), f.OptionValues...) {

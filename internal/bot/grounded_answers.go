@@ -197,8 +197,17 @@ func supportedProfileEvidence(profile *domain.ResumeProfile, evidence []ProfileE
 	return true
 }
 
+// Option labels count only for short choice sets such as "I agree" or "Yes, I
+// consent". A long list is data ("Criminal Justice", "Disability Studies" in a
+// field of study list), not a declaration.
+const maxDeclarationOptions = 6
+
 func manualDeclaration(field SnapField) bool {
-	contextText := strings.ToLower(field.Label + " " + field.Group + " " + field.HelpText + " " + strings.Join(field.Options, " "))
+	options := ""
+	if len(field.Options) <= maxDeclarationOptions {
+		options = strings.Join(field.Options, " ")
+	}
+	contextText := strings.ToLower(field.Label + " " + field.Group + " " + field.HelpText + " " + options)
 	return matchesAny(contextText, "terms and conditions", "terms of service", "privacy consent", "privacy policy", "i certify", "i agree", "agree to", "attest", "criminal", "disability", "veteran", "ethnicity", "consent", "declaration") || matchesAny(contextText, "verification", "identity check", "background check", "biometric", "government-issued", "government issued") && matchesAny(contextText, "willing", "refuse", "decline", "permit", "allow", "permission", "authorize", "authorise")
 }
 
