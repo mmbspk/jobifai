@@ -14,6 +14,12 @@ export interface ApplyEngineConfig {
   external_ats_enabled: boolean
 }
 
+// Deployment-wide shared question meaning settings. sample_rate is a share
+// from 0 to 0.5; 0 turns the checks off.
+export interface QuestionMeaningSettings {
+  sample_rate: number
+}
+
 export interface ApplyEngineAuditEntry {
   id: string
   admin_id: string

@@ -44,6 +44,7 @@ type lazyDocGen struct {
 	answerPlan              map[string]FieldResolution
 	answerReviewIDs         map[string]string
 	answerSnapshot          StepSnapshot
+	answerFilledRefs        map[string]bool // plan refs the browser actually filled
 	answerProfileDigest     string
 	answerPreferencesDigest string
 	answerActiveKey         string

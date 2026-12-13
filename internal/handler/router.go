@@ -352,6 +352,8 @@ func NewRouter(svc *Services) *chi.Mux {
 			meaningH := NewAdminQuestionMeaningHandlers(svc)
 			r.Get("/api/admin/question-meanings", meaningH.List)
 			r.Get("/api/admin/question-meanings/events", meaningH.Events)
+			r.Get("/api/admin/question-meanings/settings", meaningH.Settings)
+			r.Put("/api/admin/question-meanings/settings", meaningH.SetSettings)
 			r.Post("/api/admin/question-meanings/{signature}/retire", meaningH.Retire)
 			r.Post("/api/admin/question-meanings/{signature}/reset", meaningH.Reset)
 			r.Get("/api/admin/apply-engine", applyEngineH.Get)

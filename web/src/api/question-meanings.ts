@@ -1,4 +1,5 @@
-import { apiGet, apiPost } from './client'
+import { apiGet, apiPost, apiPut } from './client'
+import type { QuestionMeaningSettings } from '../types'
 
 export type MeaningState = 'candidate' | 'verified' | 'disputed' | 'retired'
 export interface QuestionShape { text: string; help?: string; kind: string; options?: string[] }
@@ -24,4 +25,6 @@ export const questionMeaningsApi = {
   events: () => apiGet<{ events: MeaningEvent[] }>(path + '/events'),
   retire: ({ signature, reason }: { signature: string; reason: string }) => apiPost<{ message: string }>(path + '/' + encodeURIComponent(signature) + '/retire', { reason }),
   reset: (signature: string) => apiPost<{ message: string }>(path + '/' + encodeURIComponent(signature) + '/reset', {}),
+  settings: () => apiGet<QuestionMeaningSettings>(path + '/settings'),
+  saveSettings: (settings: QuestionMeaningSettings) => apiPut<QuestionMeaningSettings>(path + '/settings', settings),
 }

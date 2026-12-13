@@ -148,18 +148,32 @@ Meanings hold question wording and interpretation only, never answers.
   and bumps the version. The next verified reading becomes the new candidate,
   and it is used once two distinct users agree on it. Repeating the old wrong
   reading afterwards disputes it instead of re-verifying it.
-- **Sampling:** the server sends one catalog hit in twenty
-  (`knowledge.DefaultSampleRate`) back through the normal model and verifier
-  path, chosen deterministically per meaning, user and day. A matching reading
+- **Sampling:** a share of catalog hits goes back through the normal model
+  and verifier path, chosen deterministically per meaning, user and day. The
+  default is one hit in twenty (`knowledge.DefaultSampleRate`, 5%). Admins set
+  it under **Answers checked again (%)** on the same page, from 0% to 50%
+  (`domain.MaxQuestionSampleRate`); 0% turns sampling off. It is stored as
+  `question_meaning_settings` for the system user
+  (`GET`/`PUT /api/admin/question-meanings/settings`, `sample_rate` as a share
+  from 0 to 0.5). Each run reads it when it starts, so a change applies to the
+  next application without a restart. A missing or out-of-range value uses
+  the default. A matching reading
   adds a confirmation; a differing one disputes the meaning. Sampled hits cost a
   normal model request and are recorded as `sampled` events. Sampling compares
   readings, not answers, and a sampled call where the model states no meaning
   confirms nothing, so `sampled` counts can exceed new confirmations.
 - **Form rejections:** only a visible employer validation message on the
-  fresh scan after filling counts, recorded once per user (LinkedIn and SEEK
-  Adaptive). Technical fill failures (detached or stale controls, unselectable
-  options, document review stops) never count. Legacy and external ATS paths do
-  not report rejections yet.
+  fresh scan after filling counts, recorded once per user, and only for fields
+  the browser actually filled with the fact answer. Technical fill failures
+  (detached or stale controls, unselectable options, document review stops,
+  missing controls) never count.
+  - LinkedIn and SEEK Adaptive: the rescan after a step that did not advance.
+  - LinkedIn and SEEK Legacy: the rescan before the same step is filled again.
+    The message must be on the same control (same element and question) that
+    the previous fill plan filled with exactly the planned value.
+  - External ATS (Greenhouse): not reported. That path stops on a step that
+    does not advance and never rescans the form, so it has no fresh scan to
+    read a validation message from.
 
 ## Background answering
 
@@ -233,4 +247,5 @@ the reason are stored: never question text, answers or facts.
 
 - Option sets other than Yes/No, durations and salary bands.
 - Date-picker and rich-text adapters and the accessibility cross-check.
-- Form-rejection reporting on the Legacy and external ATS paths.
+- Form-rejection reporting on the external ATS (Greenhouse) path, which needs
+  a rescan after a step that did not advance.

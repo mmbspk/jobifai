@@ -3,11 +3,15 @@ package handler
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/rs/zerolog/log"
 	"github.com/user/jobifai/internal/auth"
+	"github.com/user/jobifai/internal/domain"
+	"github.com/user/jobifai/internal/knowledge"
 	"github.com/user/jobifai/internal/questions"
 )
 
@@ -94,4 +98,35 @@ func (h *AdminQuestionMeaningHandlers) Reset(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"message": "Meaning reset for fresh confirmation"})
+}
+
+// Settings returns the deployment-wide shared meaning settings.
+func (h *AdminQuestionMeaningHandlers) Settings(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, domain.QuestionMeaningSettings{SampleRate: knowledge.LoadSampleRate(h.svc.Config)})
+}
+
+// SetSettings replaces the shared meaning settings. Bot runs read them when
+// they start, so a change applies without a restart.
+func (h *AdminQuestionMeaningHandlers) SetSettings(w http.ResponseWriter, r *http.Request) {
+	if h.svc.Config == nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"message": "Settings are unavailable"})
+		return
+	}
+	var body struct {
+		SampleRate *float64 `json:"sample_rate"`
+	}
+	d := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096))
+	d.DisallowUnknownFields()
+	if err := d.Decode(&body); err != nil || body.SampleRate == nil || !domain.ValidQuestionSampleRate(*body.SampleRate) {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"message": fmt.Sprintf("Sample rate must be a number from 0 to %g", domain.MaxQuestionSampleRate)})
+		return
+	}
+	settings := domain.QuestionMeaningSettings{SampleRate: *body.SampleRate}
+	if err := h.svc.Config.Set(domain.SystemUserID, knowledge.SettingsKey, settings); err != nil {
+		log.Error().Err(err).Msg("question meanings: settings not saved")
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"message": "Could not save the settings"})
+		return
+	}
+	log.Info().Str("admin_id", auth.UserIDFromCtx(r.Context())).Float64("sample_rate", settings.SampleRate).Msg("question meanings: sample rate changed")
+	writeJSON(w, http.StatusOK, settings)
 }

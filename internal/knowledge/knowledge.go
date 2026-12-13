@@ -15,6 +15,7 @@ import (
 
 	"github.com/rs/zerolog/log"
 	"github.com/user/jobifai/internal/answerkit"
+	"github.com/user/jobifai/internal/domain"
 	"github.com/user/jobifai/internal/facts"
 	"github.com/user/jobifai/internal/questions"
 )
@@ -38,8 +39,37 @@ type Base struct {
 	SampleRate float64
 }
 
-// DefaultSampleRate is what the server uses: one hit in twenty.
-const DefaultSampleRate = 0.05
+// DefaultSampleRate is what the server uses until an admin changes it: one
+// hit in twenty.
+const DefaultSampleRate = domain.DefaultQuestionSampleRate
+
+// SettingsKey stores domain.QuestionMeaningSettings for domain.SystemUserID.
+const SettingsKey = "question_meaning_settings"
+
+// SettingsReader is the part of the config store needed to read the settings.
+type SettingsReader interface {
+	Get(userID, key string, dst any) error
+}
+
+// LoadSampleRate returns the admin-configured sample rate. A missing store,
+// a missing setting or a value outside the allowed range gives the default.
+func LoadSampleRate(store SettingsReader) float64 {
+	if store == nil {
+		return DefaultSampleRate
+	}
+	settings := domain.QuestionMeaningSettings{SampleRate: DefaultSampleRate}
+	if err := store.Get(domain.SystemUserID, SettingsKey, &settings); err != nil {
+		if !errors.Is(err, domain.ErrNotFound) {
+			log.Warn().Err(err).Msg("answer knowledge: sample rate unreadable, using the default")
+		}
+		return DefaultSampleRate
+	}
+	if !domain.ValidQuestionSampleRate(settings.SampleRate) {
+		log.Warn().Float64("sample_rate", settings.SampleRate).Msg("answer knowledge: stored sample rate out of range, using the default")
+		return DefaultSampleRate
+	}
+	return settings.SampleRate
+}
 
 func New(f *facts.Store, q *questions.Store) *Base {
 	if f == nil || q == nil {

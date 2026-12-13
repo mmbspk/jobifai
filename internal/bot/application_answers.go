@@ -386,8 +386,10 @@ func (b *Bot) prepareLegacyAnswers(ctx context.Context, lazy *lazyDocGen, fields
 		}
 		questions = append(questions, f)
 	}
+	b.reportLegacyValidationRejections(ctx, lazy, fields)
 	lazy.answerPlan = nil
 	lazy.answerReviewIDs = nil
+	lazy.answerFilledRefs = nil
 	if len(questions) == 0 {
 		return nil
 	}
@@ -443,11 +445,38 @@ func (b *Bot) prepareLegacyAnswers(ctx context.Context, lazy *lazyDocGen, fields
 	return nil
 }
 
+// Legacy rescans a step before filling it again. Employer validation on that
+// fresh scan, bound to a control the previous plan actually filled, is a form
+// rejection exactly as on the adaptive paths. Controls that were never filled
+// (technical failures, skipped or pending fields) are not counted.
+func (b *Bot) reportLegacyValidationRejections(ctx context.Context, lazy *lazyDocGen, fresh []formField) {
+	if len(lazy.answerFilledRefs) == 0 {
+		return
+	}
+	var interp StepInterpretation
+	for _, r := range lazy.answerPlan {
+		interp.Fields = append(interp.Fields, r)
+	}
+	filled := make([]string, 0, len(lazy.answerFilledRefs))
+	for ref := range lazy.answerFilledRefs {
+		filled = append(filled, ref)
+	}
+	// A copy keeps the legacy fill input unchanged.
+	rejected := attachAdaptiveValidationFeedback(append([]formField(nil), fresh...), lazy.answerSnapshot, interp, lazy.job)
+	b.reportFactValidationRejections(ctx, interp, rejected, filled)
+}
+
 func (b *Bot) markLegacyAnswerFilled(ctx context.Context, lazy *lazyDocGen, f formField, value string) error {
 	if lazy == nil || b.cfg.ApplicationAnswers == nil || value == "" {
 		return nil
 	}
 	key := legacyFieldKey(f)
+	if r, ok := lazy.answerPlan[key]; ok && r.Value == value {
+		if lazy.answerFilledRefs == nil {
+			lazy.answerFilledRefs = map[string]bool{}
+		}
+		lazy.answerFilledRefs[r.Ref] = true
+	}
 	id := lazy.answerReviewIDs[key]
 	if id != "" {
 		if err := b.cfg.ApplicationAnswers.MarkFilled(ctx, b.cfg.UserID, id, value); err != nil {
