@@ -93,6 +93,13 @@ type formField struct {
 	Pattern           string                `json:"pattern,omitempty"`
 	Locale            string                `json:"locale,omitempty"`
 	NativeType        string                `json:"nativeType,omitempty"`
+	// Placeholder and DatePicker describe how a date control expects its value.
+	Placeholder string `json:"placeholder,omitempty"`
+	DatePicker  bool   `json:"datePicker,omitempty"`
+	// A11yName and A11yRole are the control's explicit ARIA name and role, read
+	// independently of the visible caption so the two can be cross-checked.
+	A11yName string `json:"a11yName,omitempty"`
+	A11yRole string `json:"a11yRole,omitempty"`
 }
 
 func (f formField) optionLabels() []string {
@@ -215,6 +222,29 @@ const jsScanFieldsInner = `
 	function labelFor(id) {
 		if (!id) return null;
 		return allInDOM(container, 'label[for]').find(l => l.htmlFor === id) || null;
+	}
+
+	// The explicit ARIA name, without falling back to the visible caption.
+	function accessibleName(el) {
+		if (!el) return '';
+		const root = (el.getRootNode && el.getRootNode()) || document;
+		const ids = (el.getAttribute('aria-labelledby') || '').split(/\s+/).filter(Boolean);
+		if (ids.length) {
+			return ids.map(id => {
+				const node = (root.getElementById && root.getElementById(id)) || document.getElementById(id);
+				return node ? node.textContent : '';
+			}).join(' ').replace(/\s+/g, ' ').trim();
+		}
+		return (el.getAttribute('aria-label') || '').replace(/\s+/g, ' ').trim();
+	}
+
+	// A text input that opens a calendar or is named as a date field.
+	function datePickerSignal(el) {
+		if (el.tagName !== 'INPUT' || (el.type || 'text') !== 'text') return false;
+		const popup = (el.getAttribute('aria-haspopup') || '').toLowerCase();
+		if (popup === 'dialog' || popup === 'grid') return true;
+		const names = [el.id, el.name, typeof el.className === 'string' ? el.className : '', el.getAttribute('autocomplete') || ''].join(' ');
+		return /(^|[^a-z])(date|calendar|bday)/.test(names.toLowerCase()) || /[a-z0-9](Date|Calendar)/.test(names);
 	}
 
 	// Some native autocomplete inputs use a caption paragraph instead of a
@@ -511,7 +541,9 @@ const jsScanFieldsInner = `
 		const options = all.map(x => {
 			return { id: x.id, value: x.value, label: linkedInRadioOptionLabel(container, x) };
 		});
+		const radioOwner = r.closest('[role="radiogroup"], fieldset');
 		fields.push({ type: 'radio', name: r.name || groupKey, question, options,
+		              a11yName: accessibleName(radioOwner), a11yRole: r.getAttribute('role') || '',
 		              required: all.some(x => x.required || x.getAttribute('aria-required') === 'true') || (grp && grp.getAttribute('aria-required') === 'true'),
 		              group: sectionGroupFor(r), helpText: helpTextFor(r) });
 	});
@@ -636,6 +668,7 @@ const jsScanFieldsInner = `
 		if (opts.length === 0) return;
 		if ((!lbl || !lbl.textContent.trim()) && !sel.required && sel.getAttribute('aria-required') !== 'true') return;
 		fields.push({ type: 'select', id: sel.id,
+		              a11yName: accessibleName(sel), a11yRole: sel.getAttribute('role') || '',
 		              required: sel.required || sel.getAttribute('aria-required') === 'true',
 		              question: lbl ? lbl.textContent.trim().replace(/\s+/g, ' ') : '', options: opts,
 		              group: sectionGroupFor(sel), helpText: helpTextFor(sel) });
@@ -701,6 +734,8 @@ const jsScanFieldsInner = `
 		              stepValue: el.getAttribute('step') || '', pattern: el.getAttribute('pattern') || '',
 		              locale: el.closest('[lang]')?.getAttribute('lang') || document.documentElement.lang || '',
 		              nativeType: el.tagName === 'TEXTAREA' ? 'textarea' : el.type,
+		              placeholder: el.placeholder || '', datePicker: datePickerSignal(el),
+		              a11yName: accessibleName(el), a11yRole: el.getAttribute('role') || '',
 		              group: sectionGroupFor(el), helpText: helpTextFor(el),
 		              inputType: (el.id.endsWith('-numeric') || el.type === 'number' || el.getAttribute('inputmode') === 'numeric')
 		                         ? 'numeric'

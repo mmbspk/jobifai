@@ -286,7 +286,9 @@ func verifyRecoveredFormAccepted(ctx context.Context, page *rod.Page, b *recover
   const r=window.__jobifaiFormRecovery,normalize=s=>String(s||'').replace(/\s+/g,' ').trim().toLowerCase();
   const valid=el=>!!el&&el.getAttribute('aria-invalid')!=='true'&&(!el.checkValidity||el.checkValidity());
   if(!valid(this))return false;
-  if(kind==='text'||kind==='textarea'){const proxy=r.describe(this).proxy;const input=proxy?r.elements.find(el=>r.refs.get(el)===proxy):this;return valid(input)&&(input.isContentEditable?input.textContent:input.value)===value;}
+  if(kind==='text'||kind==='textarea'){const proxy=r.describe(this).proxy;const input=proxy?r.elements.find(el=>r.refs.get(el)===proxy):this;if(!valid(input))return false;if(!input.isContentEditable)return input.value===value;
+   // A single line must also be exactly what the editor shows.
+   return input.textContent===value&&(/[\r\n]/.test(value)||String(input.innerText||'').replace(/\n+$/,'')===value);}
   const options=refs.map(ref=>r.elements.find(el=>r.refs.get(el)===ref));if(options.some(el=>!el))return false;
   if(options.some(el=>{const proxy=r.describe(el).proxy;return !valid(el)||proxy&&!valid(r.elements.find(n=>r.refs.get(n)===proxy));}))return false;
   const checked=el=>el.getAttribute('aria-checked')==='true'||!!el.checked||[...el.querySelectorAll('input')].some(n=>n.checked);

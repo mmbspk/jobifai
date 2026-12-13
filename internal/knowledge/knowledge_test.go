@@ -55,3 +55,19 @@ func TestTotalExperienceNeedsClearlyTotalWording(t *testing.T) {
 		assert.False(t, WordingFits(total, "years", shape(text)), text)
 	}
 }
+
+func TestControlKindsForDatesAndRichText(t *testing.T) {
+	for _, tc := range []struct {
+		controlType, inputType string
+		want                   answerkit.ControlKind
+	}{
+		{"text", "date", answerkit.DateControl},
+		{"text", "contenteditable", answerkit.TextareaControl},
+		{"textarea", "contenteditable", answerkit.TextareaControl},
+		{"text", "text", answerkit.TextControl},
+	} {
+		got, ok := KindFor(tc.controlType, tc.inputType)
+		assert.True(t, ok)
+		assert.Equal(t, tc.want, got, tc.inputType)
+	}
+}

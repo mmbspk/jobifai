@@ -80,6 +80,17 @@ func fillAdaptiveControl(ctx context.Context, page *rod.Page, field SnapField, v
 	if filled == nil || !filled.Value.Bool() {
 		return FieldFillResult{Err: fmt.Errorf("adaptive: field %s did not retain the requested value", field.Ref)}
 	}
+	// Date pickers often reformat or clear a typed value once they settle;
+	// only a value still shown afterwards counts as filled.
+	if field.DateFormat != "" && currentField.Type == "text" {
+		retained, err := page.Context(ctx).Eval(jsAdaptiveTextRetained, currentField, value)
+		if err != nil {
+			return FieldFillResult{Err: err}
+		}
+		if retained == nil || !retained.Value.Bool() {
+			return FieldFillResult{Err: fmt.Errorf("adaptive: date field %s did not keep the requested value", field.Ref)}
+		}
+	}
 	if err := verifyEducationBinding(ctx, page, field, profile); err != nil {
 		return FieldFillResult{Err: err}
 	}
@@ -250,6 +261,27 @@ const jsAdaptiveTypeaheadSuggestion = `(field,value,element,country)=>{` + jsAda
 }`
 const jsAdaptiveTypeaheadAccepted = `(field,value,country,selected)=>{` + jsAdaptiveTypeaheadHelpers + `
  const el=inputFor(field);return !!el&&suggestionMatches(el.value,value,country)&&normalize(el.value)===normalize(selected||value)&&el.getAttribute('aria-invalid')!=='true'&&el.checkValidity()&&(el.getAttribute('aria-expanded')==='false'||!listsFor(el).some(list=>[...list.querySelectorAll('[role=option],.basic-typeahead__selectable,.search-typeahead-v2__hit')].some(visible)));
+}`
+
+// jsAdaptiveTextRetained re-reads a filled text control after the page has
+// had time to react, using the same identity rules as jsAdaptiveFillControl.
+const jsAdaptiveTextRetained = `(field, value) => {` + jsLinkedInApplyContainerFn + `
+ return new Promise(resolve => setTimeout(() => {
+  const scope=resolveApplyContainer();
+  if(!scope)return resolve(false);
+  let candidates=field.id?allInDOM(scope,'input,textarea').filter(el=>el.id===field.id):[];
+  if(!field.id){
+   const inputs=allInDOM(scope,'input,textarea').filter(el=>{
+    const type=(el.type||'text').toLowerCase();
+    if(['hidden','file','radio','checkbox','submit','button','reset','image'].includes(type))return false;
+    const r=el.getBoundingClientRect();return r.width>0&&r.height>0;
+   });
+   if(inputs[field.index])candidates=[inputs[field.index]];
+  }
+  if(candidates.length!==1)return resolve(false);
+  const el=candidates[0];
+  resolve(el.value===String(value)&&el.checkValidity());
+ }, 250));
 }`
 
 const jsAdaptiveFillControl = `(field, value, checkboxSelection) => {` + jsLinkedInApplyContainerFn + `

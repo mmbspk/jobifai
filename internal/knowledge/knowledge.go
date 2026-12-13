@@ -103,7 +103,7 @@ func KindFor(controlType, inputType string) (answerkit.ControlKind, bool) {
 	switch controlType {
 	case "text":
 		switch inputType {
-		case "textarea":
+		case "textarea", "contenteditable":
 			return answerkit.TextareaControl, true
 		case "date":
 			return answerkit.DateControl, true

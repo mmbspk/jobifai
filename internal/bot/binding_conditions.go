@@ -5,7 +5,10 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
+
+	"github.com/user/jobifai/internal/answerkit"
 )
 
 var bindingCurrencyPattern = regexp.MustCompile(`(?i)(?:^|[^a-z])(AUD|USD|EUR|GBP|NZD|CAD|CHF|INR|JPY)(?:$|[^a-z])`)
@@ -21,6 +24,13 @@ func bindingValueCompatible(field SnapField, binding, value string) bool {
 	}
 	if field.MaxChars > 0 && utf8.RuneCountInString(value) > field.MaxChars {
 		return false
+	}
+	// An ISO date is the wrong representation for a control that states
+	// another exact date format.
+	if field.DateFormat != "" && field.DateFormat != dateFormatUnknown && field.DateFormat != answerkit.ISODateFormat && datePartOf(field) == "" {
+		if _, err := time.Parse("2006-01-02", strings.TrimSpace(value)); err == nil {
+			return false
+		}
 	}
 	if field.Type == SnapTypeNumber {
 		number, err := strconv.ParseFloat(strings.TrimSpace(value), 64)

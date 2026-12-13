@@ -199,6 +199,13 @@ type ControlSpec struct {
 	Step       *float64    `json:"step,omitempty"`
 	Pattern    string      `json:"pattern,omitempty"` // requires adapter-side HTML pattern validation
 	Options    []Option    `json:"options,omitempty"`
+	// DateFormat is the exact representation a date control takes, such as
+	// "DD/MM/YYYY", or one part ("DD", "MMMM", "YYYY") of a split control.
+	// Empty means ISO (YYYY-MM-DD), as native date inputs take.
+	DateFormat string `json:"date_format,omitempty"`
+	// Inclusive ISO bounds on a date control.
+	EarliestDate string `json:"earliest_date,omitempty"`
+	LatestDate   string `json:"latest_date,omitempty"`
 }
 
 type Outcome string

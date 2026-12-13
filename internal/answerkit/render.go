@@ -116,7 +116,21 @@ func Render(owner string, fact Fact, req Requirement, control ControlSpec, now t
 		if value.Kind != Date {
 			return fail(Incompatible, "exact date required")
 		}
-		result.Text = value.String
+		if !dateWithin(value.String, control.EarliestDate, control.LatestDate) {
+			return fail(Incompatible, "date outside current constraints")
+		}
+		if control.Step != nil && *control.Step != 1 {
+			return fail(Incompatible, "date step needs adapter validation")
+		}
+		format := control.DateFormat
+		if format == "" {
+			format = ISODateFormat
+		}
+		text, ok := FormatDate(value.String, format)
+		if !ok {
+			return fail(CaptureRequired, "date representation unknown")
+		}
+		result.Text = text
 	case TextControl, TextareaControl, AutocompleteControl:
 		if value.Kind == Text || value.Kind == Date {
 			result.Text = value.String
