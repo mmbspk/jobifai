@@ -265,3 +265,41 @@ func TestDateFormatRejectsISOValuesFromOtherPaths(t *testing.T) {
 	native.InputType, native.DateFormat = "date", answerkit.ISODateFormat
 	assert.True(t, bindingValueCompatible(native, "application_defaults.earliest_start_date", "2027-02-05"))
 }
+
+func TestSplitDateBoxesKeepTheirOwnLimits(t *testing.T) {
+	_, cfg, knowledge, catalog := knowledgeFixture(t)
+	ctx := context.Background()
+	p := startDateProfile()
+	require.NoError(t, cfg.Set("first", "resume_profile", p))
+	group := "When could you start?"
+	month := SnapField{Ref: "f1", Type: SnapTypeNumber, InputType: "numeric", Label: "Month", Group: group, Required: true}
+	shape, ok := questionShape(month)
+	require.True(t, ok)
+	verifyByUsers(t, catalog, shape, startDate, nil)
+	constrained := func(edit func(day, year *SnapField)) StepSnapshot {
+		s := splitDate(group, month)
+		edit(&s.Fields[0], &s.Fields[2])
+		return s
+	}
+	for name, s := range map[string]StepSnapshot{
+		"two-character year box": constrained(func(_, year *SnapField) { year.MaxChars = 2 }),
+		"day box with a pattern": constrained(func(day, _ *SnapField) { day.Pattern = `[0-9]{2}` }),
+		"year range excludes it": constrained(func(_, year *SnapField) { year.MinValue, year.MaxValue = "1950", "2026" }),
+		"unreadable year bound":  constrained(func(_, year *SnapField) { year.MinValue = "this year" }),
+		"year step excludes it":  constrained(func(_, year *SnapField) { year.MinValue, year.StepValue = "2026", "2" }),
+	} {
+		for _, f := range s.Fields {
+			_, ok := knowledge.Resolve(ctx, "first", s, f)
+			assert.False(t, ok, "%s: %s", name, f.Label)
+		}
+	}
+	allowed := constrained(func(day, year *SnapField) {
+		day.MaxChars, day.MinValue, day.MaxValue, day.StepValue = 2, "1", "31", "1"
+		year.MaxChars, year.MinValue, year.MaxValue = 4, "2026", "2030"
+	})
+	for i, want := range []string{"5", "2", "2027"} {
+		got, ok := knowledge.Resolve(ctx, "first", allowed, allowed.Fields[i])
+		require.True(t, ok, allowed.Fields[i].Label)
+		assert.Equal(t, want, got.Value)
+	}
+}

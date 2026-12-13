@@ -1,11 +1,13 @@
 package bot
 
 import (
+	"math"
 	"regexp"
 	"strconv"
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf16"
 
 	"github.com/user/jobifai/internal/answerkit"
 	"github.com/user/jobifai/internal/knowledge"
@@ -260,7 +262,54 @@ func splitDateAgrees(snap StepSnapshot, f SnapField, iso string) bool {
 			return false
 		}
 		text, ok := answerkit.FormatDate(iso, format)
-		if !ok || s.Type == SnapTypeSelect && !containsOptionIgnoreCase(s.Options, text) {
+		if !ok || s.Type == SnapTypeSelect && !containsOptionIgnoreCase(s.Options, text) || !datePartFits(s, text) {
+			return false
+		}
+	}
+	return true
+}
+
+// datePartFits checks one box's rendered part against the box's own limits:
+// its character limit in UTF-16 units, any pattern (which needs adapter
+// validation, as in Render), and for number boxes their min, max and step.
+// A limit that cannot be read fails closed.
+func datePartFits(f SnapField, text string) bool {
+	if f.MaxChars < 0 || f.MaxChars > 0 && len(utf16.Encode([]rune(text))) > f.MaxChars || strings.TrimSpace(f.Pattern) != "" {
+		return false
+	}
+	if f.Type != SnapTypeNumber {
+		return true
+	}
+	value, err := strconv.ParseFloat(text, 64)
+	if err != nil {
+		return false
+	}
+	bound := func(raw string) (*float64, bool) {
+		if strings.TrimSpace(raw) == "" {
+			return nil, true
+		}
+		v, err := strconv.ParseFloat(strings.TrimSpace(raw), 64)
+		if err != nil || math.IsNaN(v) || math.IsInf(v, 0) {
+			return nil, false
+		}
+		return &v, true
+	}
+	minimum, okMin := bound(f.MinValue)
+	maximum, okMax := bound(f.MaxValue)
+	if !okMin || !okMax || minimum != nil && value < *minimum || maximum != nil && value > *maximum {
+		return false
+	}
+	if step := strings.TrimSpace(f.StepValue); step != "" && !strings.EqualFold(step, "any") {
+		size, ok := bound(step)
+		if !ok || size == nil || *size <= 0 {
+			return false
+		}
+		base := 0.0
+		if minimum != nil {
+			base = *minimum
+		}
+		units := (value - base) / *size
+		if math.Abs(units-math.Round(units)) > 1e-9 {
 			return false
 		}
 	}
@@ -275,7 +324,11 @@ func dateControlSpec(snap StepSnapshot, f SnapField, spec answerkit.ControlSpec)
 		if _, siblings := dateSiblings(snap, f); !ok || !siblings {
 			return spec, false
 		}
-		return answerkit.ControlSpec{Kind: answerkit.DateControl, Required: f.Required, DateFormat: format}, true
+		// Keep the box's own limits: Render enforces the character limit and
+		// refuses a pattern; splitDateAgrees checks numeric bounds per box.
+		spec.Kind, spec.DateFormat, spec.Options = answerkit.DateControl, format, nil
+		spec.Minimum, spec.Maximum = nil, nil
+		return spec, true
 	}
 	switch f.DateFormat {
 	case "":
