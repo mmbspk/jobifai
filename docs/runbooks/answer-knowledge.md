@@ -42,6 +42,7 @@ through the shared step interpreter.
 - **Requirement:** the proposal prompt may state a `requirement` from the reviewed concept list.
 - **Verification:** the independent verifier must return `requirement_matches: true`, and the answer itself must be verified, before the reading counts.
 - **Threshold:** a meaning answers questions only after `MinConfirmations` (2) distinct users' verified readings agree. Until then it stays a `candidate`, and every user goes through the checked model path. Repeat confirmations from one user count once.
+- **Admin authority:** an admin's own independently verified reading verifies a meaning at once, and an admin can approve a reviewed candidate (**Approve** on the admin page). Both are logged with the admin's email. Every other account still needs the two-user rule. Admin readings and approvals are still sampled, and a differing verified reading from anyone still disputes the meaning. A candidate whose reading was cleared by a reset cannot be approved until a new reading arrives.
 - **Disputes:** a different verified reading of the same shape marks it `disputed`, and nobody reuses it until reviewed.
 - **Scope:** learning is limited to factual questions, and to choice sets whose meanings are derived locally (see Option meanings below).
 - **Privacy:**
@@ -136,7 +137,7 @@ Meanings hold question wording and interpretation only, never answers.
 
 | State | Answers questions? | How it changes |
 | --- | --- | --- |
-| `candidate` | No | Becomes `verified` once two distinct users' verified readings agree |
+| `candidate` | No | Becomes `verified` once two distinct users' verified readings agree, an admin's own verified reading arrives, or an admin approves it |
 | `verified` | Yes | A differing verified reading, or form rejections from two distinct users, make it `disputed` |
 | `disputed` | No | Only an admin reset |
 | `retired` | No | Only an admin reset; learning cannot bring it back |
@@ -146,7 +147,7 @@ Meanings hold question wording and interpretation only, never answers.
 - **Clear reading and re-learn** (reset) returns a retired or disputed meaning
   to `candidate`. It clears the stored reading, confirmations and rejections,
   and bumps the version. The next verified reading becomes the new candidate,
-  and it is used once two distinct users agree on it. Repeating the old wrong
+  and it is used once two distinct users agree on it (or an admin confirms or approves it). Repeating the old wrong
   reading afterwards disputes it instead of re-verifying it.
 - **Sampling:** a share of catalog hits goes back through the normal model
   and verifier path, chosen deterministically per meaning, user and day. The

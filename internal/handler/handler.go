@@ -393,11 +393,12 @@ func parseTime(s string) (time.Time, error) {
 	return time.Time{}, fmt.Errorf("unrecognized timestamp %q", s)
 }
 
-// QuestionCatalogAdmin lists, retires and resets shared question meanings.
+// QuestionCatalogAdmin lists, approves, retires and resets shared question meanings.
 // Entries hold question wording and interpretation only, never answers.
 type QuestionCatalogAdmin interface {
 	List(ctx context.Context, state string, limit int) ([]questions.Entry, error)
 	Events(ctx context.Context, limit int) ([]questions.Event, error)
 	Retire(ctx context.Context, signature, actor, reason string) error
 	Reset(ctx context.Context, signature, actor string) error
+	Approve(ctx context.Context, signature, actor string) error
 }

@@ -24,6 +24,7 @@ export const questionMeaningsApi = {
   list: (state?: MeaningState) => apiGet<{ meanings: QuestionMeaning[] }>(path + (state ? '?state=' + state : '')),
   events: () => apiGet<{ events: MeaningEvent[] }>(path + '/events'),
   retire: ({ signature, reason }: { signature: string; reason: string }) => apiPost<{ message: string }>(path + '/' + encodeURIComponent(signature) + '/retire', { reason }),
+  approve: (signature: string) => apiPost<{ message: string }>(path + '/' + encodeURIComponent(signature) + '/approve', {}),
   reset: (signature: string) => apiPost<{ message: string }>(path + '/' + encodeURIComponent(signature) + '/reset', {}),
   settings: () => apiGet<QuestionMeaningSettings>(path + '/settings'),
   saveSettings: (settings: QuestionMeaningSettings) => apiPut<QuestionMeaningSettings>(path + '/settings', settings),

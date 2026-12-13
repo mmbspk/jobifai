@@ -356,6 +356,7 @@ func NewRouter(svc *Services) *chi.Mux {
 			r.Put("/api/admin/question-meanings/settings", meaningH.SetSettings)
 			r.Post("/api/admin/question-meanings/{signature}/retire", meaningH.Retire)
 			r.Post("/api/admin/question-meanings/{signature}/reset", meaningH.Reset)
+			r.Post("/api/admin/question-meanings/{signature}/approve", meaningH.Approve)
 			r.Get("/api/admin/apply-engine", applyEngineH.Get)
 			r.Put("/api/admin/apply-engine", applyEngineH.Set)
 			r.Get("/api/admin/apply-engine/audit", applyEngineH.Audit)
