@@ -223,8 +223,20 @@ func (s *Store) RecordVerified(ctx context.Context, user string, shape Shape, re
 		if err = tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM question_meaning_confirmations WHERE signature=?`, sig).Scan(&confirmations); err != nil {
 			return err
 		}
-		if state == StateCandidate && confirmations >= MinConfirmations {
+		var admin bool
+		if err = tx.QueryRowContext(ctx, `SELECT is_admin FROM users WHERE id=?`, user).Scan(&admin); err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		switch {
+		case state != StateCandidate:
+		case confirmations >= MinConfirmations:
 			if err = setStateTx(ctx, tx, sig, "", StateVerified, "Confirmed by independently verified readings from distinct users"); err != nil {
+				return err
+			}
+		case admin:
+			// An admin is an authority: their own independently verified
+			// reading is enough. Other accounts still need MinConfirmations.
+			if err = setStateTx(ctx, tx, sig, user, StateVerified, "Confirmed by an admin's independently verified reading"); err != nil {
 				return err
 			}
 		}
@@ -262,7 +274,8 @@ func eventTx(ctx context.Context, tx *sql.Tx, sig, user, kind, reason string) er
 }
 
 // MinConfirmations is how many distinct users' independently verified
-// readings must agree before a meaning answers anyone's questions.
+// readings must agree before a meaning answers anyone's questions. One
+// admin's verified reading, or an admin's approval, is also enough.
 const MinConfirmations = 2
 
 // RecordSighting counts an owned encounter with an already catalogued shape.

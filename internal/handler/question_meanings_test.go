@@ -67,6 +67,20 @@ func TestAdminQuestionMeaningsAreAdminOnlyAndRetireAndResetWork(t *testing.T) {
 	require.NoError(t, json.Unmarshal(authGet(t, router, "/api/admin/question-meanings?state=candidate", admin).Body.Bytes(), &list))
 	require.Len(t, list.Meanings, 1)
 	assert.Zero(t, list.Meanings[0].Confirmations)
+
+	// One other account's reading stays a candidate until an admin approves it.
+	start := questions.Shape{Text: "When could you start?", Kind: answerkit.TextControl}
+	require.NoError(t, catalog.RecordVerified(context.Background(), candidateID, start, answerkit.Requirement{Concept: "start_date", Kind: "fact"}, nil, nil))
+	approve := "/api/admin/question-meanings/" + questions.Signature(start) + "/approve"
+	require.Equal(t, http.StatusForbidden, authPost(t, router, approve, candidate, map[string]string{}).Code)
+	require.Equal(t, http.StatusNotFound, authPost(t, router, "/api/admin/question-meanings/unknown/approve", admin, map[string]string{}).Code)
+	_, ok, err = catalog.Lookup(context.Background(), start)
+	require.NoError(t, err)
+	require.False(t, ok)
+	require.Equal(t, http.StatusOK, authPost(t, router, approve, admin, map[string]string{}).Code)
+	_, ok, err = catalog.Lookup(context.Background(), start)
+	require.NoError(t, err)
+	assert.True(t, ok)
 }
 
 func TestAdminQuestionMeaningSampleRateIsAdminOnlyAndBounded(t *testing.T) {

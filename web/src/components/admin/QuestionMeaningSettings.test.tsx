@@ -6,7 +6,7 @@ import { questionMeaningsApi } from '../../api/question-meanings'
 import type { QuestionMeaning } from '../../api/question-meanings'
 import { QuestionMeaningSettings } from './QuestionMeaningSettings'
 
-vi.mock('../../api/question-meanings', () => ({ questionMeaningsApi: { list: vi.fn(), events: vi.fn(), retire: vi.fn(), reset: vi.fn(), settings: vi.fn(), saveSettings: vi.fn() } }))
+vi.mock('../../api/question-meanings', () => ({ questionMeaningsApi: { list: vi.fn(), events: vi.fn(), retire: vi.fn(), reset: vi.fn(), approve: vi.fn(), settings: vi.fn(), saveSettings: vi.fn() } }))
 
 const verified: QuestionMeaning = { signature: 'sig-verified', shape: { text: 'do you require visa sponsorship', kind: 'choose_one', options: ['no', 'yes'] }, requirement: { concept: 'sponsorship.current', kind: 'fact', qualifiers: { country: '@job.country' } }, state: 'verified', version: 1, confirmations: 2, users: 3, sightings: 7, rejections: 0, updated_at: '2026-12-10 10:00:00' }
 const retired: QuestionMeaning = { ...verified, signature: 'sig-retired', shape: { text: 'years of payroll experience', kind: 'number' }, requirement: { concept: 'skill.duration', kind: 'fact', qualifiers: { skill: 'payroll' } }, state: 'retired', state_reason: 'Misread the unit' }
@@ -49,6 +49,19 @@ it('clears a retired meaning so it can be re-learned', async () => {
   const user = userEvent.setup()
   await user.click(await screen.findByRole('button', { name: 'Clear reading and re-learn' }))
   await waitFor(() => expect(questionMeaningsApi.reset).toHaveBeenCalledWith('sig-retired', expect.anything()))
+})
+
+it('approves a candidate with a reading, but not one that was cleared', async () => {
+  const candidate: QuestionMeaning = { ...verified, signature: 'sig-candidate', shape: { text: 'notice period in weeks', kind: 'number' }, requirement: { concept: 'notice', kind: 'fact' }, state: 'candidate', confirmations: 1 }
+  const cleared: QuestionMeaning = { ...candidate, signature: 'sig-cleared', shape: { text: 'earliest start date', kind: 'date' }, requirement: { concept: '', kind: '' }, confirmations: 0 }
+  vi.mocked(questionMeaningsApi.list).mockResolvedValue({ meanings: [candidate, cleared] })
+  vi.mocked(questionMeaningsApi.approve).mockResolvedValue({ message: 'Meaning approved' })
+  show()
+  const user = userEvent.setup()
+  await screen.findByText('earliest start date')
+  expect(screen.getAllByRole('button', { name: 'Approve' })).toHaveLength(1)
+  await user.click(screen.getByRole('button', { name: 'Approve' }))
+  await waitFor(() => expect(questionMeaningsApi.approve).toHaveBeenCalledWith('sig-candidate', expect.anything()))
 })
 
 it('names admins on admin actions and never shows account IDs', async () => {

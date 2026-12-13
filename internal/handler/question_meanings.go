@@ -100,6 +100,17 @@ func (h *AdminQuestionMeaningHandlers) Reset(w http.ResponseWriter, r *http.Requ
 	writeJSON(w, http.StatusOK, map[string]string{"message": "Meaning reset for fresh confirmation"})
 }
 
+func (h *AdminQuestionMeaningHandlers) Approve(w http.ResponseWriter, r *http.Request) {
+	if !h.available(w) {
+		return
+	}
+	if err := h.svc.QuestionCatalog.Approve(r.Context(), chi.URLParam(r, "signature"), auth.UserIDFromCtx(r.Context())); err != nil {
+		catalogHTTPError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"message": "Meaning approved"})
+}
+
 // Settings returns the deployment-wide shared meaning settings.
 func (h *AdminQuestionMeaningHandlers) Settings(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, domain.QuestionMeaningSettings{SampleRate: knowledge.LoadSampleRate(h.svc.Config)})

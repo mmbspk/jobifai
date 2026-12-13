@@ -141,3 +141,49 @@ func TestDifferingReadingDisputesAVerifiedMeaningWithAnEvent(t *testing.T) {
 	_, ok, _ = s.Lookup(ctx, shape)
 	assert.False(t, ok, "a disputed meaning changes only through a reset")
 }
+
+func TestAnAdminIsAnAuthorityForSharedMeanings(t *testing.T) {
+	s, db := catalogFixture(t)
+	ctx := context.Background()
+	_, err := db.Exec(`INSERT INTO users(id,email,password_hash,is_admin) VALUES('admin','admin@fixture.test','fixture',1)`)
+	require.NoError(t, err)
+	shape := Shape{Text: "Do you require sponsorship", Kind: answerkit.ChooseOne, Options: []string{"Yes", "No"}}
+	other := Shape{Text: "Will you require sponsorship in future", Kind: answerkit.ChooseOne, Options: []string{"Yes", "No"}}
+
+	// Another account's single reading stays a candidate.
+	require.NoError(t, s.RecordVerified(ctx, "first", shape, sponsorship(), yesNoFixture(), nil))
+	_, ok, err := s.Lookup(ctx, shape)
+	require.NoError(t, err)
+	assert.False(t, ok)
+
+	// An admin's own verified reading is enough.
+	require.NoError(t, s.RecordVerified(ctx, "admin", other, sponsorship(), yesNoFixture(), nil))
+	_, ok, err = s.Lookup(ctx, other)
+	require.NoError(t, err)
+	assert.True(t, ok)
+
+	// An admin's approval verifies a reviewed candidate.
+	require.NoError(t, s.Approve(ctx, Signature(shape), "admin"))
+	_, ok, err = s.Lookup(ctx, shape)
+	require.NoError(t, err)
+	assert.True(t, ok)
+	events, err := s.Events(ctx, 10)
+	require.NoError(t, err)
+	assert.Equal(t, "verified", events[0].Kind)
+	assert.Equal(t, "admin@fixture.test", events[0].ActorEmail)
+
+	// A differing reading, even from an admin, still disputes.
+	require.NoError(t, s.RecordVerified(ctx, "admin", shape, answerkit.Requirement{Concept: "sponsorship.future", Kind: "fact", Qualifiers: map[string]string{"country": "@job.country"}}, yesNoFixture(), nil))
+	_, ok, err = s.Lookup(ctx, shape)
+	require.NoError(t, err)
+	assert.False(t, ok)
+
+	// A reset candidate has no reading to approve.
+	require.NoError(t, s.Reset(ctx, Signature(shape), "admin"))
+	require.NoError(t, s.Approve(ctx, Signature(shape), "admin"))
+	_, ok, err = s.Lookup(ctx, shape)
+	require.NoError(t, err)
+	assert.False(t, ok)
+	assert.ErrorIs(t, s.Approve(ctx, "unknown", "admin"), ErrUnknownMeaning)
+	assert.Error(t, s.Approve(ctx, Signature(other), ""))
+}

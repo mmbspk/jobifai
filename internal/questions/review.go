@@ -40,7 +40,8 @@ type Event struct {
 	// Actor is the acting user ID, kept for audit queries but never sent to
 	// clients; ActorEmail is shown for admin actions only.
 	Actor string `json:"-"`
-	// ActorEmail is set for admin actions (retire and reset) only.
+	// ActorEmail is set for admin actions (retire, reset, approve and an
+	// admin's own verification) only.
 	ActorEmail string `json:"actor_email,omitempty"`
 	Kind       string `json:"kind"`
 	Reason     string `json:"reason,omitempty"`
@@ -116,6 +117,36 @@ func (s *Store) Reset(ctx context.Context, sig, actor string) error {
 		return errors.New("resetting a meaning requires an actor")
 	}
 	return s.changeState(ctx, sig, actor, StateCandidate, "Reset: the stored reading was cleared for fresh interpretation", []string{StateRetired, StateDisputed}, true)
+}
+
+// Approve lets an admin verify a candidate meaning whose stored reading they
+// reviewed. A candidate with a cleared reading (after a reset) cannot be
+// approved: there is nothing to approve yet.
+func (s *Store) Approve(ctx context.Context, sig, actor string) error {
+	if actor == "" {
+		return errors.New("approving a meaning requires an actor")
+	}
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if found, err := lockMeaningTx(ctx, tx, sig); err != nil {
+		return err
+	} else if !found {
+		return ErrUnknownMeaning
+	}
+	var state, reading string
+	if err := tx.QueryRowContext(ctx, `SELECT state,requirement_json FROM question_meanings WHERE signature=?`, sig).Scan(&state, &reading); err != nil {
+		return err
+	}
+	if state != StateCandidate || reading == "" {
+		return nil
+	}
+	if err := setStateTx(ctx, tx, sig, actor, StateVerified, "Approved by an admin"); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // ReportRejected records that this user's form rejected an answer rendered
@@ -220,7 +251,7 @@ func (s *Store) Events(ctx context.Context, limit int) ([]Event, error) {
 	if limit <= 0 || limit > 200 {
 		limit = 50
 	}
-	rows, err := s.DB.QueryContext(ctx, `SELECT e.id,e.signature,COALESCE(e.user_id,''),CASE WHEN e.kind IN ('retired','candidate') THEN COALESCE(u.email,'') ELSE '' END,e.kind,e.reason,e.created_at
+	rows, err := s.DB.QueryContext(ctx, `SELECT e.id,e.signature,COALESCE(e.user_id,''),CASE WHEN e.kind IN ('retired','candidate','verified') THEN COALESCE(u.email,'') ELSE '' END,e.kind,e.reason,e.created_at
  FROM question_meaning_events e LEFT JOIN users u ON u.id=e.user_id ORDER BY e.created_at DESC, e.id DESC LIMIT ?`, limit)
 	if err != nil {
 		return nil, err

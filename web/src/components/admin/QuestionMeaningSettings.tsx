@@ -64,8 +64,9 @@ export function QuestionMeaningSettings() {
   }
   const retire = useMutation({ mutationFn: questionMeaningsApi.retire, onSuccess: () => { setRetiring(null); setReason(''); refresh() } })
   const reset = useMutation({ mutationFn: questionMeaningsApi.reset, onSuccess: refresh })
+  const approve = useMutation({ mutationFn: questionMeaningsApi.approve, onSuccess: refresh })
   return <SettingsSection title="Shared question meanings">
-    <p className="text-sm text-muted-foreground">Question meanings learned from independently verified answers and shared across accounts. They hold question wording and interpretation only, never anyone's answers. A meaning is used after two accounts confirm it. Retire a wrong meaning to stop using it immediately. Clearing its reading lets the next verified reading replace it.</p>
+    <p className="text-sm text-muted-foreground">Question meanings learned from independently verified answers and shared across accounts. They hold question wording and interpretation only, never anyone's answers. A meaning is used after two accounts confirm it, or once an admin confirms or approves it. Retire a wrong meaning to stop using it immediately. Clearing its reading lets the next verified reading replace it.</p>
     <SampleRateSetting />
     <SettingsField label="Show">
       <select aria-label="Meaning state filter" className={inputClassName} value={filter} onChange={e => setFilter(e.target.value as MeaningState | '')}>
@@ -86,6 +87,7 @@ export function QuestionMeaningSettings() {
             <Button variant="secondary" onClick={() => { setRetiring(null); setReason('') }}>Cancel</Button>
           </div>
         </div> : <div className="flex gap-2">
+          {m.state === 'candidate' && m.requirement?.concept ? <Button variant="primary" disabled={approve.isPending} onClick={() => approve.mutate(m.signature)}>Approve</Button> : null}
           {m.state !== 'retired' ? <Button variant="secondary" onClick={() => { setRetiring(m.signature); setReason('') }}>Retire</Button> : null}
           {m.state === 'retired' || m.state === 'disputed' ? <Button variant="secondary" disabled={reset.isPending} onClick={() => reset.mutate(m.signature)}>Clear reading and re-learn</Button> : null}
         </div>}
@@ -93,6 +95,7 @@ export function QuestionMeaningSettings() {
     </ul> : <p className="text-sm text-muted-foreground">No shared meanings yet. Verified answers add them here.</p>}
     {retire.isError ? <p role="alert">Could not retire this meaning.</p> : null}
     {reset.isError ? <p role="alert">Could not reset this meaning.</p> : null}
+    {approve.isError ? <p role="alert">Could not approve this meaning.</p> : null}
     <details>
       <summary className="cursor-pointer text-sm font-medium">Recent changes</summary>
       <div className="mt-3 space-y-1 text-sm">
