@@ -192,9 +192,15 @@ func (h *UserHandlers) Logout(w http.ResponseWriter, r *http.Request) {
 	userID := auth.UserIDFromCtx(r.Context())
 	if userID != "" {
 		_ = auth.RevokeAllRefreshTokens(h.db, userID)
+		if h.svc != nil && h.svc.ApplicationInput != nil {
+			h.svc.ApplicationInput.ReleaseUser(userID)
+		}
 	} else if req.RefreshToken != "" {
 		if uid, err := auth.ConsumeRefreshToken(h.db, req.RefreshToken); err == nil {
 			_ = auth.RevokeAllRefreshTokens(h.db, uid)
+			if h.svc != nil && h.svc.ApplicationInput != nil {
+				h.svc.ApplicationInput.ReleaseUser(uid)
+			}
 		}
 	}
 	okMsg(w, "logged out")

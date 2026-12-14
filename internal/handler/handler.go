@@ -15,6 +15,7 @@ import (
 
 	"github.com/coder/websocket"
 	"github.com/rs/zerolog/log"
+	"github.com/user/jobifai/internal/applicationinput"
 	"github.com/user/jobifai/internal/auth"
 	"github.com/user/jobifai/internal/bot"
 	"github.com/user/jobifai/internal/documents"
@@ -65,6 +66,9 @@ type Services struct {
 	FetchVerifiedJobPage func(context.Context, string, string) (string, error)
 	ReadJobPage          func(context.Context, string, string) (jobpage.Result, error)
 	ApplicationAnswers   ApplicationAnswersService
+	// ApplicationInput coordinates required answers for waiting applications
+	// (AI Apply and the Automation Bot). Nil disables its endpoints.
+	ApplicationInput ApplicationInputService
 	// QuestionCatalog reviews and retires shared question meanings. Nil
 	// disables the admin catalog endpoints.
 	QuestionCatalog QuestionCatalogAdmin
@@ -210,6 +214,23 @@ type ApplicationAnswersService interface {
 	SaveProfile(context.Context, string, *domain.ResumeProfile, string) error
 	SaveProfileWithImport(context.Context, string, *domain.ResumeProfile, string, string) error
 	CaptureImport(context.Context, string, *domain.ResumeProfile, []domain.CVAnswerPrefill) (string, error)
+}
+
+// ApplicationInputService asks the candidate for required answers while an
+// application waits, and resumes or releases it.
+type ApplicationInputService interface {
+	Summary(context.Context, string) (domain.ApplicationInputSummary, error)
+	List(context.Context, string) ([]domain.ApplicationInputRequest, error)
+	Answer(context.Context, string, string, applicationinput.AnswerRequest) (domain.ApplicationInputRequest, error)
+	Later(context.Context, string, string, int64) (domain.ApplicationInputRequest, error)
+	Skip(context.Context, string, string, int64) (domain.ApplicationInputRequest, error)
+	Retry(context.Context, string, string, int64, applicationinput.RetryFunc) (int, error)
+	LoadSettings(string) domain.ApplicationInputSettings
+	SaveSettings(string, domain.ApplicationInputSettings) (domain.ApplicationInputSettings, error)
+	// ReviewConfirmed resumes applications waiting on a review confirmed in Settings.
+	ReviewConfirmed(context.Context, string, string)
+	// ReleaseUser ends the user's live holds, keeping deferred requests.
+	ReleaseUser(string)
 }
 
 // SecretsStore is the minimal interface handlers need for secret management.

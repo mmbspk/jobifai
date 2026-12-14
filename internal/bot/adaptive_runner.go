@@ -264,8 +264,23 @@ func (b *Bot) adaptiveEasyApply(ctx context.Context, page *rod.Page, lazy *lazyD
 			if _, err := b.prepareAnswerReviews(ctx, lazy, snap, interp, profile); err != nil {
 				return err
 			}
-			log.Warn().Int("step", stepIdx).Str("reason", string(interp.PauseReason)).Msg("adaptive: this application was deferred")
-			return pausedStepError("", stepIdx, interp)
+			resumed, waitErr := b.awaitCandidateInput(ctx, page, lazy, pausedStepError("", stepIdx, interp), se.BeforeSideEffect)
+			if !resumed {
+				log.Warn().Int("step", stepIdx).Str("reason", string(interp.PauseReason)).Msg("adaptive: this application was deferred")
+				return waitErr
+			}
+			// Re-interpret the same step from a fresh scan with current facts.
+			profile = b.currentProfile()
+			fresh, freshPage, scanErr := b.scanAdaptiveStep(ctx, page)
+			if scanErr != nil {
+				return fmt.Errorf("adaptive: rescan step %d after answer: %w", stepIdx, scanErr)
+			}
+			if freshPage != nil {
+				filler.page = freshPage
+			}
+			retryFields = append([]formField{}, fresh...)
+			stepIdx--
+			continue
 		}
 
 		// Execute: fill fields + navigate.
@@ -961,7 +976,22 @@ func (b *Bot) adaptiveSeekApply(ctx context.Context, page *rod.Page, lazy *lazyD
 			if _, err := b.prepareAnswerReviews(ctx, lazy, snap, interp, profile); err != nil {
 				return err
 			}
-			return pausedStepError("", stepIdx, interp)
+			resumed, waitErr := b.awaitCandidateInput(ctx, page, lazy, pausedStepError("", stepIdx, interp), se.BeforeSideEffect)
+			if !resumed {
+				return waitErr
+			}
+			// Re-interpret the same step from a fresh scan with current facts.
+			profile = b.currentProfile()
+			fresh, freshPage, scanErr := b.scanAdaptiveStep(ctx, page)
+			if scanErr != nil {
+				return fmt.Errorf("seek adaptive: rescan step %d after answer: %w", stepIdx, scanErr)
+			}
+			if freshPage != nil && freshPage != page {
+				filler.page = freshPage
+			}
+			retryFields = append([]formField{}, fresh...)
+			stepIdx--
+			continue
 		}
 
 		recordAdaptiveProposals(ctx, b.cfg.AdaptiveMapping, snap, interp)

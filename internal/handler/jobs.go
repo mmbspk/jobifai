@@ -238,7 +238,7 @@ func (h *JobHandlers) Skipped(w http.ResponseWriter, r *http.Request) {
 	             CASE WHEN suitability_score = 0 AND skip_reason NOT LIKE 'score 0 < %' THEN NULL ELSE suitability_score END,COALESCE(suitability_reasoning,''),halal_verdict,viewed_at,COALESCE(role_ref.role_id,''),COALESCE(role_ref.role_title,'')
 	      FROM jobs_skipped
 	      LEFT JOIN application_target_roles role_ref ON role_ref.user_id = jobs_skipped.user_id AND role_ref.job_id = jobs_skipped.id
-	      WHERE jobs_skipped.user_id = ? AND skip_reason NOT LIKE 'easy apply:%' AND skip_reason NOT LIKE 'seek apply:%' AND skip_reason NOT LIKE 'quick apply:%'`
+	      WHERE jobs_skipped.user_id = ? AND ((skip_reason NOT LIKE 'easy apply:%' AND skip_reason NOT LIKE 'seek apply:%' AND skip_reason NOT LIKE 'quick apply:%') OR ` + sqlCandidateSkippedInput + `)`
 	args := []any{userID}
 	if reason != "" {
 		q += " AND skip_reason LIKE ?"
@@ -295,7 +295,7 @@ func (h *JobHandlers) CannotApply(w http.ResponseWriter, r *http.Request) {
 	             CASE WHEN suitability_score = 0 AND skip_reason NOT LIKE 'score 0 < %' THEN NULL ELSE suitability_score END,COALESCE(suitability_reasoning,''),halal_verdict,viewed_at,COALESCE(role_ref.role_id,''),COALESCE(role_ref.role_title,'')
 	      FROM jobs_skipped
 	      LEFT JOIN application_target_roles role_ref ON role_ref.user_id = jobs_skipped.user_id AND role_ref.job_id = jobs_skipped.id
-	      WHERE jobs_skipped.user_id = ? AND (skip_reason LIKE 'easy apply:%' OR skip_reason LIKE 'seek apply:%' OR skip_reason LIKE 'quick apply:%')`
+	      WHERE jobs_skipped.user_id = ? AND (skip_reason LIKE 'easy apply:%' OR skip_reason LIKE 'seek apply:%' OR skip_reason LIKE 'quick apply:%') AND ` + sqlNotHeldForInput
 	args := []any{userID}
 	if platform != "" {
 		q += " AND platform = ?"
@@ -462,6 +462,13 @@ func (h *JobHandlers) RequeueCannotApply(w http.ResponseWriter, r *http.Request)
 
 const sqlCannotApplyFilter = `(skip_reason LIKE 'easy apply:%' OR skip_reason LIKE 'seek apply:%' OR skip_reason LIKE 'quick apply:%')`
 
+// Applications waiting for, or released by, a required answer belong to the
+// application input queue, not Cannot Apply. A job the candidate skipped is
+// listed with skipped jobs.
+const sqlNotHeldForInput = `NOT EXISTS (SELECT 1 FROM application_input_jobs held WHERE held.user_id=jobs_skipped.user_id AND held.job_id=jobs_skipped.id AND held.state IN ('waiting','deferred','answered','skipped'))`
+
+const sqlCandidateSkippedInput = `EXISTS (SELECT 1 FROM application_input_jobs held WHERE held.user_id=jobs_skipped.user_id AND held.job_id=jobs_skipped.id AND held.state='skipped')`
+
 var errCannotApplyNotFound = errors.New("not_found")
 var errCannotApplyUnsafe = errors.New("submission status must be reconciled before retrying")
 
@@ -496,7 +503,7 @@ func (h *JobHandlers) RetryAllCannotApply(w http.ResponseWriter, r *http.Request
 	}
 	defer tx.Rollback() //nolint:errcheck
 
-	q := `SELECT id FROM jobs_skipped WHERE user_id = ? AND ` + sqlCannotApplyFilter
+	q := `SELECT id FROM jobs_skipped WHERE user_id = ? AND ` + sqlCannotApplyFilter + ` AND ` + sqlNotHeldForInput
 	args := []any{userID}
 	if platform != "" {
 		q += " AND platform = ?"

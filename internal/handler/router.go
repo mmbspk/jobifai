@@ -41,6 +41,7 @@ func NewRouter(svc *Services) *chi.Mux {
 	users := NewUserHandlers(svc, svc.Users, svc.TokenManager, svc.DB)
 	usage := NewUsageHandlers(svc)
 	answers := NewApplicationAnswerHandlers(svc)
+	inputH := NewApplicationInputHandlers(svc)
 	quotaH := NewQuotaHandlers(svc)
 	billingH := NewBillingHandlers(svc)
 	verifyH := NewVerificationHandlers(svc)
@@ -163,6 +164,16 @@ func NewRouter(svc *Services) *chi.Mux {
 			r.Get("/{job_id}", jobs.GetJob)
 		})
 
+		// ── Questions holding applications (AI Apply and Automation Bot) ─
+		r.Route("/api/application-input", func(r chi.Router) {
+			r.Get("/summary", inputH.Summary)
+			r.Get("/requests", inputH.List)
+			r.Post("/requests/{id}/answer", inputH.Answer)
+			r.Post("/requests/{id}/later", inputH.Later)
+			r.Post("/requests/{id}/skip", inputH.Skip)
+			r.Post("/requests/{id}/retry", inputH.Retry)
+		})
+
 		// ── Versioned documents (defaults foundation; bot unchanged in PR1) ─
 		r.Route("/api/documents", func(r chi.Router) {
 			r.Get("/", documentsH.List)
@@ -205,6 +216,8 @@ func NewRouter(svc *Services) *chi.Mux {
 			r.Post("/application-answers/reviews/{id}/meaning", answers.AdoptMeaning)
 			r.Post("/application-answers/reviews/{id}/dismiss", answers.Dismiss)
 			r.Patch("/application-answers/confirmed/{id}", answers.UpdateMeaning)
+			r.Get("/application-input", inputH.SettingsGet)
+			r.Put("/application-input", inputH.SettingsSet)
 			r.Get("/resume", settings.ResumeGet)
 			r.Get("/form-mappings", settings.FormMappings)
 			r.Post("/form-mappings/{id}/confirm", settings.ConfirmFormMapping)

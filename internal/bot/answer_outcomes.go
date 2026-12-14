@@ -65,7 +65,7 @@ func pausedStepError(prefix string, stepIdx int, interp StepInterpretation) erro
 	hold := false
 	for _, r := range interp.Fields {
 		if candidatePending(r) {
-			return fmt.Errorf("%w: %sstep %d (%s)", errAdaptiveQuestionReview, prefix, stepIdx, r.Reason)
+			return &candidatePauseError{err: fmt.Errorf("%w: %sstep %d (%s)", errAdaptiveQuestionReview, prefix, stepIdx, r.Reason)}
 		}
 		hold = hold || technicalHoldPending(r)
 	}
@@ -73,6 +73,18 @@ func pausedStepError(prefix string, stepIdx int, interp StepInterpretation) erro
 		return fmt.Errorf("%w: %sstep %d (%s)", errAnswerFormatHold, prefix, stepIdx, interp.PauseReason)
 	}
 	return fmt.Errorf("%w: %sstep %d (%s)", errAdaptiveQuestionReview, prefix, stepIdx, interp.PauseReason)
+}
+
+// candidatePauseError marks a step paused because a required question only
+// the candidate can answer. It reads exactly like the wrapped deferral.
+type candidatePauseError struct{ err error }
+
+func (e *candidatePauseError) Error() string { return e.err.Error() }
+func (e *candidatePauseError) Unwrap() error { return e.err }
+
+func isCandidatePause(err error) bool {
+	var pause *candidatePauseError
+	return errors.As(err, &pause)
 }
 
 // Operational causes take precedence if joined with a technical hold.

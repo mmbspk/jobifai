@@ -12,6 +12,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/rs/zerolog/log"
+	"github.com/user/jobifai/internal/applicationinput"
 	"github.com/user/jobifai/internal/auth"
 	"github.com/user/jobifai/internal/bot"
 	"github.com/user/jobifai/internal/config"
@@ -413,7 +414,17 @@ func (h *BotHandlers) ApplyURL(w http.ResponseWriter, r *http.Request) {
 	// (browser hangs, LLM stalls, or form loops).
 	ctx, cancel := context.WithTimeout(r.Context(), 4*time.Minute)
 	defer cancel()
-	res, err := h.svc.Bot.ApplyFromURL(ctx, userID, req.URL, req.Market, req.Force)
+	// A synchronous request cannot hold an application open for an answer;
+	// a required question is saved as a deferred request instead.
+	res, err := h.svc.Bot.ApplyFromURL(applicationinput.WithoutLiveWait(ctx), userID, req.URL, req.Market, req.Force)
+	if err != nil && res.InputRequestID != "" && ctx.Err() == nil {
+		status, message := "input_deferred", "This application is waiting for your answer. Answer the question, then retry the application."
+		if res.InputSkipped {
+			status, message = "skipped", "You skipped this application."
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"status": status, "message": message, "input_request_id": res.InputRequestID, "job_id": res.JobID, "company": res.Company, "role": res.Role})
+		return
+	}
 	if err != nil {
 		if errors.Is(err, context.Canceled) || errors.Is(ctx.Err(), context.Canceled) {
 			log.Info().Str("user_id", userID).Str("url", req.URL).Msg("apply-url: AI Apply cancelled")

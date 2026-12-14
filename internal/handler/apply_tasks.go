@@ -13,6 +13,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 	"github.com/rs/zerolog/log"
+	"github.com/user/jobifai/internal/applicationinput"
 	"github.com/user/jobifai/internal/auth"
 	"github.com/user/jobifai/internal/bot"
 	"github.com/user/jobifai/internal/config"
@@ -28,9 +29,12 @@ type ApplyTask struct {
 	Force        bool            `json:"force"`
 	State        string          `json:"state"`
 	Response     json.RawMessage `json:"response,omitempty"`
-	Error        string          `json:"error,omitempty"`
-	StartedAt    string          `json:"started_at"`
-	FinishedAt   string          `json:"finished_at,omitempty"`
+	// InputRequestID names the question the application waits for or was
+	// deferred on; it is also inside Response.
+	InputRequestID string `json:"input_request_id,omitempty"`
+	Error          string `json:"error,omitempty"`
+	StartedAt      string `json:"started_at"`
+	FinishedAt     string `json:"finished_at,omitempty"`
 }
 
 func scanApplyTask(row *sql.Row) (ApplyTask, error) {
@@ -39,6 +43,12 @@ func scanApplyTask(row *sql.Row) (ApplyTask, error) {
 	err := row.Scan(&t.ID, &t.URL, &t.TargetRoleID, &t.Market, &t.Force, &t.State, &response, &t.Error, &t.StartedAt, &t.FinishedAt)
 	if response != "" {
 		t.Response = json.RawMessage(response)
+		var held struct {
+			InputRequestID string `json:"input_request_id"`
+		}
+		if json.Unmarshal(t.Response, &held) == nil {
+			t.InputRequestID = held.InputRequestID
+		}
 	}
 	return t, err
 }
@@ -139,7 +149,9 @@ func (h *BotHandlers) StartApplyTask(w http.ResponseWriter, r *http.Request) {
 		conflict(w, "Another AI Apply operation is active. Return to it before starting another.")
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
+	// Four minutes of working time; time spent waiting for the candidate's
+	// answer does not count.
+	ctx, cancel := applicationinput.WithActiveBudget(context.Background(), 4*time.Minute)
 	h.applyCancels[t.ID] = cancel
 	go h.runApplyTask(ctx, userID, t, cancel)
 	writeJSON(w, http.StatusAccepted, t)
@@ -159,10 +171,31 @@ func (h *BotHandlers) runApplyTask(ctx context.Context, userID string, t ApplyTa
 		}
 	}()
 	defer func() { h.applyMu.Lock(); delete(h.applyCancels, t.ID); h.applyMu.Unlock() }()
+	// While the application waits for an answer the task keeps running and
+	// its response names the request, so the page can show the question.
+	ctx = applicationinput.WithObserver(ctx, func(requestID string, waiting bool) {
+		response := ""
+		if waiting {
+			raw, _ := json.Marshal(map[string]any{"status": "awaiting_input", "input_request_id": requestID, "message": "This application is waiting for your answer."})
+			response = string(raw)
+		}
+		if _, err := h.svc.DB.Exec("UPDATE apply_url_tasks SET response_json=? WHERE user_id=? AND id=? AND state='running'", response, userID, t.ID); err != nil {
+			log.Warn().Err(err).Str("task_id", t.ID).Msg("AI Apply waiting status not saved")
+		}
+	})
 	res, err := h.svc.Bot.ApplyFromURL(domain.WithTargetRole(ctx, t.TargetRoleID), userID, t.URL, t.Market, t.Force)
 	response := map[string]any{"company": res.Company, "role": res.Role, "job_id": res.JobID}
 	state, message := "succeeded", ""
+	heldForInput := false
 	switch {
+	case err != nil && res.InputRequestID != "" && ctx.Err() == nil:
+		heldForInput = true
+		response["input_request_id"] = res.InputRequestID
+		if res.InputSkipped {
+			response["status"], response["message"] = "skipped", "You skipped this application."
+		} else {
+			response["status"], response["message"] = "input_deferred", "This application is waiting for your answer. Answer the question, then retry the application."
+		}
 	case errors.Is(err, bot.ErrAlreadyApplied):
 		response["status"] = "already_applied"
 	case errors.Is(err, bot.ErrNotEasyApply):
@@ -202,7 +235,7 @@ func (h *BotHandlers) runApplyTask(ctx context.Context, userID string, t ApplyTa
 	if saveErr != nil || count != 1 {
 		return
 	}
-	if state == "succeeded" {
+	if state == "succeeded" && !heldForInput {
 		// Only a completed, classified attempt replaces the old Cannot Apply diagnostic.
 		// Opening the retry form or a failed/interrupted run preserves the listing.
 		if _, cleanupErr := tx.Exec("DELETE FROM jobs_skipped WHERE user_id=? AND link=? AND "+sqlCannotApplyFilter, userID, t.URL); cleanupErr != nil {

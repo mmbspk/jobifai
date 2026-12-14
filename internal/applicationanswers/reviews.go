@@ -381,6 +381,12 @@ func (s *Service) GetReview(ctx context.Context, userID, id string) (domain.Appl
 }
 
 func (s *Service) Confirm(ctx context.Context, userID, id string, request domain.ApplicationAnswerConfirmation) (domain.ApplicationAnswersView, error) {
+	return s.ConfirmWithin(ctx, userID, id, request, nil)
+}
+
+// ConfirmWithin confirms a review exactly as Confirm does and runs within in
+// the same transaction, so a linked record changes only if the answer is saved.
+func (s *Service) ConfirmWithin(ctx context.Context, userID, id string, request domain.ApplicationAnswerConfirmation, within func(*sql.Tx) error) (domain.ApplicationAnswersView, error) {
 	var out domain.ApplicationAnswersView
 	answer := strings.TrimSpace(request.Answer)
 	if request.Revision < 1 || answer == "" || len(answer) > 2000 {
@@ -519,6 +525,11 @@ func (s *Service) Confirm(ctx context.Context, userID, id string, request domain
 			// Encounter evidence keeps its original observed revision forever.
 			_, err := tx.ExecContext(ctx, `UPDATE application_answer_reviews SET profile_revision=? WHERE user_id=? AND lifecycle='active' AND profile_revision=? AND id<>? AND id NOT IN (SELECT other.review_id FROM application_answer_encounters other JOIN application_answer_encounters current ON current.mapping_id=other.mapping_id AND current.user_id=other.user_id WHERE current.review_id=? AND current.user_id=? AND current.mapping_id<>'')`, ProfileRevision(&p), userID, rebaseFrom, id, id, userID)
 			if err != nil {
+				return err
+			}
+		}
+		if within != nil {
+			if err := within(tx); err != nil {
 				return err
 			}
 		}
