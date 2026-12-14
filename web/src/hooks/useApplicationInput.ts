@@ -23,15 +23,16 @@ export function useApplicationInputSummary() {
   return { ...query, waiting, deferred, total: waiting + deferred, intakePaused: !!query.data?.intake_paused }
 }
 
-// The full list is only fetched while the queue or an inline question is visible.
-export function useApplicationInputRequests(enabled: boolean) {
+// The full list polls only while the queue or an inline question is visible.
+// poll=false reads it once, for the ready-to-retry link when nothing is waiting.
+export function useApplicationInputRequests(enabled: boolean, poll = true) {
   const { user } = useAuth()
   return useQuery({
     queryKey: APPLICATION_INPUT_REQUESTS_KEY,
     queryFn: applicationInputApi.requests,
     enabled: enabled && !!user,
     retry: false,
-    refetchInterval: enabled ? 10_000 : false,
+    refetchInterval: enabled && poll ? 10_000 : false,
   })
 }
 

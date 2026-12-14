@@ -33,6 +33,11 @@ const permission: ApplicationInputRequest = {
   field: { version: 1, type: 'radio', options: ['Yes', 'No'] }, jobs: [job('Acme Foods', 'job-4')], live: true, revision: 1, created_at: '', updated_at: '',
 }
 
+const answered: ApplicationInputRequest = {
+  id: 'req-ready', review_id: 'rev-4', kind: 'missing_information', state: 'answered', question: 'Do you hold a driving licence?', reason: 'Saved from your profile.',
+  jobs: [job('Coastal Transport', 'job-5')], live: false, revision: 11, created_at: '', updated_at: '', evidence: ['Profile: full driving licence since 2015'],
+}
+
 let summary: ApplicationInputSummary
 let items: ApplicationInputRequest[]
 
@@ -128,6 +133,76 @@ describe('queue panel', () => {
     act(() => applicationInputStore.open())
     mount(<ApplicationInputPanel />)
     expect(await screen.findByText(/Could not load your questions/)).toBeInTheDocument()
+  })
+})
+
+describe('ready to retry', () => {
+  it('groups answered requests last with Retry and Skip using their revision', async () => {
+    const user = userEvent.setup()
+    items = [waiting, deferred, answered]
+    api.retry.mockResolvedValue({ message: 'queued' })
+    act(() => applicationInputStore.open())
+    mount(<ApplicationInputPanel />)
+    const ready = await screen.findByRole('region', { name: 'Ready to retry' })
+    const dialog = screen.getByRole('dialog')
+    expect(within(dialog).getAllByRole('region').map(r => r.getAttribute('aria-label'))).toEqual(['Waiting now', 'Answer later', 'Ready to retry'])
+    expect(within(ready).queryByRole('button', { name: 'Save answer' })).not.toBeInTheDocument()
+    expect(within(ready).getByRole('button', { name: 'Skip this application' })).toBeInTheDocument()
+    await user.click(within(ready).getByRole('button', { name: 'Retry application' }))
+    await waitFor(() => expect(api.retry).toHaveBeenCalledWith('req-ready', 11))
+    expect(await within(ready).findByText(/Application queued again/)).toBeInTheDocument()
+  })
+
+  it('skips a ready request after confirmation', async () => {
+    const user = userEvent.setup()
+    items = [answered]
+    api.skip.mockResolvedValue({ ...answered, state: 'skipped', revision: 12 })
+    act(() => applicationInputStore.open())
+    mount(<ApplicationInputPanel />)
+    await user.click(await screen.findByRole('button', { name: 'Skip this application' }))
+    await user.click(screen.getByRole('button', { name: 'Confirm skip' }))
+    await waitFor(() => expect(api.skip).toHaveBeenCalledWith('req-ready', 11))
+  })
+
+  it('shows a small link only where the banner would be when nothing else is open', async () => {
+    const user = userEvent.setup()
+    summary = { waiting: 0, deferred: 0, intake_paused: false }
+    items = [answered]
+    mount(<><ApplicationInputHeaderButton /><ApplicationInputBanner /><ApplicationInputPanel /></>)
+    const link = await screen.findByRole('button', { name: '1 application ready to retry' })
+    expect(screen.queryByText(/need your answer/)).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Answers needed/ })).not.toBeInTheDocument()
+    await user.click(link)
+    expect(await screen.findByRole('region', { name: 'Ready to retry' })).toBeInTheDocument()
+  })
+
+  it('shows nothing when there is nothing to retry', async () => {
+    summary = { waiting: 0, deferred: 0, intake_paused: false }
+    items = []
+    mount(<ApplicationInputBanner />)
+    await waitFor(() => expect(api.requests).toHaveBeenCalledTimes(1))
+    expect(screen.queryByRole('button', { name: /ready to retry/ })).not.toBeInTheDocument()
+  })
+
+  it('does not fetch the list for the link while the banner is showing', async () => {
+    mount(<ApplicationInputBanner />)
+    expect(await screen.findByText('2 applications need your answer')).toBeInTheDocument()
+    expect(api.requests).not.toHaveBeenCalled()
+  })
+})
+
+describe('evidence', () => {
+  it('keeps saved information collapsed until opened', async () => {
+    const user = userEvent.setup()
+    items = [{ ...deferred, evidence: ['CV: lives in Hobart', 'Profile: lives in Launceston'] }]
+    act(() => applicationInputStore.open())
+    mount(<ApplicationInputPanel />)
+    const summaryEl = await screen.findByText('Saved information we checked')
+    const details = summaryEl.closest('details')!
+    expect(details).not.toHaveAttribute('open')
+    await user.click(summaryEl)
+    expect(details).toHaveAttribute('open')
+    expect(within(details).getByText('CV: lives in Hobart')).toBeVisible()
   })
 })
 

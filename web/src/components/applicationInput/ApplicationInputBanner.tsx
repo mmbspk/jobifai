@@ -1,12 +1,24 @@
 import { MessageCircleQuestion } from 'lucide-react'
-import { useApplicationInputSummary } from '../../hooks/useApplicationInput'
+import { useApplicationInputRequests, useApplicationInputSummary } from '../../hooks/useApplicationInput'
 import { applicationInputStore } from '../../state/applicationInputStore'
 import { Button } from '../Button'
 import { applicationsNeedAnswer } from '../../lib/applicationInput'
 
+function ReadyToRetryLink() {
+  const requests = useApplicationInputRequests(true, false)
+  const ready = requests.data?.items.filter(i => i.state === 'answered').length ?? 0
+  if (!ready) return null
+  return <div className="mb-5 text-sm">
+    <button type="button" onClick={e => applicationInputStore.open(e.currentTarget)} className="inline-flex min-h-11 items-center text-[var(--color-accent)] hover:underline focus-visible:outline-2 focus-visible:outline-[var(--color-accent)]">
+      {ready} {ready === 1 ? 'application' : 'applications'} ready to retry
+    </button>
+  </div>
+}
+
 export function ApplicationInputBanner({ hidden = false }: { hidden?: boolean }) {
-  const { total, waiting, intakePaused } = useApplicationInputSummary()
-  if (hidden || total === 0) return null
+  const { total, waiting, intakePaused, isSuccess } = useApplicationInputSummary()
+  if (hidden) return null
+  if (total === 0) return isSuccess ? <ReadyToRetryLink /> : null
   const detail = intakePaused
     ? 'New applications are paused until you answer or time runs out. They start again automatically.'
     : waiting > 0 ? 'Other applications continue in the meantime.' : 'These applications were set aside until you answer.'

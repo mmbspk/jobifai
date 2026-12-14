@@ -46,6 +46,22 @@ export function isWaitingNow(entry: ApplicationInputEntry) {
   return !entry.outcome && entry.item.state === 'waiting' && entry.item.live
 }
 
+// Answered requests whose applications have not been retried yet.
+export function isReadyToRetry(entry: ApplicationInputEntry) {
+  return entry.item.state === 'answered' && (!entry.outcome || entry.outcome.kind === 'saved')
+}
+
+export type ApplicationInputGroup = 'waiting' | 'later' | 'ready'
+
+// Finished notices stay where the user acted on them.
+export function inputGroup(entry: ApplicationInputEntry): ApplicationInputGroup {
+  if (entry.outcome?.kind === 'continuing') return 'waiting'
+  if (entry.outcome?.kind === 'retried') return 'ready'
+  if (entry.outcome?.kind === 'skipped') return 'later'
+  if (isWaitingNow(entry)) return 'waiting'
+  return isReadyToRetry(entry) ? 'ready' : 'later'
+}
+
 export const RESPONSE_MINUTES = [2, 3, 4, 5]
 export const MAX_WAITING = [1, 2, 3, 4, 5]
 

@@ -7,7 +7,7 @@ import { APPLICATION_INPUT_REQUESTS_KEY, useApplicationInputRequests, useApplica
 import { applicationInputStore, mergeApplicationInput, useApplicationInputOutcomes, useApplicationInputPanelOpen, type ApplicationInputEntry } from '../../state/applicationInputStore'
 import { Button } from '../Button'
 import { ApplicationInputItem } from './ApplicationInputItem'
-import { isWaitingNow } from '../../lib/applicationInput'
+import { inputGroup } from '../../lib/applicationInput'
 
 function QueueSection({ title, entries }: { title: string; entries: ApplicationInputEntry[] }) {
   if (!entries.length) return null
@@ -34,8 +34,9 @@ export function ApplicationInputQueue() {
 
   if (requests.isPending) return <p role="status" className="text-sm text-[var(--color-text-muted)]">Loading questions…</p>
   const entries = mergeApplicationInput(requests.data?.items ?? [], outcomes)
-  const waiting = entries.filter(isWaitingNow)
-  const later = entries.filter(e => !isWaitingNow(e))
+  const waiting = entries.filter(e => inputGroup(e) === 'waiting')
+  const later = entries.filter(e => inputGroup(e) === 'later')
+  const ready = entries.filter(e => inputGroup(e) === 'ready')
   return <div className="space-y-6">
     {requests.isError && <div role="alert" className="space-y-2 rounded-lg border border-[var(--color-danger)]/30 p-3 text-sm text-[var(--color-danger)]">
       <p>Could not load your questions. Your drafts are kept.</p>
@@ -49,6 +50,7 @@ export function ApplicationInputQueue() {
     </div>}
     <QueueSection title="Waiting now" entries={waiting} />
     <QueueSection title="Answer later" entries={later} />
+    <QueueSection title="Ready to retry" entries={ready} />
   </div>
 }
 

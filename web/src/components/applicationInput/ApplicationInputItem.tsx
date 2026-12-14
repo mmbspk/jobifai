@@ -147,12 +147,34 @@ export function ApplicationInputItem({ item, outcome, headingLevel = 3 }: { item
     </article>
   }
 
-  if (outcome?.kind === 'saved') {
+  const evidence = item.evidence?.length ? <details className="text-xs text-[var(--color-text-dim)]">
+    <summary className="inline-flex min-h-11 cursor-pointer items-center text-[var(--color-accent)] focus-visible:outline-2 focus-visible:outline-[var(--color-accent)]">Saved information we checked</summary>
+    <ul className="list-disc space-y-1 pl-4">{item.evidence.map((e, i) => <li key={i} className="break-words">{e}</li>)}</ul>
+  </details> : null
+  const skipControls = confirmSkip
+    ? <div className="space-y-2 rounded-lg border border-[var(--color-border)] p-3">
+      <p className="text-sm">Skip {item.jobs.length > 1 ? 'these applications' : 'this application'}? {item.jobs.length > 1 ? 'They are' : 'It is'} recorded as skipped by you and not submitted.</p>
+      <div className="flex flex-col gap-2 sm:flex-row">
+        <Button type="button" size="lg" variant="danger" disabled={busy || !online} loading={skip.isPending} onClick={() => skip.mutate()}>Confirm skip</Button>
+        <Button type="button" size="lg" variant="secondary" disabled={skip.isPending} onClick={() => setConfirmSkip(false)}>Keep it</Button>
+      </div>
+    </div>
+    : null
+  const skipButton = !confirmSkip && <Button type="button" size="lg" variant="ghost" disabled={busy || !online} onClick={() => setConfirmSkip(true)}>Skip this application</Button>
+
+  if (outcome?.kind === 'saved' || item.state === 'answered') {
     return <article className={card} aria-labelledby={id + '-title'}>
-      <Heading id={id + '-title'} className="text-sm font-semibold break-words">{title}</Heading>
-      <p role="status" className="text-sm text-[var(--color-text-muted)]">Answer saved. Retry the application when you are ready.</p>
-      <Button loading={retry.isPending} disabled={busy || !online} onClick={() => retry.mutate()}>Retry application</Button>
-      {retry.isError && <p role="alert" className="text-sm text-[var(--color-danger)]">{errorMessage(retry.error, 'retry this application')}</p>}
+      <JobLinks item={item} />
+      <Heading id={id + '-title'} className="text-base font-semibold break-words text-[var(--color-text)]">{item.question}</Heading>
+      <p role="status" className="text-sm text-[var(--color-text-muted)]">Your answer is saved. Retry the application when you are ready.</p>
+      {evidence}
+      {!online && <p role="status" className="text-sm text-[var(--color-warn)]">You are offline. Actions are available again when you reconnect.</p>}
+      <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap">
+        <Button size="lg" loading={retry.isPending} disabled={busy || !online} onClick={() => retry.mutate()}>Retry application</Button>
+        {skipButton}
+      </div>
+      {skipControls}
+      {failed && <p role="alert" className="text-sm text-[var(--color-danger)]">{errorMessage(failed.error, failed === skip ? 'skip this application' : 'retry this application')}</p>}
       {stale && <Button variant="secondary" onClick={refreshStale}>Refresh question</Button>}
     </article>
   }
@@ -180,6 +202,7 @@ export function ApplicationInputItem({ item, outcome, headingLevel = 3 }: { item
     <JobLinks item={item} />
     <Heading id={id + '-title'} className="text-base font-semibold break-words text-[var(--color-text)]">{item.question}</Heading>
     {item.reason && <p className="text-sm text-[var(--color-text-dim)]">{item.reason}</p>}
+    {evidence}
     {waiting
       ? <p className="text-xs text-[var(--color-text-dim)]">The application is open and waiting for you. If time runs out, it is set aside and you can answer later.</p>
       : expired
@@ -201,15 +224,9 @@ export function ApplicationInputItem({ item, outcome, headingLevel = 3 }: { item
       <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap">
         <Button type="submit" size="lg" disabled={!canSubmit} loading={save.isPending}>{waiting ? 'Answer and continue' : 'Save answer'}</Button>
         {waiting && <Button type="button" size="lg" variant="secondary" disabled={busy || !online} loading={later.isPending} onClick={() => later.mutate()}>Answer later</Button>}
-        {!confirmSkip && <Button type="button" size="lg" variant="ghost" disabled={busy || !online} onClick={() => setConfirmSkip(true)}>Skip this application</Button>}
+        {skipButton}
       </div>
-      {confirmSkip && <div className="space-y-2 rounded-lg border border-[var(--color-border)] p-3">
-        <p className="text-sm">Skip {item.jobs.length > 1 ? 'these applications' : 'this application'}? {item.jobs.length > 1 ? 'They are' : 'It is'} recorded as skipped by you and not submitted.</p>
-        <div className="flex flex-col gap-2 sm:flex-row">
-          <Button type="button" size="lg" variant="danger" disabled={busy || !online} loading={skip.isPending} onClick={() => skip.mutate()}>Confirm skip</Button>
-          <Button type="button" size="lg" variant="secondary" disabled={skip.isPending} onClick={() => setConfirmSkip(false)}>Keep it</Button>
-        </div>
-      </div>}
+      {skipControls}
     </form>
     {failed && <p role="alert" className="text-sm text-[var(--color-danger)]">{errorMessage(failed.error, failed === save ? 'save your answer' : failed === later ? 'set this aside' : failed === skip ? 'skip this application' : 'retry this application')}</p>}
     {stale && <Button variant="secondary" onClick={refreshStale}>Refresh question</Button>}
