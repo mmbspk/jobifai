@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/go-rod/rod"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/user/jobifai/internal/applicationanswers"
@@ -176,9 +177,63 @@ const heldQuestionHTML = `<!DOCTYPE html><html><body>
 </div>
 </body></html>`
 
+const heldLegacyHTML = `<!DOCTYPE html><html><body>
+<div role="dialog" class="jobs-easy-apply-modal" style="padding:16px">
+  <div data-test-form-element="">
+    <label for="licence">Do you hold a current licence?</label>
+    <select id="licence" aria-required="true"><option value="">Select an option</option><option>Yes</option><option>No</option></select>
+  </div>
+  <fieldset data-test-form-builder-radio-button-form-component="true">
+    <legend><span>Are you available to work weekends?</span></legend>
+    <div><input type="radio" id="w-yes" name="weekends" value="Yes" required><label for="w-yes">Yes</label></div>
+    <div><input type="radio" id="w-no" name="weekends" value="No" required><label for="w-no">No</label></div>
+  </fieldset>
+  <div data-test-form-element="">
+    <label for="years">Years in a similar role</label>
+    <input type="text" id="years" required>
+  </div>
+</div>
+</body></html>`
+
+// heldStepCapture reads the step with the scanner of the engine under test,
+// exactly as that engine captures the questions it holds.
+func heldStepCapture(t *testing.T, b *Bot, lazy *lazyDocGen, page *rod.Page, legacy bool) StepSnapshot {
+	t.Helper()
+	if !legacy {
+		fields, _, err := b.scanAdaptiveStep(t.Context(), page)
+		require.NoError(t, err)
+		return captureStepSnapshot(fields, nil, "linkedin", 0, "")
+	}
+	scan, err := b.scanLegacyStep(t.Context(), page, FillFormStepOpts{})
+	require.NoError(t, err)
+	var questions []formField
+	for _, f := range scan.fields {
+		if f.Type == "file" || (f.DocumentKind != "" && f.DocumentKind != "unknown") {
+			continue
+		}
+		questions = append(questions, f)
+	}
+	lazy.inputRescan = func(ctx context.Context) ([]formField, error) {
+		scan, err := b.scanLegacyStep(ctx, page, FillFormStepOpts{})
+		return scan.fields, err
+	}
+	return captureStepSnapshot(questions, nil, "linkedin", 0, "legacy-answers")
+}
+
 // A held application resumes on the same tab after the answer is saved
-// through the review path, and only while its question is unchanged.
+// through the review path, and only while its question is unchanged. Both
+// engines re-check with the scanner that captured the held question.
 func TestHeldApplicationResumesOnItsOwnTab(t *testing.T) {
+	for _, legacy := range []bool{false, true} {
+		name := "adaptive"
+		if legacy {
+			name = "legacy"
+		}
+		t.Run(name, func(t *testing.T) { runHeldResume(t, legacy) })
+	}
+}
+
+func runHeldResume(t *testing.T, legacy bool) {
 	database := openMappingDB(t)
 	_, err := database.Exec("INSERT INTO users(id,email,password_hash) VALUES('candidate','candidate@fixture.test','fixture')")
 	require.NoError(t, err)
@@ -192,18 +247,20 @@ func TestHeldApplicationResumesOnItsOwnTab(t *testing.T) {
 		require.NoError(t, cfg.Get("candidate", "resume_profile", &p))
 		return &p
 	}
+	html := heldQuestionHTML
+	if legacy {
+		html = heldLegacyHTML
+	}
 
 	for _, change := range []bool{false, true} {
-		page := rodTestPage(t, heldQuestionHTML)
+		page := rodTestPage(t, html)
 		b := New(Config{UserID: "candidate", Platform: domain.PlatformLinkedIn, Profile: loader(), ProfileLoader: loader, ApplicationAnswers: answers, InputCoordinator: coord})
 		jobID := "job-same"
 		if change {
 			jobID = "job-changed"
 		}
 		lazy := &lazyDocGen{b: b, ctx: t.Context(), job: linkedInJob{ID: jobID, Title: "Coordinator", Company: "Acme Ltd"}, attemptID: "attempt-" + jobID}
-		fields, _, err := b.scanAdaptiveStep(t.Context(), page)
-		require.NoError(t, err)
-		snap := captureStepSnapshot(fields, nil, "linkedin", 0, "")
+		snap := heldStepCapture(t, b, lazy, page, legacy)
 		snap.EmployerKey = "acme-" + jobID
 		require.NotEmpty(t, snap.Fields)
 		interp := StepInterpretation{Paused: true}
@@ -212,10 +269,10 @@ func TestHeldApplicationResumesOnItsOwnTab(t *testing.T) {
 		}
 		_, err = b.prepareAnswerReviews(t.Context(), lazy, snap, interp, loader())
 		require.NoError(t, err)
-		require.NotEmpty(t, lazy.inputCandidates)
+		require.Len(t, lazy.inputCandidates, len(snap.Fields))
 
 		go func() {
-			var req domain.ApplicationInputRequest
+			pending := map[string]domain.ApplicationInputRequest{}
 			require.Eventually(t, func() bool {
 				items, err := coord.List(context.Background(), "candidate")
 				if err != nil {
@@ -223,17 +280,22 @@ func TestHeldApplicationResumesOnItsOwnTab(t *testing.T) {
 				}
 				for _, item := range items {
 					if item.Live && len(item.Jobs) > 0 && item.Jobs[0].JobID == jobID {
-						req = item
-						return true
+						pending[item.ID] = item
 					}
 				}
-				return false
+				return len(pending) == len(snap.Fields)
 			}, 10*time.Second, 10*time.Millisecond)
 			if change {
 				page.MustEval(`() => { const o = document.createElement('option'); o.textContent = 'Not applicable'; document.querySelector('#licence').appendChild(o) }`)
 			}
-			_, err := coord.Answer(context.Background(), "candidate", req.ID, applicationinput.AnswerRequest{Answer: "Yes", Revision: req.Revision})
-			assert.NoError(t, err)
+			for _, req := range pending {
+				answer := "Yes"
+				if req.Field != nil && len(req.Field.Options) == 0 {
+					answer = "3"
+				}
+				_, err := coord.Answer(context.Background(), "candidate", req.ID, applicationinput.AnswerRequest{Answer: answer, Revision: req.Revision})
+				assert.NoError(t, err)
+			}
 		}()
 		resumed, err := b.awaitCandidateInput(t.Context(), page, lazy, pausedStepError("", 0, interp), nil)
 		if change {
@@ -243,14 +305,16 @@ func TestHeldApplicationResumesOnItsOwnTab(t *testing.T) {
 			continue
 		}
 		require.NoError(t, err)
-		assert.True(t, resumed)
+		assert.True(t, resumed, "the same scanner sees the unchanged held questions")
 		assert.Equal(t, 0, coord.LiveCount("candidate"))
 	}
 	items, err := coord.List(context.Background(), "candidate")
 	require.NoError(t, err)
-	require.Len(t, items, 1, "only the stale application keeps its answered request for a retry")
-	assert.Equal(t, domain.ApplicationInputAnswered, items[0].State)
-	assert.Equal(t, "job-changed", items[0].Jobs[0].JobID)
+	require.NotEmpty(t, items, "the stale application keeps its answered requests for a retry")
+	for _, item := range items {
+		assert.Equal(t, domain.ApplicationInputAnswered, item.State)
+		assert.Equal(t, "job-changed", item.Jobs[0].JobID)
+	}
 }
 
 // The LinkedIn external-ATS branch of AI Apply records a deferral exactly like

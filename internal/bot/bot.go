@@ -88,6 +88,9 @@ type lazyDocGen struct {
 	inputSkipped            bool
 	inputDeferred           bool
 	inputTechnicalHold      bool // the current step also has a technical hold
+	// inputRescan reads the held step with the scanner that captured its
+	// questions; nil uses the adaptive scanner.
+	inputRescan func(context.Context) ([]formField, error)
 }
 
 // get returns the generated resume and cover letter paths, generating them on

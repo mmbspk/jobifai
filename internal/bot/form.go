@@ -2021,9 +2021,18 @@ func (b *Bot) fillFormStep(ctx context.Context, page *rod.Page, lazy *lazyDocGen
 	return filled, hasFields, err
 }
 
-func (b *Bot) fillFormStepOnce(ctx context.Context, page *rod.Page, lazy *lazyDocGen, opts ...FillFormStepOpts) (filled bool, hasFields bool, err error) {
-	fillOpts := mergeFillFormStepOpts(opts)
-	heldPage := page
+// legacyScan is one read of the current step by the legacy scanner.
+type legacyScan struct {
+	fields      []formField
+	pages       []*rod.Page // the top page and its frames, in scan order
+	page        *rod.Page   // the document whose controls were read
+	recoveryErr error       // a scope failure when no document had controls
+}
+
+// scanLegacyStep reads the current step's controls the way the legacy filler
+// does: the top page first, then frames, keeping the first document with
+// controls. A held question is re-checked with this same scanner.
+func (b *Bot) scanLegacyStep(ctx context.Context, page *rod.Page, fillOpts FillFormStepOpts) (legacyScan, error) {
 	// Prefer the document (top page or iframe) that hosts the apply form.
 	// LinkedIn SDUI often mounts Easy Apply in a CDP frame opaque to top-page JS.
 	pages := []*rod.Page{page}
@@ -2035,7 +2044,6 @@ func (b *Bot) fillFormStepOnce(ctx context.Context, page *rod.Page, lazy *lazyDo
 		}
 	}
 
-	var fields []formField
 	var recoveryErr error
 	for _, p := range pages {
 		_, _ = p.Eval(`() => {
@@ -2066,13 +2074,25 @@ func (b *Bot) fillFormStepOnce(ctx context.Context, page *rod.Page, lazy *lazyDo
 				recoveryErr = err
 				continue
 			}
-			return false, true, err
+			return legacyScan{pages: pages}, err
 		}
 		if len(scanned) > 0 {
-			fields = scanned
-			page = p
-			break
+			return legacyScan{fields: scanned, pages: pages, page: p}, nil
 		}
+	}
+	return legacyScan{pages: pages, recoveryErr: recoveryErr}, nil
+}
+
+func (b *Bot) fillFormStepOnce(ctx context.Context, page *rod.Page, lazy *lazyDocGen, opts ...FillFormStepOpts) (filled bool, hasFields bool, err error) {
+	fillOpts := mergeFillFormStepOpts(opts)
+	heldPage := page
+	scan, err := b.scanLegacyStep(ctx, page, fillOpts)
+	if err != nil {
+		return false, true, err
+	}
+	fields, pages, recoveryErr := scan.fields, scan.pages, scan.recoveryErr
+	if scan.page != nil {
+		page = scan.page
 	}
 	if len(fields) == 0 {
 		if recoveryErr != nil {
@@ -2132,7 +2152,13 @@ func (b *Bot) fillFormStepOnce(ctx context.Context, page *rod.Page, lazy *lazyDo
 		}
 	}
 	if err := b.prepareLegacyAnswers(ctx, lazy, fields); err != nil {
+		// Re-check the held question with the scanner that captured it.
+		lazy.inputRescan = func(ctx context.Context) ([]formField, error) {
+			scan, err := b.scanLegacyStep(ctx, heldPage, fillOpts)
+			return scan.fields, err
+		}
 		resumed, waitErr := b.awaitCandidateInput(ctx, heldPage, lazy, err, b.heldPageIdentity(heldPage, lazy))
+		lazy.inputRescan = nil
 		if !resumed {
 			return filled, true, waitErr
 		}

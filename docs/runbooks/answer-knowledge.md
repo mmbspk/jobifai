@@ -334,7 +334,8 @@ contract is in `docs/design/pending-application-input.md`.
   permission is saved as a scoped permission, never as general information
   and never for every employer. The held application then re-checks the
   profile (only answers may have changed), preferences, job identity, that the
-  tab is open and that the question still has the same choices, and
+  tab is open and that the question still has the same choices (read with the
+  same scanner that captured it, legacy or adaptive), and
   re-interprets the step. Anything stale ends as a deferral with the answer
   kept for a retry; nothing is replayed blindly.
 - **Answer without reuse:** it is saved for that question and employer only.

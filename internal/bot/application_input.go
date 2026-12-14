@@ -308,7 +308,13 @@ func (b *Bot) recheckHeldApplication(ctx context.Context, page *rod.Page, lazy *
 	if page == nil {
 		return errors.New("the application tab is no longer available")
 	}
-	fields, _, err := b.scanAdaptiveStep(ctx, page)
+	var fields []formField
+	var err error
+	if lazy.inputRescan != nil {
+		fields, err = lazy.inputRescan(ctx)
+	} else {
+		fields, _, err = b.scanAdaptiveStep(ctx, page)
+	}
 	if err != nil {
 		return fmt.Errorf("the application form could not be read after waiting: %w", err)
 	}
