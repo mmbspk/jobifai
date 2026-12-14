@@ -172,9 +172,22 @@ Meanings hold question wording and interpretation only, never answers.
   - LinkedIn and SEEK Legacy: the rescan before the same step is filled again.
     The message must be on the same control (same element and question) that
     the previous fill plan filled with exactly the planned value.
-  - External ATS (Greenhouse): not reported. That path stops on a step that
-    does not advance and never rescans the form, so it has no fresh scan to
-    read a validation message from.
+  - External ATS (Greenhouse): one read-only rescan when Next was clicked
+    and the same step stayed, or Submit was clicked and no confirmation
+    followed. The rescan does not type, click, navigate or retry, and the
+    application still stops as before. The page must still be the same
+    Greenhouse tenant and job with exactly one visible application form. The
+    message must be on the same control (unique element id and same
+    question) that was filled with exactly the planned value, and that
+    control must be a native text box, text area or single select marked
+    `aria-invalid="true"`. The message must be a unique visible element in
+    the form, linked from the control by `aria-describedby` or
+    `aria-errormessage` and marked as an error (`role="alert"` or an `error`
+    class). "Required" or "blank" messages on a filled field mean the page
+    did not register the fill and never count. Radio and checkbox groups,
+    custom dropdowns, rich text, split dates, embedded (iframe) forms, and
+    errors shown only by position or in a form-level summary are not
+    reported, because the message cannot be tied to one filled answer.
 
 ## Background answering
 
@@ -308,5 +321,7 @@ form; it makes no model call and no extra browser request.
   for a day, month or year box is not released by the recheck. It is also not
   told a date format, so a gap for a date field with an unknown format can be
   released and then asked again by the next application.
-- Form-rejection reporting on the external ATS (Greenhouse) path, which needs
-  a rescan after a step that did not advance.
+- Form-rejection reporting on Greenhouse for radio and checkbox groups,
+  custom dropdowns, rich text, split dates and embedded (iframe) forms, and
+  for errors not linked to their control. The supported markup was checked
+  on local representative pages only, not on live Greenhouse forms.
