@@ -104,6 +104,9 @@ func (h *ApplicationAnswerHandlers) Confirm(w http.ResponseWriter, r *http.Reque
 		answerError(w, err)
 		return
 	}
+	if h.svc.ApplicationInput != nil {
+		h.svc.ApplicationInput.ReviewConfirmed(r.Context(), auth.UserIDFromCtx(r.Context()), chi.URLParam(r, "id"))
+	}
 	writeJSON(w, 200, map[string]any{"value": out.ApplicationDefaults, "revision": out.Revision})
 }
 func (h *ApplicationAnswerHandlers) Dismiss(w http.ResponseWriter, r *http.Request) {

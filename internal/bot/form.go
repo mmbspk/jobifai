@@ -2023,6 +2023,7 @@ func (b *Bot) fillFormStep(ctx context.Context, page *rod.Page, lazy *lazyDocGen
 
 func (b *Bot) fillFormStepOnce(ctx context.Context, page *rod.Page, lazy *lazyDocGen, opts ...FillFormStepOpts) (filled bool, hasFields bool, err error) {
 	fillOpts := mergeFillFormStepOpts(opts)
+	heldPage := page
 	// Prefer the document (top page or iframe) that hosts the apply form.
 	// LinkedIn SDUI often mounts Easy Apply in a CDP frame opaque to top-page JS.
 	pages := []*rod.Page{page}
@@ -2131,7 +2132,13 @@ func (b *Bot) fillFormStepOnce(ctx context.Context, page *rod.Page, lazy *lazyDo
 		}
 	}
 	if err := b.prepareLegacyAnswers(ctx, lazy, fields); err != nil {
-		return filled, true, err
+		resumed, waitErr := b.awaitCandidateInput(ctx, heldPage, lazy, err, b.heldPageIdentity(heldPage, lazy))
+		if !resumed {
+			return filled, true, waitErr
+		}
+		// Nothing on this step was filled; scan and prepare it again with the
+		// saved answer. Waits per attempt are bounded, so this recursion is too.
+		return b.fillFormStepOnce(ctx, heldPage, lazy, opts...)
 	}
 	defer func() { lazy.answerActiveKey = "" }()
 	siteMode := b.policies().ResumeMode == domain.ResumeDocumentModeSiteHosted

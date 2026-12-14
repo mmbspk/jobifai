@@ -81,6 +81,13 @@ type lazyDocGen struct {
 	packRestored            bool
 	packMetaApplied         bool
 	pack                    documents.ApplicationDocumentPack
+	inputCandidates         []inputCandidate // required questions of the current step only the candidate can answer
+	inputAnswered           map[string]bool  // review IDs answered while this attempt was held
+	inputWaits              int
+	inputRequestID          string // first request this attempt was held or deferred for
+	inputSkipped            bool
+	inputDeferred           bool
+	inputTechnicalHold      bool // the current step also has a technical hold
 }
 
 // get returns the generated resume and cover letter paths, generating them on
@@ -226,6 +233,11 @@ type Config struct {
 	// reuse verified form field resolutions across runs. Nil disables caching.
 	AdaptiveMapping    MappingReadWriter
 	ApplicationAnswers ApplicationAnswerRecorder
+	// InputCoordinator holds an application while the candidate answers a
+	// required question. Nil keeps deferring as before.
+	InputCoordinator InputCoordinator
+	// InputSource names the entry point on input requests: ai_apply or bot.
+	InputSource string
 	// Knowledge answers catalogued question meanings from owned facts.
 	// Nil keeps the existing deterministic, mapping and model pipeline.
 	Knowledge AnswerKnowledge
@@ -641,6 +653,7 @@ func (b *Bot) IsPaused() bool {
 // waitIfPaused blocks at a job boundary until resumed, stopped, or ctx cancelled.
 // Deactivates browser billing during the wait and reactivates it on resume.
 func (b *Bot) waitIfPaused(ctx context.Context) {
+	b.waitForInputIntake(ctx)
 	b.pauseMu.Lock()
 	ch := b.pauseCh
 	b.pauseMu.Unlock()
@@ -700,6 +713,11 @@ type ApplyFromURLResult struct {
 	ScoreReason  string
 	JobID        string // set when ScoreWarning=true; use with existing approve/reject endpoints
 	ScoreWarning bool   // true = score below threshold; job saved in pending_review for confirmation
+	// InputRequestID is set when the application waited for, or is deferred
+	// on, a required answer instead of failing.
+	InputRequestID string
+	// InputSkipped is set when the candidate chose to skip the application.
+	InputSkipped bool
 }
 
 // detectPlatformFromURL infers the job platform from the URL host.
@@ -2646,6 +2664,7 @@ func (b *Bot) processApprovedQueue(ctx context.Context, br *rod.Browser, remaini
 	platform := string(b.cfg.Platform)
 	applied := 0
 	for _, j := range jobs {
+		b.waitForInputIntake(ctx)
 		if b.stopped(ctx) || applied >= remaining {
 			return applied
 		}

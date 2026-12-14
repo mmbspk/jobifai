@@ -1,3 +1,5 @@
+import type { ApplicationAnswerField } from './api/settings'
+
 // ── Domain Types (mirrors internal/domain/types.go) ─────────────────
 
 export type Platform = 'linkedin' | 'seek'
@@ -681,4 +683,48 @@ export interface EconomicsOverview {
   total_credits_burned: number
   total_raw_cost_usd_micro: number
   total_loaded_cost_usd_micro: number
+}
+
+// ── Pending application input (mirrors internal/domain/application_input.go) ──
+
+export type ApplicationInputKind = 'missing_information' | 'permission' | 'conflict'
+export type ApplicationInputState = 'waiting' | 'deferred' | 'answered' | 'skipped'
+
+export interface ApplicationInputJob {
+  job_id: string
+  title: string
+  employer: string
+  link?: string
+  source: 'ai_apply' | 'bot'
+}
+
+export interface ApplicationInputRequest {
+  id: string
+  review_id: string
+  kind: ApplicationInputKind
+  state: ApplicationInputState
+  question: string
+  reason: string
+  field?: ApplicationAnswerField
+  country?: string
+  evidence?: string[]
+  jobs: ApplicationInputJob[]
+  live: boolean
+  deadline?: string
+  /** Server-computed when the response was built; only while live. */
+  seconds_left?: number
+  revision: number
+  created_at: string
+  updated_at: string
+}
+
+export interface ApplicationInputSummary {
+  waiting: number
+  deferred: number
+  intake_paused: boolean
+}
+
+export interface ApplicationInputSettings {
+  response_minutes: number
+  max_waiting: number
 }

@@ -25,6 +25,7 @@ const keyApplyEngineConfig = "apply_engine_config"
 // Keep mapping lookup available even when the model is disabled.
 func (m *Manager) configureApplyEngine(cfg *Config, client *llm.Client) {
 	cfg.ApplicationAnswers = m.applicationAnswers
+	cfg.InputCoordinator = m.applicationInput
 	cfg.Profile = m.enrichConfirmedProfile(cfg.UserID, cfg.Profile)
 	originalLoader := cfg.ProfileLoader
 	if originalLoader != nil {
@@ -61,6 +62,12 @@ func (m *Manager) configureApplyEngine(cfg *Config, client *llm.Client) {
 // applyAttempt is the only engine dispatch used by batch, queue and direct apply.
 // The pinned attempt selects the executor; a rollback never switches executors.
 func (b *Bot) applyAttempt(ctx context.Context, page *rod.Page, lazy *lazyDocGen, ac *AttemptContext) error {
+	err := b.runApplyAttempt(ctx, page, lazy, ac)
+	b.recordDeferredInput(ctx, lazy, err)
+	return err
+}
+
+func (b *Bot) runApplyAttempt(ctx context.Context, page *rod.Page, lazy *lazyDocGen, ac *AttemptContext) error {
 	ctx = recovery.WithBudget(ctx, 60, 80)
 	if b.cfg.Platform == domain.PlatformLinkedIn && page != nil {
 		if err := clearLinkedInApplyScope(ctx, page); err != nil {

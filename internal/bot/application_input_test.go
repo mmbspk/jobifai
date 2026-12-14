@@ -1,0 +1,254 @@
+package bot
+
+import (
+	"context"
+	"errors"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"github.com/user/jobifai/internal/applicationanswers"
+	"github.com/user/jobifai/internal/applicationinput"
+	"github.com/user/jobifai/internal/config"
+	"github.com/user/jobifai/internal/domain"
+)
+
+type fakeInputCoordinator struct {
+	calls   []applicationinput.WaitRequest
+	result  applicationinput.WaitResult
+	resumed [][]string
+	paused  bool
+}
+
+func (f *fakeInputCoordinator) Await(_ context.Context, req applicationinput.WaitRequest) (applicationinput.WaitResult, error) {
+	f.calls = append(f.calls, req)
+	return f.result, nil
+}
+func (f *fakeInputCoordinator) Resumed(_ context.Context, _, _ string, ids []string) error {
+	f.resumed = append(f.resumed, ids)
+	return nil
+}
+func (f *fakeInputCoordinator) AwaitIntake(context.Context, string) error { return nil }
+func (f *fakeInputCoordinator) IntakePaused(string) bool                  { return f.paused }
+
+func inputFixture(t *testing.T, coord InputCoordinator) (*Bot, *lazyDocGen, StepSnapshot, StepInterpretation) {
+	t.Helper()
+	b := New(Config{UserID: "candidate", Platform: domain.PlatformLinkedIn, Profile: basicProfile(), ApplicationAnswers: &answerRecorderStub{}, InputCoordinator: coord})
+	lazy := &lazyDocGen{b: b, ctx: t.Context(), job: linkedInJob{ID: "job-1", Title: "Coordinator", Company: "Acme Ltd", URL: "https://www.linkedin.com/jobs/view/1/"}, attemptID: "attempt-1"}
+	snap := makeSnap(
+		SnapField{Ref: "f0", Type: SnapTypeRadio, Label: "Do you hold a current licence?", Options: []string{"Yes", "No"}, Required: true},
+		SnapField{Ref: "f1", Type: SnapTypeText, Label: "Years using spreadsheets"},
+	)
+	snap.EmployerKey = "acme"
+	interp := StepInterpretation{Paused: true, Fields: []FieldResolution{
+		{Ref: "f0", Source: SourceReview, Action: ActionSkip, Pending: true, Reason: PendingMissingProfile},
+		{Ref: "f1", Source: SourceReview, Action: ActionSkip, Reason: PendingOptional, optionalGap: true},
+	}}
+	return b, lazy, snap, interp
+}
+
+func TestPrepareAnswerReviewsCollectsOnlyRequiredCandidateQuestions(t *testing.T) {
+	b, lazy, snap, interp := inputFixture(t, &fakeInputCoordinator{})
+	_, err := b.prepareAnswerReviews(t.Context(), lazy, snap, interp, basicProfile())
+	require.NoError(t, err)
+	require.Len(t, lazy.inputCandidates, 1, "an optional question never becomes a request")
+	c := lazy.inputCandidates[0]
+	assert.Equal(t, "review", c.reviewID)
+	assert.Equal(t, domain.ApplicationInputMissingInformation, c.item.Kind)
+	assert.Equal(t, []string{"Yes", "No"}, c.item.Field.Options)
+	assert.NotContains(t, c.item.Reason, "—")
+	assert.False(t, lazy.inputTechnicalHold)
+
+	interp.Fields = append(interp.Fields, FieldResolution{Ref: "f1", Source: SourceReview, Action: ActionSkip, Pending: true, Reason: PendingInvalidOption})
+	_, err = b.prepareAnswerReviews(t.Context(), lazy, snap, interp, basicProfile())
+	require.NoError(t, err)
+	assert.True(t, lazy.inputTechnicalHold)
+}
+
+func TestAwaitCandidateInputNeverAsksForTechnicalProblems(t *testing.T) {
+	coord := &fakeInputCoordinator{}
+	b, lazy, snap, interp := inputFixture(t, coord)
+	technical := errors.New("adaptive: scan step 1: read current form controls")
+	resumed, err := b.awaitCandidateInput(t.Context(), nil, lazy, technical, nil)
+	assert.False(t, resumed)
+	assert.Equal(t, technical, err)
+
+	_, err = b.prepareAnswerReviews(t.Context(), lazy, snap, interp, basicProfile())
+	require.NoError(t, err)
+	// The generic deferral sentinel without a candidate pause is not a question.
+	resumed, err = b.awaitCandidateInput(t.Context(), nil, lazy, errAdaptiveQuestionReview, nil)
+	assert.False(t, resumed)
+	assert.ErrorIs(t, err, errAdaptiveQuestionReview)
+	lazy.inputTechnicalHold = true
+	_, _ = b.awaitCandidateInput(t.Context(), nil, lazy, pausedStepError("", 0, interp), nil)
+	assert.Empty(t, coord.calls)
+}
+
+func TestAwaitCandidateInputSkipAndDeferral(t *testing.T) {
+	coord := &fakeInputCoordinator{result: applicationinput.WaitResult{Outcome: applicationinput.Skipped, RequestIDs: []string{"req-1"}}}
+	b, lazy, snap, interp := inputFixture(t, coord)
+	_, err := b.prepareAnswerReviews(t.Context(), lazy, snap, interp, basicProfile())
+	require.NoError(t, err)
+	paused := pausedStepError("", 0, interp)
+	resumed, err := b.awaitCandidateInput(t.Context(), nil, lazy, paused, nil)
+	assert.False(t, resumed)
+	assert.ErrorIs(t, err, errCandidateSkipped)
+	assert.Equal(t, OutcomeSkipped, classifyApplyOutcome(err))
+	require.Len(t, coord.calls, 1)
+	call := coord.calls[0]
+	assert.False(t, call.Live, "without a page the application cannot be held")
+	assert.Equal(t, "job-1", call.Job.JobID)
+	assert.Equal(t, "Acme Ltd", call.Job.Employer)
+	assert.Equal(t, domain.ApplicationInputSourceBot, call.Job.Source)
+	assert.Equal(t, "req-1", lazy.inputRequestID)
+
+	coord.result.Outcome = applicationinput.Deferred
+	resumed, err = b.awaitCandidateInput(t.Context(), nil, lazy, paused, nil)
+	assert.False(t, resumed)
+	assert.Equal(t, paused, err)
+	assert.True(t, isCandidateDeferral(err))
+	assert.Equal(t, OutcomeBlocked, classifyApplyOutcome(err))
+}
+
+func TestStaleStateAfterAnswerIsARetryableDeferral(t *testing.T) {
+	coord := &fakeInputCoordinator{result: applicationinput.WaitResult{Outcome: applicationinput.Resume, RequestIDs: []string{"req-1"}}}
+	b, lazy, snap, interp := inputFixture(t, coord)
+	_, err := b.prepareAnswerReviews(t.Context(), lazy, snap, interp, basicProfile())
+	require.NoError(t, err)
+	// The tab is gone: never replay blindly.
+	resumed, err := b.awaitCandidateInput(t.Context(), nil, lazy, pausedStepError("", 0, interp), nil)
+	assert.False(t, resumed)
+	assert.True(t, isCandidateDeferral(err))
+	assert.Contains(t, err.Error(), "saved for a retry")
+	assert.Empty(t, coord.resumed)
+	// The same question blocking again in this attempt is not held live again.
+	_, err = b.prepareAnswerReviews(t.Context(), lazy, snap, interp, basicProfile())
+	require.NoError(t, err)
+	_, _ = b.awaitCandidateInput(t.Context(), nil, lazy, pausedStepError("", 0, interp), nil)
+	assert.False(t, coord.calls[len(coord.calls)-1].Live)
+}
+
+func TestRecordDeferredInputForUnheldCandidateDeferral(t *testing.T) {
+	coord := &fakeInputCoordinator{result: applicationinput.WaitResult{Outcome: applicationinput.Deferred, RequestIDs: []string{"req-9"}}}
+	b, lazy, snap, interp := inputFixture(t, coord)
+	_, err := b.prepareAnswerReviews(t.Context(), lazy, snap, interp, basicProfile())
+	require.NoError(t, err)
+	b.recordDeferredInput(t.Context(), lazy, errors.New("adaptive: unrelated failure"))
+	assert.Empty(t, coord.calls, "technical failures never create requests")
+	b.recordDeferredInput(t.Context(), lazy, pausedStepError("legacy ", 0, interp))
+	require.Len(t, coord.calls, 1)
+	assert.False(t, coord.calls[0].Live)
+	assert.Equal(t, "req-9", lazy.inputRequestID)
+	b.recordDeferredInput(t.Context(), lazy, pausedStepError("legacy ", 0, interp))
+	assert.Len(t, coord.calls, 1, "recorded once")
+}
+
+func TestAnswersOnlyChanged(t *testing.T) {
+	before := basicProfile()
+	before.ApplicationDefaults.CustomAnswers = []domain.ApplicationAnswer{{Question: "Old?", Answer: "Yes"}}
+	after := basicProfile()
+	after.ApplicationDefaults.CustomAnswers = []domain.ApplicationAnswer{{Question: "Old?", Answer: "Yes"}, {Question: "Licence?", Answer: "No"}}
+	assert.True(t, answersOnlyChanged(before, after, map[string]bool{"Licence?": true}))
+	changed := basicProfile()
+	changed.ApplicationDefaults.CustomAnswers = after.ApplicationDefaults.CustomAnswers
+	changed.PersonalInformation.City = "Elsewhere"
+	assert.False(t, answersOnlyChanged(before, changed, nil), "other profile edits make the held application stale")
+	edited := basicProfile()
+	edited.ApplicationDefaults.CustomAnswers = []domain.ApplicationAnswer{{Question: "Old?", Answer: "No"}}
+	assert.False(t, answersOnlyChanged(before, edited, nil), "an answer already used may not change")
+}
+
+func TestIntakePauseWaitsAtJobBoundary(t *testing.T) {
+	coord := &fakeInputCoordinator{paused: true}
+	b := New(Config{UserID: "candidate", InputCoordinator: coord})
+	b.waitForInputIntake(t.Context())
+	coord.paused = false
+	b.waitForInputIntake(t.Context())
+}
+
+const heldQuestionHTML = `<!DOCTYPE html><html><body>
+<div role="dialog" class="jobs-easy-apply-modal" style="padding:16px">
+  <div data-test-form-element="">
+    <label for="licence">Do you hold a current licence?</label>
+    <select id="licence" aria-required="true"><option value="">Select an option</option><option>Yes</option><option>No</option></select>
+  </div>
+</div>
+</body></html>`
+
+// A held application resumes on the same tab after the answer is saved
+// through the review path, and only while its question is unchanged.
+func TestHeldApplicationResumesOnItsOwnTab(t *testing.T) {
+	database := openMappingDB(t)
+	_, err := database.Exec("INSERT INTO users(id,email,password_hash) VALUES('candidate','candidate@fixture.test','fixture')")
+	require.NoError(t, err)
+	cfg := config.NewStore(database)
+	require.NoError(t, cfg.Set("candidate", "resume_profile", basicProfile()))
+	answers := applicationanswers.NewService(database, cfg)
+	answers.Knowledge = nil
+	coord := applicationinput.NewCoordinator(&applicationinput.Store{DB: database}, answers, cfg)
+	loader := func() *domain.ResumeProfile {
+		var p domain.ResumeProfile
+		require.NoError(t, cfg.Get("candidate", "resume_profile", &p))
+		return &p
+	}
+
+	for _, change := range []bool{false, true} {
+		page := rodTestPage(t, heldQuestionHTML)
+		b := New(Config{UserID: "candidate", Platform: domain.PlatformLinkedIn, Profile: loader(), ProfileLoader: loader, ApplicationAnswers: answers, InputCoordinator: coord})
+		jobID := "job-same"
+		if change {
+			jobID = "job-changed"
+		}
+		lazy := &lazyDocGen{b: b, ctx: t.Context(), job: linkedInJob{ID: jobID, Title: "Coordinator", Company: "Acme Ltd"}, attemptID: "attempt-" + jobID}
+		fields, _, err := b.scanAdaptiveStep(t.Context(), page)
+		require.NoError(t, err)
+		snap := captureStepSnapshot(fields, nil, "linkedin", 0, "")
+		snap.EmployerKey = "acme-" + jobID
+		require.NotEmpty(t, snap.Fields)
+		interp := StepInterpretation{Paused: true}
+		for _, f := range snap.Fields {
+			interp.Fields = append(interp.Fields, FieldResolution{Ref: f.Ref, Source: SourceReview, Action: ActionSkip, Pending: true, Reason: PendingMissingProfile})
+		}
+		_, err = b.prepareAnswerReviews(t.Context(), lazy, snap, interp, loader())
+		require.NoError(t, err)
+		require.NotEmpty(t, lazy.inputCandidates)
+
+		go func() {
+			var req domain.ApplicationInputRequest
+			require.Eventually(t, func() bool {
+				items, err := coord.List(context.Background(), "candidate")
+				if err != nil {
+					return false
+				}
+				for _, item := range items {
+					if item.Live && len(item.Jobs) > 0 && item.Jobs[0].JobID == jobID {
+						req = item
+						return true
+					}
+				}
+				return false
+			}, 10*time.Second, 10*time.Millisecond)
+			if change {
+				page.MustEval(`() => { const o = document.createElement('option'); o.textContent = 'Not applicable'; document.querySelector('#licence').appendChild(o) }`)
+			}
+			_, err := coord.Answer(context.Background(), "candidate", req.ID, applicationinput.AnswerRequest{Answer: "Yes", Revision: req.Revision})
+			assert.NoError(t, err)
+		}()
+		resumed, err := b.awaitCandidateInput(t.Context(), page, lazy, pausedStepError("", 0, interp), nil)
+		if change {
+			assert.False(t, resumed)
+			assert.True(t, isCandidateDeferral(err))
+			assert.Contains(t, err.Error(), "changed while waiting")
+			continue
+		}
+		require.NoError(t, err)
+		assert.True(t, resumed)
+		assert.Equal(t, 0, coord.LiveCount("candidate"))
+	}
+	items, err := coord.List(context.Background(), "candidate")
+	require.NoError(t, err)
+	require.Len(t, items, 1, "only the stale application keeps its answered request for a retry")
+	assert.Equal(t, domain.ApplicationInputAnswered, items[0].State)
+	assert.Equal(t, "job-changed", items[0].Jobs[0].JobID)
+}

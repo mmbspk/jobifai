@@ -415,7 +415,14 @@ func (b *Bot) greenhouseApply(ctx context.Context, page *rod.Page, lazy *lazyDoc
 			if _, err := b.prepareAnswerReviews(ctx, lazy, snap, interp, profile); err != nil {
 				return err
 			}
-			return pausedStepError("", stepIdx, interp)
+			resumed, waitErr := b.awaitCandidateInput(ctx, page, lazy, pausedStepError("", stepIdx, interp), se.BeforeSideEffect)
+			if !resumed {
+				return waitErr
+			}
+			// The loop rescans the same step and re-interprets it with current facts.
+			profile = b.currentProfile()
+			stepIdx--
+			continue
 		}
 
 		recordAdaptiveProposals(ctx, b.cfg.AdaptiveMapping, snap, interp)

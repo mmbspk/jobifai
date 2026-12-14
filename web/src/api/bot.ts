@@ -2,8 +2,10 @@ import { apiGet, apiPost, apiPut, type ApiRequestOpts } from './client'
 import type { BotStatus, BotRunLogs, PendingReview, TargetRole } from '../types'
 
 export interface ApplyURLResponse {
-  status: 'applied' | 'score_warning' | 'already_applied' | 'not_easy_apply'
+  status: 'applied' | 'score_warning' | 'already_applied' | 'not_easy_apply' | 'awaiting_input' | 'input_deferred' | 'skipped'
   message?: string
+  /** Set while the application waits for an answer, or after it was deferred or skipped on one. */
+  input_request_id?: string
   score?: number
   reasoning?: string
   job_id?: string
@@ -19,6 +21,8 @@ export interface ApplyTask {
   force: boolean
   state: 'running' | 'succeeded' | 'failed' | 'cancelled' | 'interrupted'
   response?: ApplyURLResponse
+  /** Same as response.input_request_id; present while waiting and after a deferral. */
+  input_request_id?: string
   error?: string
   started_at: string
   finished_at?: string

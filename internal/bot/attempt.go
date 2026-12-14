@@ -206,6 +206,8 @@ func classifyApplyOutcome(err error) AttemptOutcome {
 		return OutcomeTimedOut
 	case isCandidateDeferral(err), isAnswerFormatHold(err):
 		return OutcomeBlocked
+	case errors.Is(err, errCandidateSkipped):
+		return OutcomeSkipped
 	default:
 		return OutcomeFailed
 	}
@@ -225,6 +227,9 @@ func finishAttempt(db *sql.DB, ac *AttemptContext, outcome AttemptOutcome, stage
 	}
 	if outcome == OutcomeBlocked && stage == "apply" && reasonCode == "apply_error" && strings.Contains(reasonText, errAnswerFormatHold.Error()) {
 		reasonCode = "answer_format"
+	}
+	if outcome == OutcomeSkipped && strings.Contains(reasonText, errCandidateSkipped.Error()) {
+		reasonCode = "candidate_skipped"
 	}
 	elapsedMS := time.Since(ac.StartedAt).Milliseconds()
 

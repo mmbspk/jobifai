@@ -86,6 +86,7 @@ type Manager struct {
 	runLogSink         *RunLogSink                                  // optional; persists dashboard-visible log lines
 	activePrepares     sync.Map                                     // userID+jobID -> prepID; in-process prepare exclusivity
 	applicationAnswers ApplicationAnswerRecorder
+	applicationInput   InputCoordinator
 	backgroundNightly  atomic.Bool
 	backgroundWG       sync.WaitGroup
 }
@@ -1467,11 +1468,21 @@ func (m *Manager) ApplyFromURL(ctx context.Context, userID, jobURL, market strin
 		}
 	}
 
+	// While the user's waiting applications are at the ceiling, a new
+	// application is not started; it begins once a slot frees.
+	if m.applicationInput != nil {
+		if err := m.applicationInput.AwaitIntake(ctx, userID); err != nil {
+			finishAttempt(m.db, ac, classifyApplyOutcome(err), "intake", "input_intake_paused", err.Error())
+			return ApplyFromURLResult{}, err
+		}
+	}
+
 	b, gs, err := m.setupBot(userID, platform, market)
 	if err != nil {
 		finishAttempt(m.db, ac, OutcomeFailed, "setup", "bot_setup_failed", err.Error())
 		return ApplyFromURLResult{}, err
 	}
+	b.cfg.InputSource = domain.ApplicationInputSourceAIApply
 
 	// Wire the run log sink. acquireRun atomically reserves or inherits the active run
 	// registration, preventing a concurrent Start from wiping this operation's logs.
@@ -1814,10 +1825,11 @@ func (m *Manager) ApplyFromURL(ctx context.Context, userID, jobURL, market strin
 				defer func() { _ = br.Close() }()
 			}
 			atsErr := b.externalATSApply(ctx, jobPage, lazy, ac, externalDest)
+			b.recordDeferredInput(ctx, lazy, atsErr)
 			if atsErr != nil && !errors.Is(atsErr, errAlreadyApplied) {
 				log.Error().Err(atsErr).Str("job_id", jobID).Str("dest", externalDest).Msg("ai apply: external ATS failed")
 				finishAttempt(m.db, ac, classifyApplyOutcome(atsErr), "apply", "external_ats_error", atsErr.Error())
-				return ApplyFromURLResult{Company: company, Role: role, Score: score, ScoreReason: scoreReason, JobID: jobID}, atsErr
+				return ApplyFromURLResult{Company: company, Role: role, Score: score, ScoreReason: scoreReason, JobID: jobID, InputRequestID: lazy.inputRequestID, InputSkipped: lazy.inputSkipped}, atsErr
 			}
 			outcome := OutcomeSubmittedConfirmed
 			if errors.Is(atsErr, errAlreadyApplied) {
@@ -1859,6 +1871,21 @@ func (m *Manager) ApplyFromURL(ctx context.Context, userID, jobURL, market strin
 		return ApplyFromURLResult{}, ksErr
 	}
 	applyErr = b.applyAttempt(ctx, jobPage, lazy, ac)
+
+	if applyErr != nil && !errors.Is(applyErr, errAlreadyApplied) && lazy.inputRequestID != "" && (lazy.inputSkipped || isCandidateDeferral(applyErr)) {
+		// Waiting for an answer is not a failed application: the job is
+		// listed with questions to answer, not in Cannot Apply.
+		fullReason := applyLabel + ": " + applyErr.Error()
+		if _, err := m.db.ExecContext(context.WithoutCancel(ctx),
+			`INSERT OR IGNORE INTO jobs_skipped(id,user_id,platform,company,role,location,link,skip_reason,suitability_score,suitability_reasoning,viewed_at)
+			 VALUES(?,?,?,?,?,?,?,?,?,?,datetime('now'))`,
+			jobID, userID, string(platform), company, role, location, jobURL, fullReason, score, scoreReason,
+		); err != nil {
+			log.Error().Err(err).Str("user_id", userID).Str("job_id", jobID).Msg("ai apply: record deferred application failed")
+		}
+		finishAttempt(m.db, ac, classifyApplyOutcome(applyErr), "apply", "apply_error", applyErr.Error())
+		return ApplyFromURLResult{Company: company, Role: role, Score: score, ScoreReason: scoreReason, JobID: jobID, InputRequestID: lazy.inputRequestID, InputSkipped: lazy.inputSkipped}, applyErr
+	}
 
 	if applyErr != nil && !errors.Is(applyErr, errAlreadyApplied) {
 		if linkedInNeedsReview(applyErr) {

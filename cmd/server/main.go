@@ -16,6 +16,7 @@ import (
 	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
 	"github.com/user/jobifai/internal/applicationanswers"
+	"github.com/user/jobifai/internal/applicationinput"
 	"github.com/user/jobifai/internal/auth"
 	"github.com/user/jobifai/internal/billing"
 	"github.com/user/jobifai/internal/bot"
@@ -205,6 +206,18 @@ func main() {
 	answerSvc.BackgroundContext = shutdownCtx
 	answerSvc.ConfirmMapping = bot.ConfirmFormMappingTx
 	botMgr.SetApplicationAnswers(answerSvc)
+	// One coordinator holds applications waiting for a required answer, for
+	// AI Apply and the Automation Bot. No tab survives a restart, so live
+	// waits left by the previous process become deferred requests.
+	inputStore := &applicationinput.Store{DB: database}
+	if n, err := inputStore.ReleaseAllLive(shutdownCtx); err != nil {
+		log.Error().Err(err).Msg("application input: could not release live waits from the previous run")
+	} else if n > 0 {
+		log.Info().Int64("released", n).Msg("application input: live waits from the previous run are now deferred")
+	}
+	inputCoord := applicationinput.NewCoordinator(inputStore, answerSvc, cfgStore)
+	inputCoord.Capacity = bot.BrowserWorkersPerUser
+	botMgr.SetApplicationInput(inputCoord)
 	// After a profile save's free recheck, answer remaining saved questions in
 	// the background on the user's own credits, within the daily cap.
 	answerSvc.AfterRecheck = func(userID string) {
@@ -313,6 +326,7 @@ func main() {
 		FetchVerifiedJobPage: botMgr.FetchJobPage,
 		ReadJobPage:          botMgr.ReadJobPage,
 		ApplicationAnswers:   answerSvc,
+		ApplicationInput:     inputCoord,
 		MarketLoader: func(path, yamlFile string) (*domain.ResumeMarket, error) {
 			m, err := resume.LoadMarket(path)
 			if err != nil {

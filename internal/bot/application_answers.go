@@ -90,6 +90,13 @@ func answerReviewReason(r FieldResolution) string {
 // this execution; the recorder deduplicates retries and preserves all proposals.
 func (b *Bot) prepareAnswerReviews(ctx context.Context, lazy *lazyDocGen, snap StepSnapshot, interp StepInterpretation, profile *domain.ResumeProfile) (map[string]string, error) {
 	b.recordAnswerOutcomes(ctx, lazy, snap, interp)
+	if lazy != nil {
+		lazy.inputCandidates = nil
+		lazy.inputTechnicalHold = false
+		for _, r := range interp.Fields {
+			lazy.inputTechnicalHold = lazy.inputTechnicalHold || technicalHoldPending(r)
+		}
+	}
 	ids := map[string]string{}
 	if err := b.guardWorkPreferenceResolutions(lazy, snap, interp, profile); err != nil {
 		return nil, err
@@ -187,7 +194,8 @@ func (b *Bot) prepareAnswerReviews(ctx context.Context, lazy *lazyDocGen, snap S
 				encounter.MappingID = ""
 			}
 		}
-		if _, err := b.cfg.ApplicationAnswers.RecordEncounter(ctx, b.cfg.UserID, encounter); err != nil {
+		reviewID, err := b.cfg.ApplicationAnswers.RecordEncounter(ctx, b.cfg.UserID, encounter)
+		if err != nil {
 			if r.optionalGap && !candidatePending(r) {
 				// Saving a blank optional question is a learning aid; it cannot
 				// stop an application whose required answers are resolved.
@@ -196,6 +204,7 @@ func (b *Bot) prepareAnswerReviews(ctx context.Context, lazy *lazyDocGen, snap S
 			}
 			return nil, recovery.Fail(recovery.PersistenceFailed, fmt.Errorf("persist answer review: %w", err))
 		}
+		lazy.noteInputCandidate(reviewID, f, r, encounter, snap)
 		if provisional || factUse || confirmedUse {
 			ids[r.Ref] = encounter.ID
 		}

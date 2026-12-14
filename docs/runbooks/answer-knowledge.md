@@ -310,6 +310,50 @@ another control, so the fact answer is not used. Controls with no ARIA name or
 role are not affected. The check reads attributes already captured with the
 form; it makes no model call and no extra browser request.
 
+## Answering while an application waits
+
+When a required question only the candidate can answer (missing information,
+a permission or declaration, or conflicting saved information) blocks an
+application, the application waits instead of failing. AI Apply and the
+Automation Bot use the same coordinator (`internal/applicationinput`); the
+contract is in `docs/design/pending-application-input.md`.
+
+- **Saved first:** the request is stored (`application_input_requests` and
+  `application_input_jobs`, migration 078) and linked to the existing answer
+  review before it is shown. The review stays the only authority for the
+  answer. Equivalent questions (one review group, so the same employer,
+  country and choices) link more applications to one request; permissions for
+  different employers stay separate.
+- **Holding the tab:** the application keeps its own tab at the blocked step
+  for the response window (default 3 minutes, 2 to 5 in
+  `application_input_settings` per user). Nothing on the page is changed and
+  no model is called while waiting. Browser time is not billed and the AI
+  Apply working time limit is paused.
+- **Answer:** saved through the review confirmation path in the same
+  transaction as the request (revision checked, original choices only). A
+  permission is saved as a scoped permission, never as general information
+  and never for every employer. The held application then re-checks the
+  profile (only answers may have changed), preferences, job identity, that the
+  tab is open and that the question still has the same choices, and
+  re-interprets the step. Anything stale ends as a deferral with the answer
+  kept for a retry; nothing is replayed blindly.
+- **Answer later, timeout, stop, logout, restart:** the tab is released and the
+  request stays deferred. The job is listed with questions to answer, not in
+  Cannot Apply, and is not retried in the same run. A restart turns live waits
+  into deferrals at startup.
+- **Skip:** the application is released as skipped by the candidate and is
+  listed with skipped jobs.
+- **Retry:** an answered request queues its jobs through the normal evaluation
+  and apply queue.
+- **Ceiling:** at most 3 live waiting applications per user (`max_waiting`,
+  1 to 5), further bounded by browser workers (`bot.BrowserWorkersPerUser`:
+  one bot run and one AI Apply). At the ceiling, new applications are not
+  started (intake paused) and start again when a slot frees.
+- **Submission policy is unchanged:** answering never approves an application
+  or enables automatic submission.
+- **Privacy:** logs carry request and job IDs and release reasons, never the
+  question's answer.
+
 ## Not included yet
 
 - Option sets other than Yes/No, durations and salary bands.
@@ -325,3 +369,8 @@ form; it makes no model call and no extra browser request.
   custom dropdowns, rich text, split dates and embedded (iframe) forms, and
   for errors not linked to their control. The supported markup was checked
   on local representative pages only, not on live Greenhouse forms.
+- Waiting applications: questions found only after filling (an employer
+  rejecting an answer after bounded correction) and on legacy repair paths
+  are saved as deferred requests, not held live. One bot run has one browser
+  worker, so while its application waits, the run's other browser work waits
+  too.
