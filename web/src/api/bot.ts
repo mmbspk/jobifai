@@ -11,6 +11,7 @@ export interface ApplyURLResponse {
   job_id?: string
   company?: string
   role?: string
+  input_request_id?: string
 }
 
 export interface ApplyTask {
@@ -24,6 +25,7 @@ export interface ApplyTask {
   /** Same as response.input_request_id; present while waiting and after a deferral. */
   input_request_id?: string
   error?: string
+  input_request_id?: string
   started_at: string
   finished_at?: string
 }

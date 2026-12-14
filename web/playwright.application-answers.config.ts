@@ -2,7 +2,7 @@ import { defineConfig, devices } from '@playwright/test'
 
 export default defineConfig({
   testDir: './e2e',
-  testMatch: ['application-answers.spec.ts', 'application-answers-import.spec.ts'],
+  testMatch: ['application-answers.spec.ts', 'application-answers-import.spec.ts', 'application-input.spec.ts'],
   timeout: 30_000,
   workers: 1,
   reporter: 'list',

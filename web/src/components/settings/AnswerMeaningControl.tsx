@@ -4,13 +4,13 @@ import type { AnswerMeaningConfirmation } from '../../api/settings'
 const methods = [['identity_document', 'Government-issued ID'], ['facial_biometrics', 'Facial or biometric verification'], ['background_check', 'Background checks'], ['reference_check', 'Reference checks']]
 const inputClass = 'w-full rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] p-2 text-sm'
 
-export function AnswerMeaningControl({ value, onChange, employer, country }: { value: AnswerMeaningConfirmation; onChange: (v: AnswerMeaningConfirmation) => void; employer?: string; country?: string }) {
+export function AnswerMeaningControl({ value, onChange, employer, country, allowEquivalent = true }: { value: AnswerMeaningConfirmation; onChange: (v: AnswerMeaningConfirmation) => void; employer?: string; country?: string; allowEquivalent?: boolean }) {
   const id = useId()
   const change = (patch: Partial<typeof value.meaning>) => onChange({ ...value, meaning: { ...value.meaning, ...patch } })
   return <fieldset className="space-y-3 rounded-lg border border-[var(--color-border)] p-3">
     <legend className="px-1 text-sm font-medium">Information to remember</legend>
     <label className="block space-y-1 text-sm" htmlFor={id + '-statement'}><span>What this answer means</span><textarea id={id + '-statement'} className={inputClass} required maxLength={2000} value={value.meaning.statement} onChange={e => change({ statement: e.target.value })} /></label>
-    <label className="block space-y-1 text-sm" htmlFor={id + '-scope'}><span>Where to reuse it</span><select id={id + '-scope'} className={inputClass} value={value.scope} onChange={e => onChange({ ...value, scope: e.target.value as typeof value.scope })}><option value="question">This question in this application</option><option value="employer" disabled={!employer}>Equivalent questions from {employer || 'this employer'}</option><option value="equivalent">Equivalent questions across applications</option></select></label>
+    <label className="block space-y-1 text-sm" htmlFor={id + '-scope'}><span>Where to reuse it</span><select id={id + '-scope'} className={inputClass} value={value.scope} onChange={e => onChange({ ...value, scope: e.target.value as typeof value.scope })}><option value="question">This question in this application</option><option value="employer" disabled={!employer}>Equivalent questions from {employer || 'this employer'}</option><option value="equivalent" disabled={!allowEquivalent}>Equivalent questions across applications</option></select></label>
     {country && <p className="text-xs text-[var(--color-text-dim)]">Country: {country}</p>}
     <label className="block space-y-1 text-sm" htmlFor={id + '-kind'}><span>Information type</span><select id={id + '-kind'} className={inputClass} value={value.meaning.kind} onChange={e => change({ kind: e.target.value as typeof value.meaning.kind, decision: undefined, methods: undefined })}><option value="fact">Fact or preference</option><option value="verification_consent">Permission for hiring verification</option></select></label>
     {value.meaning.kind === 'verification_consent' && <>

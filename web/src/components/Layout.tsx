@@ -13,6 +13,8 @@ import { useManualReview } from '../hooks/useManualReview'
 import { useAuth } from '../contexts/AuthContext'
 import { useQuota } from '../hooks/useQuota'
 import { featureToneForPath } from '../lib/featureTheme'
+import { ApplicationInputHeaderButton } from './applicationInput/ApplicationInputBanner'
+import { ApplicationInputPanel } from './applicationInput/ApplicationInputPanel'
 
 export function Layout({ children }: { readonly children?: ReactNode }) {
   const { user } = useAuth()
@@ -40,6 +42,7 @@ export function Layout({ children }: { readonly children?: ReactNode }) {
       <header className="app-topbar">
         <Link to="/" aria-label="Jobifai home"><JobifaiLogo markSize={25} className="text-xl" /></Link>
         <div className="app-topbar-actions">
+          <ApplicationInputHeaderButton />
           <Link to="/settings/plan" className="app-credits" aria-label="Plan & credits">
             {quota ? <><strong>{unlimited ? 'Unlimited' : quota.remaining_credits.toLocaleString()}</strong> credits</> : 'Plan & credits'}
           </Link>
@@ -63,6 +66,7 @@ export function Layout({ children }: { readonly children?: ReactNode }) {
           {children ?? <Outlet />}
         </div>
       </main>
+      <ApplicationInputPanel />
     </div>
   )
 }
