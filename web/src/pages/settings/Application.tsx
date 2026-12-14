@@ -9,6 +9,10 @@ import { SettingsField, SettingsNumberInput, SettingsSection, SettingsSelect } f
 import { Switch } from '../../components/ui/switch'
 import type { CoverDocumentMode, DocumentPolicies, GeneralSettings, ResumeDocumentMode } from '../../types'
 import { Link } from 'react-router-dom'
+import { applicationInputApi } from '../../api/applicationInput'
+import { ApplicationInputSettingsFields } from '../../components/settings/ApplicationInputSettings'
+import { boundedInputSettings } from '../../lib/applicationInput'
+import type { ApplicationInputSettings } from '../../types'
 
 const DEFAULT: GeneralSettings = {
   default_resume_market: '',
@@ -25,11 +29,18 @@ export function ApplicationSettingsPage() {
   const { data: markets = [] } = useQuery({ queryKey: ['markets'], queryFn: settingsApi.markets.list })
   const [form, setForm] = useState<GeneralSettings>(DEFAULT)
   const [saved, setSaved] = useState(false)
+  const { data: inputData } = useQuery({ queryKey: ['application-input-settings'], queryFn: applicationInputApi.settings, retry: false })
+  const [inputForm, setInputForm] = useState<ApplicationInputSettings>()
 
   useEffect(() => { if (data) setForm(data) }, [data])
+  useEffect(() => { if (inputData) setInputForm(boundedInputSettings(inputData)) }, [inputData])
 
   const save = useMutation({
-    mutationFn: () => settingsApi.general.set(form),
+    mutationFn: async () => {
+      const inputChanged = inputForm && inputData && (inputForm.response_minutes !== inputData.response_minutes || inputForm.max_waiting !== inputData.max_waiting)
+      const [, savedInput] = await Promise.all([settingsApi.general.set(form), inputChanged ? applicationInputApi.saveSettings(inputForm) : undefined])
+      if (savedInput) qc.setQueryData(['application-input-settings'], savedInput)
+    },
     onSuccess: async () => {
       await qc.invalidateQueries({ queryKey, exact: true }, { throwOnError: true })
       setSaved(true)
@@ -79,6 +90,7 @@ export function ApplicationSettingsPage() {
             />
           </SettingsField>
         </div>
+        {inputForm && <ApplicationInputSettingsFields value={inputForm} disabled={save.isPending} onChange={setInputForm} />}
         <Switch
           label="Review before submission"
           helper="Require your approval before Jobifai submits an application."

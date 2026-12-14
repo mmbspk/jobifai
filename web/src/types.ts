@@ -1,6 +1,7 @@
 import type { ApplicationAnswerField } from './api/settings'
 
 // ── Domain Types (mirrors internal/domain/types.go) ─────────────────
+import type { ApplicationAnswerField } from './api/settings'
 
 export type Platform = 'linkedin' | 'seek'
 export type BotState = 'idle' | 'running' | 'paused' | 'pending_review' | 'stopped' | 'error' | 'user_action_required'

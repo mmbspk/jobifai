@@ -24,6 +24,9 @@ import { roleGenerationStore, useRoleGenerationState, type RoleDocumentKind } fr
 import { RoleAttachmentStatus, RoleGenerationContext } from '../components/generation/RoleGenerationContext'
 import { DocumentCreation } from '../components/documents/DocumentCreation'
 import { isGenerateTab, lastGenerateTab, rememberGenerateTab } from '../state/generateNavigation'
+import { ApplicationInputBanner } from '../components/applicationInput/ApplicationInputBanner'
+import { ApplicationInputInline } from '../components/applicationInput/ApplicationInputInline'
+import { useApplicationInputSummary } from '../hooks/useApplicationInput'
 
 type Tab = GenTab | 'apply'
 
@@ -315,6 +318,8 @@ function GenerateTools() {
     (!needsUrl || hasJobInput) &&
     (tab !== 'questions' || hasQuestions)
     && (!roleRequested || (roleReady && roleState.attachment !== 'attaching' && !roleEntryError && hasSavedProfile && !profilePending && !profileUnavailable))
+  const applyInputRequestId = applyResponse?.input_request_id || (applyTask && applyTask.url === applyUrl.trim() ? applyTask.input_request_id || applyTask.response?.input_request_id : undefined) || undefined
+  const { total: inputTotal } = useApplicationInputSummary()
   const canStartApply = !aiDisabled && !applyLoading && !applyTaskPending && !applyTaskUnavailable && applyUrl.trim().startsWith('http')
   const filename = tab === 'cover' ? 'cover-letter.pdf' : 'resume.pdf'
 
@@ -613,6 +618,7 @@ function GenerateTools() {
       {/* AI Apply tab */}
       {tab === 'apply' && (
         <>
+          <ApplicationInputBanner hidden={!!applyInputRequestId && inputTotal <= 1} />
           <label className="block text-sm text-[var(--color-text-muted)]">Target Role
             <select value={applyTask?.state === 'running' ? applyTask.target_role_id ?? '' : applyRoleId} disabled={applyLoading} onChange={e => setApplyRoleId(e.target.value)} className={cn(inputClassName, 'mt-2')}>
               <option value="">Use existing defaults</option>
@@ -656,7 +662,9 @@ function GenerateTools() {
             )}
           </div>
 
-          {applyLoading && (
+          {applyInputRequestId && <ApplicationInputInline requestId={applyInputRequestId} />}
+
+          {applyLoading && !applyInputRequestId && (
             <div className={LOADING_PANEL}>
               <Loader2 size={24} className="mx-auto text-[var(--color-accent)] animate-spin" />
               <div className="text-sm text-[var(--color-text)]">AI Apply is running</div>
@@ -674,7 +682,7 @@ function GenerateTools() {
             </div>
           )}
 
-          {applyError && !applyLoading && (
+          {applyError && !applyLoading && !applyInputRequestId && (
             <div className="relative rounded-xl border border-red-500/30 bg-red-500/5 p-5">
               <button onClick={() => setApplyError(null)}
                 className="absolute top-3 right-3 text-[var(--color-text-dim)] hover:text-[var(--color-text-muted)] transition-colors">

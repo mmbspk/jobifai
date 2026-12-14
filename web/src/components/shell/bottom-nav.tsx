@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { NavLink, useLocation, useNavigate } from 'react-router-dom'
 import { LayoutDashboard, Briefcase, ClipboardCheck, Sparkles, Settings } from 'lucide-react'
 import { cn } from '../../lib'
@@ -6,6 +6,8 @@ import { useManualReview, usePendingReviews } from '../../hooks/useManualReview'
 import { DialogRoot, DialogTrigger, DialogContent } from '../ui/dialog'
 import { featureToneForPath } from '../../lib/featureTheme'
 import { useAuth } from '../../contexts/AuthContext'
+import { useApplicationInputSummary } from '../../hooks/useApplicationInput'
+import { applicationInputStore } from '../../state/applicationInputStore'
 
 const TABS = [
   { to: '/', icon: LayoutDashboard, label: 'Dashboard', end: true },
@@ -32,6 +34,8 @@ export function AppBottomNav() {
   const review = useManualReview()
   const { data: pending } = usePendingReviews()
   const pendingCount = pending?.length ?? 0
+  const { total: inputCount } = useApplicationInputSummary()
+  const jobsButton = useRef<HTMLButtonElement>(null)
 
   const jobsActive = JOB_LINKS.some(j => location.pathname.startsWith(j.to))
 
@@ -67,7 +71,9 @@ export function AppBottomNav() {
               <DialogRoot key="jobs" open={jobsOpen} onOpenChange={setJobsOpen}>
                 <DialogTrigger asChild>
                   <button
+                    ref={jobsButton}
                     type="button"
+                    aria-label={inputCount > 0 ? `Jobs, ${inputCount} ${inputCount === 1 ? 'application needs' : 'applications need'} your input` : undefined}
                     className={cn(
                       'flex-1 flex flex-col items-center justify-center gap-1 py-2 min-h-[56px] text-[0.65rem] transition-colors',
                       jobsActive
@@ -75,12 +81,33 @@ export function AppBottomNav() {
                         : 'text-[var(--color-text-dim)]',
                     )}
                   >
-                    <Briefcase size={20} strokeWidth={jobsActive ? 2.2 : 1.8} />
+                    <div className="relative">
+                      <Briefcase size={20} strokeWidth={jobsActive ? 2.2 : 1.8} />
+                      {inputCount > 0 && (
+                        <span aria-hidden className="absolute -top-1 -right-2 text-[9px] bg-[var(--color-accent)] text-white rounded-full min-w-[14px] h-[14px] px-0.5 flex items-center justify-center font-bold">
+                          {inputCount > 9 ? '9+' : inputCount}
+                        </span>
+                      )}
+                    </div>
                     Jobs
                   </button>
                 </DialogTrigger>
                 <DialogContent title="Jobs" description="Application history, matches, and documents">
                   <ul className="space-y-1">
+                    {inputCount > 0 && (
+                      <li>
+                        <button
+                          type="button"
+                          className="w-full flex items-center justify-between gap-2 text-left px-3 py-3 min-h-11 rounded-[var(--radius-md)] text-sm font-semibold text-[var(--color-accent)] bg-[var(--color-accent-soft)] hover:bg-[var(--color-surface-2)]"
+                          onClick={() => {
+                            setJobsOpen(false)
+                            applicationInputStore.open(jobsButton.current)
+                          }}
+                        >
+                          Needs your input · {inputCount}
+                        </button>
+                      </li>
+                    )}
                     {JOB_LINKS.map(link => (
                       <li key={link.to}>
                         <button

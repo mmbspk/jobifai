@@ -1,0 +1,297 @@
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { MemoryRouter } from 'react-router-dom'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { applicationInputApi } from '../../api/applicationInput'
+import { ApiError } from '../../api/client'
+import type { ApplicationInputRequest, ApplicationInputSummary } from '../../types'
+import { applicationInputStore } from '../../state/applicationInputStore'
+import { ApplicationInputBanner, ApplicationInputHeaderButton } from './ApplicationInputBanner'
+import { ApplicationInputPanel } from './ApplicationInputPanel'
+import { ApplicationInputInline } from './ApplicationInputInline'
+import { ApplicationInputSettingsFields } from '../settings/ApplicationInputSettings'
+import { boundedInputSettings } from '../../lib/applicationInput'
+
+vi.mock('../../contexts/AuthContext', () => ({ useAuth: () => ({ user: { id: 'candidate' } }) }))
+vi.mock('../../api/applicationInput', () => ({ applicationInputApi: {
+  summary: vi.fn(), requests: vi.fn(), answer: vi.fn(), later: vi.fn(), skip: vi.fn(), retry: vi.fn(), settings: vi.fn(), saveSettings: vi.fn(),
+} }))
+const api = vi.mocked(applicationInputApi)
+
+const job = (employer = 'Harbour Clinic', id = 'job-1') => ({ job_id: id, title: 'Practice Coordinator', employer, link: 'https://jobs.example.com/' + id, source: 'bot' as const })
+const waiting: ApplicationInputRequest = {
+  id: 'req-wait', review_id: 'rev-1', kind: 'missing_information', state: 'waiting', question: 'What is your notice period?', reason: 'Your profile does not say how soon you can start.',
+  field: { version: 1, type: 'select', options: ['Two weeks', 'One month'] }, jobs: [job()], live: true, deadline: new Date(Date.now() + 150_000).toISOString(), revision: 4, created_at: '', updated_at: '',
+}
+const deferred: ApplicationInputRequest = {
+  id: 'req-later', review_id: 'rev-2', kind: 'conflict', state: 'deferred', question: 'Which city do you live in?', reason: 'Your profile and CV list different cities.',
+  field: { version: 1, type: 'text' }, jobs: [job('Northside Library', 'job-2'), job('Northside Library', 'job-3')], live: false, revision: 7, created_at: '', updated_at: '',
+}
+const permission: ApplicationInputRequest = {
+  id: 'req-perm', review_id: 'rev-3', kind: 'permission', state: 'waiting', question: 'Do you consent to a reference check?', reason: 'This employer asks for your permission.',
+  field: { version: 1, type: 'radio', options: ['Yes', 'No'] }, jobs: [job('Acme Foods', 'job-4')], live: true, revision: 1, created_at: '', updated_at: '',
+}
+
+let summary: ApplicationInputSummary
+let items: ApplicationInputRequest[]
+
+function mount(ui: React.ReactNode) {
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  const view = render(<QueryClientProvider client={qc}><MemoryRouter>{ui}</MemoryRouter></QueryClientProvider>)
+  return { qc, ...view }
+}
+
+beforeEach(() => {
+  vi.clearAllMocks()
+  sessionStorage.clear()
+  applicationInputStore.reset()
+  summary = { waiting: 1, deferred: 1, intake_paused: false }
+  items = [waiting, deferred]
+  api.summary.mockImplementation(async () => summary)
+  api.requests.mockImplementation(async () => ({ items }))
+})
+afterEach(() => {
+  Object.defineProperty(navigator, 'onLine', { value: true, configurable: true })
+  act(() => { window.dispatchEvent(new Event('online')) })
+})
+
+describe('entry points', () => {
+  it('hides the banner and header button when nothing needs an answer', async () => {
+    summary = { waiting: 0, deferred: 0, intake_paused: false }
+    mount(<><ApplicationInputBanner /><ApplicationInputHeaderButton /></>)
+    await waitFor(() => expect(api.summary).toHaveBeenCalled())
+    expect(screen.queryByText(/need your answer/)).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Answers needed/ })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'View questions' })).not.toBeInTheDocument()
+  })
+
+  it('counts waiting and deferred applications and explains paused intake', async () => {
+    summary = { waiting: 1, deferred: 1, intake_paused: true }
+    mount(<><ApplicationInputBanner /><ApplicationInputHeaderButton /></>)
+    expect(await screen.findByText('2 applications need your answer')).toBeInTheDocument()
+    expect(screen.getByText(/New applications are paused/)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Answers needed · 2' })).toBeInTheDocument()
+  })
+
+  it('uses singular copy and says other work continues', async () => {
+    summary = { waiting: 1, deferred: 0, intake_paused: false }
+    mount(<ApplicationInputBanner />)
+    expect(await screen.findByText('1 application needs your answer')).toBeInTheDocument()
+    expect(screen.getByText('Other applications continue in the meantime.')).toBeInTheDocument()
+  })
+})
+
+describe('queue panel', () => {
+  it('orders waiting before answer later, labels kinds, and links every job', async () => {
+    const user = userEvent.setup()
+    mount(<><ApplicationInputBanner /><ApplicationInputPanel /></>)
+    await user.click(await screen.findByRole('button', { name: 'View questions' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Questions for your applications' })
+    const sections = within(dialog).getAllByRole('region')
+    expect(sections.map(s => s.getAttribute('aria-label'))).toEqual(['Waiting now', 'Answer later'])
+    expect(within(sections[0]).getByText('Missing information')).toBeInTheDocument()
+    expect(within(sections[1]).getByText('Conflicting information')).toBeInTheDocument()
+    expect(within(sections[1]).getAllByRole('link', { name: /View job description/ })).toHaveLength(2)
+    expect(within(sections[0]).getByRole('button', { name: 'Answer and continue' })).toBeInTheDocument()
+    expect(within(sections[0]).getByRole('button', { name: 'Answer later' })).toBeInTheDocument()
+    expect(within(sections[1]).getByRole('button', { name: 'Save answer' })).toBeInTheDocument()
+    expect(within(sections[1]).queryByRole('button', { name: 'Answer later' })).not.toBeInTheDocument()
+    expect(within(sections[0]).getByText(/^2:[0-9]{2} left$/)).toBeInTheDocument()
+    expect(within(sections[1]).queryByText(/left$/)).not.toBeInTheDocument()
+  })
+
+  it('keeps drafts after closing and returns focus to the opener', async () => {
+    const user = userEvent.setup()
+    mount(<><ApplicationInputHeaderButton /><ApplicationInputPanel /></>)
+    const opener = await screen.findByRole('button', { name: 'Answers needed · 2' })
+    await user.click(opener)
+    const dialog = await screen.findByRole('dialog')
+    await user.type(within(dialog).getByRole('textbox', { name: 'Your answer' }), 'Hobart')
+    await user.click(within(dialog).getByRole('button', { name: 'Close questions' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    expect(opener).toHaveFocus()
+    await user.click(opener)
+    expect(await screen.findByRole('textbox', { name: 'Your answer' })).toHaveValue('Hobart')
+    expect(api.answer).not.toHaveBeenCalled()
+  })
+
+  it('shows an empty state without actions when the queue clears', async () => {
+    items = []
+    act(() => applicationInputStore.open())
+    mount(<ApplicationInputPanel />)
+    expect(await screen.findByText('No questions need your answer')).toBeInTheDocument()
+  })
+
+  it('shows a load error and keeps the panel usable', async () => {
+    api.requests.mockRejectedValue(new Error('down'))
+    act(() => applicationInputStore.open())
+    mount(<ApplicationInputPanel />)
+    expect(await screen.findByText(/Could not load your questions/)).toBeInTheDocument()
+  })
+})
+
+describe('actions', () => {
+  it('answers a waiting question with its revision and refreshes narrow caches', async () => {
+    const user = userEvent.setup()
+    api.answer.mockResolvedValue({ ...waiting, state: 'answered', revision: 5 })
+    act(() => applicationInputStore.open())
+    const { qc } = mount(<ApplicationInputPanel />)
+    const spy = vi.spyOn(qc, 'invalidateQueries')
+    await user.selectOptions(await screen.findByRole('combobox', { name: 'Your answer' }), 'One month')
+    await user.click(screen.getByRole('button', { name: 'Answer and continue' }))
+    await waitFor(() => expect(api.answer).toHaveBeenCalledWith('req-wait', { answer: 'One month', revision: 4, reuse: { scope: 'question', meaning: { kind: 'fact', statement: 'Question: What is your notice period?\nConfirmed answer: One month' } } }))
+    expect(await screen.findByText('Answer saved. The application is continuing.')).toBeInTheDocument()
+    const keys = spy.mock.calls.map(c => JSON.stringify(c[0]?.queryKey))
+    expect(keys).toEqual(expect.arrayContaining(['["application-input-summary"]', '["application-input-requests"]', '["application-answer-reviews"]']))
+  })
+
+  it('sets a waiting question aside and skips only after confirmation', async () => {
+    const user = userEvent.setup()
+    api.later.mockImplementation(async () => {
+      const updated = { ...waiting, state: 'deferred' as const, live: false, deadline: undefined, revision: 5 }
+      items = [updated, deferred]
+      return updated
+    })
+    api.skip.mockResolvedValue({ ...deferred, state: 'skipped', revision: 8 })
+    act(() => applicationInputStore.open())
+    mount(<ApplicationInputPanel />)
+    await user.click(await screen.findByRole('button', { name: 'Answer later' }))
+    await waitFor(() => expect(api.later).toHaveBeenCalledWith('req-wait', 4))
+    const later = await screen.findByRole('region', { name: 'Answer later' })
+    await waitFor(() => expect(within(later).getAllByRole('article')).toHaveLength(2))
+    const cityCard = within(later).getByRole('article', { name: 'Which city do you live in?' })
+    expect(within(later).getByRole('article', { name: 'What is your notice period?' })).toBeInTheDocument()
+    await user.click(within(cityCard).getByRole('button', { name: 'Skip this application' }))
+    expect(api.skip).not.toHaveBeenCalled()
+    await user.click(within(cityCard).getByRole('button', { name: 'Confirm skip' }))
+    await waitFor(() => expect(api.skip).toHaveBeenCalledWith('req-later', 7))
+    expect(await screen.findByText(/Application skipped/)).toBeInTheDocument()
+  })
+
+  it('saves a deferred answer and then retries with the new revision', async () => {
+    const user = userEvent.setup()
+    items = [deferred]
+    api.answer.mockResolvedValue({ ...deferred, state: 'answered', revision: 8 })
+    api.retry.mockResolvedValue({ message: 'queued' })
+    act(() => applicationInputStore.open())
+    mount(<ApplicationInputPanel />)
+    await user.type(await screen.findByRole('textbox', { name: 'Your answer' }), 'Hobart')
+    await user.click(screen.getByRole('button', { name: 'Save answer' }))
+    await waitFor(() => expect(api.answer).toHaveBeenCalledWith('req-later', expect.objectContaining({ answer: 'Hobart', revision: 7 })))
+    // The answered request leaves the open list; the retry stays reachable.
+    items = []
+    await user.click(await screen.findByRole('button', { name: 'Retry application' }))
+    await waitFor(() => expect(api.retry).toHaveBeenCalledWith('req-later', 8))
+    expect(await screen.findByText(/Application queued again/)).toBeInTheDocument()
+  })
+
+  it('handles a stale revision by refreshing while keeping the draft', async () => {
+    const user = userEvent.setup()
+    items = [deferred]
+    api.answer.mockRejectedValueOnce(new ApiError(409, 'stale revision'))
+    act(() => applicationInputStore.open())
+    mount(<ApplicationInputPanel />)
+    await user.type(await screen.findByRole('textbox', { name: 'Your answer' }), 'Hobart')
+    await user.click(screen.getByRole('button', { name: 'Save answer' }))
+    expect(await screen.findByText(/This question changed while you were answering/)).toBeInTheDocument()
+    items = [{ ...deferred, revision: 9 }]
+    await user.click(screen.getByRole('button', { name: 'Refresh question' }))
+    await waitFor(() => expect(screen.queryByText(/This question changed/)).not.toBeInTheDocument())
+    expect(screen.getByRole('textbox', { name: 'Your answer' })).toHaveValue('Hobart')
+    api.answer.mockResolvedValue({ ...deferred, state: 'answered', revision: 10 })
+    await waitFor(() => expect(api.requests).toHaveBeenCalledTimes(2))
+    await user.click(screen.getByRole('button', { name: 'Save answer' }))
+    await waitFor(() => expect(api.answer).toHaveBeenLastCalledWith('req-later', expect.objectContaining({ revision: 9 })))
+  })
+
+  it('switches to deferred actions when the countdown expires', async () => {
+    items = [{ ...waiting, deadline: new Date(Date.now() + 1200).toISOString() }]
+    act(() => applicationInputStore.open())
+    mount(<ApplicationInputPanel />)
+    expect(await screen.findByRole('button', { name: 'Answer and continue' })).toBeInTheDocument()
+    expect(await screen.findByText(/Time ran out, so this application was set aside/, undefined, { timeout: 4000 })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Save answer' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Answer later' })).not.toBeInTheDocument()
+    expect(screen.getByText('Time ran out for this application.')).toHaveAttribute('aria-live', 'polite')
+  })
+
+  it('disables actions while offline and keeps the draft', async () => {
+    items = [deferred]
+    act(() => applicationInputStore.open())
+    mount(<ApplicationInputPanel />)
+    fireEvent.change(await screen.findByRole('textbox', { name: 'Your answer' }), { target: { value: 'Hobart' } })
+    Object.defineProperty(navigator, 'onLine', { value: false, configurable: true })
+    act(() => { window.dispatchEvent(new Event('offline')) })
+    expect(await screen.findByText(/You are offline/)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Save answer' })).toBeDisabled()
+    expect(screen.getByRole('textbox', { name: 'Your answer' })).toHaveValue('Hobart')
+  })
+
+  it('does not double-submit when the same question is open inline and in the panel', async () => {
+    const user = userEvent.setup()
+    items = [deferred]
+    let resolve: (r: ApplicationInputRequest) => void = () => {}
+    api.answer.mockImplementation(() => new Promise(r => { resolve = r }))
+    act(() => applicationInputStore.open())
+    mount(<><ApplicationInputInline requestId="req-later" /><ApplicationInputPanel /></>)
+    const dialog = await screen.findByRole('dialog')
+    await user.type(await within(dialog).findByRole('textbox', { name: 'Your answer' }), 'Hobart')
+    await user.click(within(dialog).getByRole('button', { name: 'Save answer' }))
+    // Inline shares the draft and is locked while the panel saves.
+    act(() => applicationInputStore.close())
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    expect(screen.getByRole('textbox', { name: 'Your answer' })).toHaveValue('Hobart')
+    expect(screen.getByRole('button', { name: 'Save answer' })).toBeDisabled()
+    expect(api.answer).toHaveBeenCalledTimes(1)
+    await act(async () => resolve({ ...deferred, state: 'answered', revision: 8 }))
+  })
+})
+
+describe('reuse scope', () => {
+  it('defaults permissions to this employer and never offers blanket reuse', async () => {
+    const user = userEvent.setup()
+    items = [permission]
+    api.answer.mockResolvedValue({ ...permission, state: 'answered', revision: 2 })
+    act(() => applicationInputStore.open())
+    mount(<ApplicationInputPanel />)
+    expect(await screen.findByText('Permission needed')).toBeInTheDocument()
+    expect(screen.getByText(/only for the same kind of question from Acme Foods\. Other employers will still ask you\./)).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Change where to reuse it' }))
+    expect(screen.getByLabelText('Where to reuse it')).toHaveValue('employer')
+    expect(screen.getByRole('option', { name: 'Equivalent questions across applications' })).toBeDisabled()
+    await user.click(screen.getByRole('radio', { name: 'Yes' }))
+    await user.click(screen.getByRole('button', { name: 'Answer and continue' }))
+    await waitFor(() => expect(api.answer).toHaveBeenCalledWith('req-perm', expect.objectContaining({ answer: 'Yes', revision: 1, reuse: expect.objectContaining({ scope: 'employer' }) })))
+  })
+})
+
+describe('inline AI Apply question', () => {
+  it('shows the linked request with the shared answer controls', async () => {
+    mount(<ApplicationInputInline requestId="req-wait" />)
+    expect(await screen.findByText('This application needs your answer')).toBeInTheDocument()
+    expect(await screen.findByText('What is your notice period?')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Answer and continue' })).toBeInTheDocument()
+  })
+
+  it('explains when the request is no longer open', async () => {
+    items = []
+    mount(<ApplicationInputInline requestId="req-wait" />)
+    expect(await screen.findByText(/no longer needs your answer/)).toBeInTheDocument()
+  })
+})
+
+describe('settings', () => {
+  it('offers only the supported bounds and clamps server values', async () => {
+    const onChange = vi.fn()
+    mount(<ApplicationInputSettingsFields value={{ response_minutes: 3, max_waiting: 3 }} onChange={onChange} />)
+    const minutes = screen.getByRole('combobox', { name: 'Time to answer a question' })
+    const waitingAtOnce = screen.getByRole('combobox', { name: 'Applications waiting at once' })
+    expect(within(minutes).getAllByRole('option').map(o => (o as HTMLOptionElement).value)).toEqual(['2', '3', '4', '5'])
+    expect(within(waitingAtOnce).getAllByRole('option').map(o => (o as HTMLOptionElement).value)).toEqual(['1', '2', '3', '4', '5'])
+    await userEvent.setup().selectOptions(minutes, '5')
+    expect(onChange).toHaveBeenCalledWith({ response_minutes: 5, max_waiting: 3 })
+    expect(boundedInputSettings({ response_minutes: 9, max_waiting: 0 })).toEqual({ response_minutes: 5, max_waiting: 1 })
+    expect(boundedInputSettings({})).toEqual({ response_minutes: 3, max_waiting: 3 })
+  })
+})

@@ -19,6 +19,7 @@ import { SetupGuide } from '../components/onboarding/SetupGuide'
 import { useSetupReadiness } from '../hooks/useSetupReadiness'
 import { useQuota } from '../hooks/useQuota'
 import { quotaBlockMessage } from '../lib/quotaMessages'
+import { ApplicationInputBanner } from '../components/applicationInput/ApplicationInputBanner'
 
 function focusLogs() {
   const panel = document.getElementById('logs')
@@ -117,6 +118,8 @@ export function Dashboard() {
         description={description}
         actions={<Button variant="secondary" size="sm" onClick={() => navigate('/settings/application')}>Application settings</Button>}
       />
+
+      <ApplicationInputBanner />
 
       <SetupGuide
         steps={setup.steps}
