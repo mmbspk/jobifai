@@ -11,6 +11,20 @@ const item: ApplicationAnswerReview = { id: 'original', question: 'Do you consen
 function wrap(row: ApplicationAnswerReview) { return <MemoryRouter><QueryClientProvider client={new QueryClient({ defaultOptions: { mutations: { retry: false } } })}><ApplicationAnswerReviewRow item={row} /></QueryClientProvider></MemoryRouter> }
 beforeEach(() => vi.clearAllMocks())
 
+describe('Review labels', () => {
+  it('names a permission, a conflict and missing information differently', () => {
+    const { unmount } = render(wrap({ ...item, category: 'permission' }))
+    expect(screen.getByText('Permission needed')).toBeInTheDocument()
+    expect(screen.queryByText('One application needs this fact')).not.toBeInTheDocument()
+    unmount()
+    const second = render(wrap({ ...item, category: 'conflict' }))
+    expect(screen.getByText('Your saved information conflicts')).toBeInTheDocument()
+    second.unmount()
+    render(wrap({ ...item, category: 'missing_information' }))
+    expect(screen.getByText('One application needs this fact')).toBeInTheDocument()
+  })
+})
+
 describe('Confirmed answer meaning', () => {
   it('adds explicit meaning to an older saved answer using its review revision', async () => {
     const user = userEvent.setup()

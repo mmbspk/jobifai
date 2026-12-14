@@ -15,27 +15,160 @@ through the shared step interpreter.
 | Answering | `internal/knowledge` | Code only | Answers a neutral question from the catalog and owned facts |
 | Adapter | `internal/bot/knowledge.go` | Code only | Converts a captured field to the neutral contracts and back |
 
+## Three kinds of knowledge
+
+| | Owned facts | Shared catalog learning | Background answering |
+| --- | --- | --- | --- |
+| What it is | The candidate's own profile, preferences and confirmed decisions | What a question wording means, learned from verified readings | A paid check of saved questions outside any application |
+| Needs anything first? | No. The projection rebuilds itself on demand; no profile save is needed | Two users' verified readings (or an admin) before a meaning answers | Credits; runs after saves and nightly |
+| Shared? | Never | Wording and meaning only, never answers | No |
+| Used during an application? | Always, before any model request | When a meaning is verified | No; it only releases gaps and teaches the catalog |
+
+An empty catalog does not mean missing information. The candidate's own
+information is used on the first application after an upgrade, with an empty
+catalog and a dirty or absent projection. The candidate is asked only when the
+saved information truly lacks the answer, conflicts, or a permission was never
+given for that exact question at that employer.
+
 ## Answering a question
 
-1. The interpreter tries deterministic profile bindings first, unchanged.
+The same engine serves both entry points: **Generate → AI Apply** (single job
+submission) and the **Automation Bot** (batch runs). Both are configured by
+`Manager.configureApplyEngine`, which loads the current profile with the
+candidate's confirmed decisions, the mapping store, the knowledge base and the
+model interpreter. The order is:
+
+1. Deterministic profile bindings, including compound sponsorship questions
+   (see Compound sponsorship) and a field of study or degree question when the
+   profile has one education record. Choices must offer the saved value as shown.
 2. The knowledge pass looks up the question shape in the catalog. A hit is bound
    to this application's context (`@job.country` resolves from the vacancy, and
    an unresolved placeholder fails closed). A sighting is recorded only on a hit.
-3. Owned facts for that concept are rendered into the current control. Only one
+   On a miss, a fixed set of unambiguous wordings is read locally (see Local
+   readings) so owned facts still answer.
+3. A decision the candidate confirmed for this exact question at this same
+   vacancy, under an earlier attempt's listing key (see Retries and earlier listing keys).
+4. Saved mappings, including reviewer-confirmed mappings saved under an
+   earlier attempt's listing key.
+5. The model proposal with independent verification. Its result is never fill
+   authority without verification.
+
+Within the knowledge pass:
+
+1. Owned facts for that concept are rendered into the current control. Only one
    distinct supported rendering is used. Unknown values, conflicts, expired or
    withdrawn facts, unmatched qualifiers, conditions or scope, and any current
    option without a catalogued meaning leave the field to the existing path.
-4. Work rights and sponsorship meanings must carry a country (or
+2. Work rights and sponsorship meanings must carry a country (or
    `@job.country`). They are answered only from the per-country work-rights
    row, never from the general default, and are not stored in the catalog
    without one.
-5. Optional fields are answered too, at no cost, except pay: disclosing an
+3. Optional fields are answered too, at no cost, except pay: disclosing an
    expectation the employer made optional stays the candidate's choice.
-6. Each fact answer is recorded in the answer history as profile information,
+4. Each fact answer is recorded in the answer history as profile information,
    with the quoted facts and the catalog entry that interpreted the question, so
    every use is visible and traceable. Fact answers (`SourceFact`) are never
    written to the mapping cache.
-7. Misses continue through mapping lookup and the existing model path.
+5. Misses continue through mapping lookup and the existing model path.
+
+## Compound sponsorship
+
+A Yes/No question asking whether the candidate requires sponsorship now, in
+the future, or either ("Do you currently require, or might you require in the
+future, sponsorship ...") is answered from the saved sponsorship answers,
+without a model request:
+
+- **Or rule:** a definite Yes for either timing answers Yes. No needs both
+  timings definitely No. Anything else is unknown, and unknown never becomes No.
+- **Scope rule:** the question and vacancy must resolve to the country of
+  exactly one of the candidate's work-rights rows. That row answers when it
+  states the timing. When the row is silent (no sponsorship flag), the general
+  answer covers that timing: the candidate holds a known status there. In
+  every other case the answer is missing information, and the general answer
+  is never used: a country with no work-rights row, a location that names no
+  recognised country ("Somewhere Remote"), an ambiguous location that names
+  places in two countries ("London, Ontario"), no location at all, or two
+  matching rows. The review asks for the sponsorship answer for that country.
+- **Resolving the country:** country names and their usual forms match
+  anywhere in the question or location, case-insensitively. For the supported
+  countries (Australia, New Zealand, United States, United Kingdom, Canada,
+  Germany, Ireland, France, Singapore) unambiguous cities, states and regions
+  also resolve, for example "Greater Sydney Area", "Brisbane, QLD", "Munich",
+  "Toronto", "Auckland" or "Austin, Texas". Names shared by places in more
+  than one supported country are deliberately not listed (Perth, Wellington,
+  Vancouver, Dublin, Victoria, Georgia, and the "CA" and "WA" abbreviations),
+  so such a location stays unresolved unless it also names its country. Any
+  other country resolves when the location names it and it matches the
+  candidate's row ("Bangalore, India" with an India row). Region names that
+  contain another place's name ("New South Wales", "New England", "British
+  Columbia", "Northern Ireland") are read as one region and never name that
+  other place.
+- **Never from status text:** permanent residency, citizenship or a visa entry
+  alone never answers a sponsorship question.
+- **Narrow wording:** inverted questions ("able to work without sponsorship"),
+  history ("have you ever required"), questions about someone else, and
+  wording that also asks about legal work authorization are not read here and
+  go to the checked model path. Sponsorship named as the purpose of a work
+  authorization or visa is still one sponsorship question.
+- **When it is missing:** the review names exactly what is missing, for
+  example "whether you will require sponsorship in the future for Australia",
+  and stays a missing-information request even if the model also could not
+  answer.
+
+The knowledge pass keeps its stricter rule: a shared sponsorship meaning is
+answered only from the per-country row.
+
+## Retries and earlier listing keys
+
+Without a verified employer link, mapping and confirmation scope is the
+listing. The listing key now uses the site's own listing number from the URL
+(`linkedin:listing:<number>`), so a retry from a URL keeps the same key. Older
+records used a per-attempt job ID instead, so the engine also looks up the
+candidate's earlier attempts at the same listing (same site and listing number,
+the candidate's own `apply_attempts`) and treats their keys as the same vacancy.
+
+A confirmed decision is reused across those keys only when everything matches:
+site, the listing or employer identity, the vacancy for job-dependent
+questions, the exact wording (which carries any terms, purpose and method),
+group, help text, control type and the set of choices (order does not matter).
+It is not expired. Two different confirmed answers make it decline. This is how
+a recording or identity-check permission is found again on a retry. A
+permission is never broadened to another employer, another listing, changed
+wording or different choices, and consent is never inferred from profile facts.
+A display name alone never makes two listings the same employer.
+
+## Local readings
+
+On a catalog miss these wordings are read locally, with no model call, and
+answered from owned facts like a catalogued meaning (bound, wording-checked and
+rendered with every other rule unchanged):
+
+- "How many years of experience do you have with <skill>?" (`skill.duration`),
+  on number, text or duration-choice controls. A qualifier that narrows the
+  question to a role, field, setting or clients is not a skill.
+- "How many years of work (or professional) experience do you have?"
+  (`experience.duration`).
+- "Earliest start date" or "When can you start?" on a date control only
+  (`start_date`).
+
+A local reading is never shared, never counts as a sighting and is never
+sampled. Any other wording waits for the catalog or goes to the model.
+
+## Review categories
+
+A review that asks for input says which kind it is (`category`, derived from
+its stored reason, so existing reviews are classified too):
+
+| Category | Label | Means |
+| --- | --- | --- |
+| `missing_information` | One application needs this fact | The saved information lacks the answer |
+| `permission` | Permission needed | A declaration or consent without a matching explicit decision |
+| `conflict` | Your saved information conflicts | The saved information allows more than one answer |
+| `composition` | Written answer needed | A written response could not be composed from the profile |
+| `verification` | Answer could not be checked | A model answer failed independent verification |
+
+Technical capture, control, provider and browser problems are operational
+holds and never create a review.
 
 ## Learning
 
@@ -58,7 +191,7 @@ through the shared step interpreter.
 ## Rechecking saved gaps
 
 After a profile save or answer patch, active missing-information reviews whose
-question is catalogued and now answered from current facts are marked outdated,
+question is catalogued (or read locally) and now answered from current facts are marked outdated,
 and their pre-submit deferral is released for normal re-evaluation.
 
 - **Cost:** no model call or charge.
@@ -426,6 +559,19 @@ contract is in `docs/design/pending-application-input.md`.
 - Meanings learned for rich-text editors while they were still classified as
   text controls may need to be learned again as textarea controls. ARIA name
   agreement stays the containment rule above.
+- Local readings cover only the wordings listed above; other paraphrases need
+  a verified catalog meaning or the model. There is no precomputed map of
+  every question.
+- Sponsorship needs a work-rights row for the vacancy's country. A candidate
+  who saved only the general sponsorship answers is asked for the sponsorship
+  answer for that country.
+- Relocation, travel and similar open conditions are not saved facts and are
+  always checked by the model.
+- Earlier listing keys are recovered only for the same listing number. A
+  confirmation saved at another listing of the same employer under a listing
+  key is not reused, because a display name cannot prove the employer.
+- Reviewer-confirmed mappings without a confirmed-answer record still need a
+  confirmed decision before they fill a declaration.
 - Form-rejection reporting on Greenhouse for radio and checkbox groups,
   custom dropdowns, rich text, split dates and embedded (iframe) forms, and
   for errors not linked to their control. The supported markup was checked

@@ -2,6 +2,7 @@ package bot
 
 import (
 	"fmt"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -67,15 +68,24 @@ func currentSalaryExpectation(profile *domain.ResumeProfile) string {
 
 // Select a declared country exception only from the question/vacancy context.
 // An unknown jurisdiction cannot borrow a conflicting general default.
+//
+// A "now or in the future" question is an OR: a definite Yes for either timing
+// answers Yes, No needs both timings definitely No, and anything else is
+// unknown. Unknown never becomes No.
 func currentSponsorship(field SnapField, profile *domain.ResumeProfile) (*bool, int, bool) {
 	timing := sponsorshipTiming(field)
 	if timing == "both" {
 		now, ni, nok := scopedSponsorship(field, profile, false)
 		future, fi, fok := scopedSponsorship(field, profile, true)
-		if !nok || !fok {
+		switch {
+		case nok && *now:
+			return now, ni, true
+		case fok && *future:
+			return future, fi, true
+		case !nok || !fok:
 			return nil, -1, false
 		}
-		value := *now || *future
+		value := false
 		if ni != fi {
 			return &value, -1, true
 		}
@@ -125,13 +135,24 @@ func sponsorshipEvidenceCompatible(field SnapField, evidence []ProfileEvidence) 
 	}
 }
 
+// scopedSponsorship applies the sponsorship scope rule for one timing:
+//   - The question and vacancy must resolve to the country of exactly one of
+//     the candidate's work-rights rows (vacancyCountryMatches, which also
+//     reads cities and regions). Otherwise the answer is unknown: an
+//     unresolved, unrecognised, ambiguous or missing location, or a country
+//     without saved work rights, never takes the general answer.
+//   - That row answers when it states this timing.
+//   - When the row is silent, the general answer covers this timing: the
+//     candidate holds a known status in that country.
+//   - A work-rights status (permanent residency, citizenship, a visa) is never
+//     read as a sponsorship answer.
 func scopedSponsorship(field SnapField, profile *domain.ResumeProfile, future bool) (*bool, int, bool) {
 	if profile == nil {
 		return nil, -1, false
 	}
 	index := -1
 	for i, row := range profile.ApplicationDefaults.WorkRights {
-		if !questionCountryMatches(field, row.Country) {
+		if strings.TrimSpace(row.Country) == "" || !vacancyCountryMatches(field, row.Country) {
 			continue
 		}
 		if index != -1 {
@@ -139,34 +160,38 @@ func scopedSponsorship(field SnapField, profile *domain.ResumeProfile, future bo
 		}
 		index = i
 	}
-	valueFor := func(row domain.ApplicationWorkRight) *bool {
-		if future {
-			return row.FutureRequiresSponsorship
-		}
-		return row.RequiresSponsorship
+	if index < 0 {
+		return nil, -1, false
 	}
-	if index >= 0 && valueFor(profile.ApplicationDefaults.WorkRights[index]) != nil {
-		return valueFor(profile.ApplicationDefaults.WorkRights[index]), index, true
-	}
-	general := profile.ApplicationDefaults.RequiresSponsorship
+	row := profile.ApplicationDefaults.WorkRights[index]
+	value, general := row.RequiresSponsorship, profile.ApplicationDefaults.RequiresSponsorship
 	if future {
-		general = profile.ApplicationDefaults.FutureRequiresSponsorship
+		value, general = row.FutureRequiresSponsorship, profile.ApplicationDefaults.FutureRequiresSponsorship
+	}
+	if value != nil {
+		return value, index, true
 	}
 	if general == nil {
 		return nil, -1, false
 	}
-	knownCountry := index >= 0
-	for country := range applicationCountryAliases {
-		knownCountry = knownCountry || questionCountryMatches(field, country)
-	}
-	if !knownCountry {
-		for _, row := range profile.ApplicationDefaults.WorkRights {
-			if value := valueFor(row); value != nil && *value != *general {
-				return nil, -1, false
+	return general, -1, true
+}
+
+// vacancyCountries lists the supported countries the question or vacancy
+// names, including through cities and regions.
+func vacancyCountries(field SnapField) []string {
+	contextText := countryContext(field)
+	var out []string
+	for name, aliases := range vacancyCountryAliases {
+		for _, alias := range aliases {
+			if strings.Contains(contextText, " "+alias+" ") {
+				out = append(out, name)
+				break
 			}
 		}
 	}
-	return general, -1, true
+	sort.Strings(out)
+	return out
 }
 
 func resolveProfileBindingForField(key string, profile *domain.ResumeProfile, field SnapField) (string, bool) {

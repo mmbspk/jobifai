@@ -9,6 +9,28 @@ import { AnswerMeaningControl } from './AnswerMeaningControl'
 import { answerJobContext, answerMeaningDraft } from '../../lib/applicationAnswerContext'
 import { ConfirmedAnswerMeaning, LegacyAnswerMeaning } from './ConfirmedAnswerMeaning'
 
+// Missing information, permissions, conflicts, written answers and unchecked
+// answers ask different things of the candidate, so each is named plainly.
+function requiredState(item: ApplicationAnswerReview) {
+  switch (item.category) {
+    case 'permission': return 'Permission needed'
+    case 'conflict': return 'Your saved information conflicts'
+    case 'composition': return 'Written answer needed'
+    case 'verification': return 'Answer could not be checked'
+    default: return 'One application needs this fact'
+  }
+}
+
+function requiredHint(item: ApplicationAnswerReview) {
+  switch (item.category) {
+    case 'permission': return 'Decide whether you give this permission. It is used only within the scope you choose.'
+    case 'conflict': return 'Your saved information allows more than one answer. Choose the answer to use.'
+    case 'composition': return 'Write the answer you want to give.'
+    case 'verification': return 'Check the answer for future use.'
+    default: return 'Supply your answer for future use.'
+  }
+}
+
 export function ApplicationAnswerReviewRow({ item }: { item: ApplicationAnswerReview }) {
   const qc = useQueryClient()
   const original = item.suggested_answer ?? item.answer_used ?? ''
@@ -63,7 +85,7 @@ export function ApplicationAnswerReviewRow({ item }: { item: ApplicationAnswerRe
   const fieldUnavailable = editField && (editField.version !== 1 || editField.truncated || !['select', 'radio', 'checkbox', 'number', 'text', 'textarea', 'date'].includes(editField.type) || ['select', 'radio', 'checkbox'].includes(editField.type) && !editField.options?.length)
   const invalidChoice = editField && ['select', 'radio'].includes(editField.type) && !editField.options?.includes(answer)
   const invalidMeaning = reuse && (!reuse.meaning.statement.trim() || reuse.meaning.kind === 'verification_consent' && (!reuse.meaning.decision || !reuse.meaning.methods?.length))
-  const state = item.source === 'profile_information' && !actionable ? 'Answered from your profile' : item.lifecycle === 'optional' ? 'Optional question. Answer it if you want it filled next time' : !actionable ? { resolved: 'Confirmed for future use', dismissed: 'Review dismissed', outdated: 'Saved facts changed since this review', superseded: 'A newer decision replaced this review' }[item.lifecycle as 'resolved'] || 'Previous review' : item.status === 'required' ? 'One application needs this fact' : item.status === 'used' ? item.use_status === 'submitted' ? 'Answer submitted. Confirm for future use' : item.use_status === 'submission_unknown' ? 'Answer filled. Submission outcome unknown' : item.use_status === 'filled' ? 'Answer filled. Submission not confirmed' : 'Answer used. Confirm for future use' : 'Suggestion. Not used in an application'
+  const state = item.source === 'profile_information' && !actionable ? 'Answered from your profile' : item.lifecycle === 'optional' ? 'Optional question. Answer it if you want it filled next time' : !actionable ? { resolved: 'Confirmed for future use', dismissed: 'Review dismissed', outdated: 'Saved facts changed since this review', superseded: 'A newer decision replaced this review' }[item.lifecycle as 'resolved'] || 'Previous review' : item.status === 'required' ? requiredState(item) : item.status === 'used' ? item.use_status === 'submitted' ? 'Answer submitted. Confirm for future use' : item.use_status === 'submission_unknown' ? 'Answer filled. Submission outcome unknown' : item.use_status === 'filled' ? 'Answer filled. Submission not confirmed' : 'Answer used. Confirm for future use' : 'Suggestion. Not used in an application'
   return <article className="space-y-3 rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] p-4 sm:p-5">
     <p className="text-xs font-medium text-[var(--color-text-dim)]">{state}</p>
     {item.source === 'profile_information' && <p className="text-xs text-[var(--color-text-dim)]">Supported by current profile facts and independently verified. No further confirmation is needed.</p>}
@@ -74,7 +96,7 @@ export function ApplicationAnswerReviewRow({ item }: { item: ApplicationAnswerRe
     {item.use_status === 'replaced' && <p className="text-xs text-[var(--color-text-dim)]">This answer was filled, then replaced before submission.</p>}
     {item.answer_used && <div><p className="text-xs text-[var(--color-text-dim)]">Answer actually used</p><p className="mt-1 whitespace-pre-wrap break-words text-sm">{item.answer_used}</p></div>}
     {item.suggested_answer && item.suggested_answer !== item.answer_used && <div><p className="text-xs text-[var(--color-text-dim)]">Suggested answer for future use</p><p className="mt-1 whitespace-pre-wrap break-words text-sm">{item.suggested_answer}</p></div>}
-    {item.status === 'required' && <p className="text-sm text-[var(--color-text-dim)]">Supply your answer for future use. Other eligible applications can continue.</p>}
+    {item.status === 'required' && <p className="text-sm text-[var(--color-text-dim)]">{requiredHint(item)} Other eligible applications can continue.</p>}
     <p className="break-words text-xs text-[var(--color-text-dim)]">{context.label || 'Application context unavailable'}{(item.occurrence_count ?? 0) > 1 ? ` · ${item.occurrence_count} recorded encounters` : ''}</p>
     {item.evidence?.length ? <details className="text-xs text-[var(--color-text-dim)]"><summary className="min-h-8 cursor-pointer text-[var(--color-accent)] focus-visible:outline-2 focus-visible:outline-[var(--color-accent)]">View context and evidence</summary><ul className="list-disc space-y-1 pl-4">{item.evidence.map((e, i) => <li key={i}>{e}</li>)}</ul></details> : null}
     {actionable && (editing ? <form className="space-y-3" onSubmit={e => { e.preventDefault(); if (!conflict && !fieldUnavailable && !invalidChoice && !invalidMeaning) save.mutate({ value: answer, version: editVersion }) }}>

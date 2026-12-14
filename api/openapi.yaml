@@ -1312,6 +1312,7 @@ components:
         suggested_answer: { type: string }
         source: { type: string }
         reason: { type: string }
+        category: { type: string, enum: [missing_information, permission, conflict, composition, verification], description: "What a review asking for input needs; derived from status and reason" }
         evidence: { type: array, items: { type: string } }
         occurrence_count: { type: integer }
         lifecycle: { type: string, enum: [active, resolved, dismissed, outdated, superseded] }

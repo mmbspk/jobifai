@@ -233,6 +233,7 @@ func scanReview(row scanner) (domain.ApplicationAnswerReview, error) {
 	var evidence, schema, originalContext string
 	err := row.Scan(&r.ID, &r.Question, &r.Status, &r.Revision, &r.ProfileRevision, &r.TopicID, &r.Country, &r.Employer, &r.Platform, &r.Lifecycle, &r.CreatedAt, &r.UpdatedAt, &r.OccurrenceCount, &r.SuggestedAnswer, &r.AnswerUsed, &evidence, &r.Reason, &r.Source, &r.JobTitle, &r.JobID, &r.JobURL, &r.JobCompany, &r.UseStatus, &schema, &originalContext, &r.ConfirmedAnswer)
 	if err == nil {
+		r.Category = domain.ApplicationAnswerCategory(r.Status, r.Reason)
 		err = json.Unmarshal([]byte(evidence), &r.Evidence)
 		if err == nil {
 			r.Field, err = decodeReviewField(schema, originalContext)

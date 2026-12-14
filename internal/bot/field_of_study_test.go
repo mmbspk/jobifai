@@ -42,6 +42,27 @@ func TestLongChoiceListsAreNotDeclarations(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, result.Fields, 1)
 	assert.NotEqual(t, PendingNeedsPermission, result.Fields[0].Reason)
+
+	// With the subject saved in the only education record, the profile answer
+	// is filled, from the full list, without a model request.
+	profile := &domain.ResumeProfile{EducationDetails: []domain.EducationDetail{{Institution: "Example University", FieldOfStudy: "Disability Studies"}}}
+	model = &stubLLM{}
+	result, err = (&StepInterpreter{LLM: model}).InterpretStep(context.Background(), snap, profile)
+	require.NoError(t, err)
+	require.Len(t, result.Fields, 1)
+	assert.False(t, result.Paused)
+	assert.Equal(t, ActionFill, result.Fields[0].Action)
+	assert.Equal(t, SourceProfile, result.Fields[0].Source)
+	assert.Equal(t, "Disability Studies", result.Fields[0].Value)
+	assert.Zero(t, model.calls)
+
+	// Two records do not say which subject is meant: the model must say.
+	profile.EducationDetails = append(profile.EducationDetails, domain.EducationDetail{Institution: "Second College", FieldOfStudy: "Law"})
+	model = &stubLLM{}
+	result, err = (&StepInterpreter{LLM: model}).InterpretStep(context.Background(), snap, profile)
+	require.NoError(t, err)
+	assert.NotEqual(t, SourceProfile, result.Fields[0].Source)
+	assert.Equal(t, 1, model.calls)
 }
 
 func TestSavedLongDropdownsKeepTheirFullChoices(t *testing.T) {

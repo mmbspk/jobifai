@@ -11,6 +11,44 @@ var ErrApplicationAnswerConflict = errors.New("application answers changed; relo
 // request. An ambiguous or incompatible proposal is not evidence of absence.
 const ApplicationAnswerMissingFactReason = "A required profile fact is missing; this application was deferred"
 
+// Reasons recorded for the other kinds of candidate input. Stored encounters
+// keep these exact strings, so ApplicationAnswerCategory classifies old and new
+// reviews alike.
+const (
+	ApplicationAnswerPermissionReason   = "This declaration needs your explicit confirmation; this application was deferred"
+	ApplicationAnswerCompositionReason  = "Jobifai could not write a supported answer to this written question from your profile; this application was deferred"
+	ApplicationAnswerConflictReason     = "Your saved information allows more than one answer; this application was deferred"
+	ApplicationAnswerUnverifiedReason   = "The proposed answer could not be independently verified; this application was deferred"
+	ApplicationAnswerCategoryMissing    = "missing_information"
+	ApplicationAnswerCategoryPermission = "permission"
+	ApplicationAnswerCategoryConflict   = "conflict"
+	ApplicationAnswerCategoryWritten    = "composition"
+	ApplicationAnswerCategoryUnverified = "verification"
+)
+
+// ApplicationAnswerCategory says what a review asking for input needs from the
+// candidate: missing information, a permission, a conflict to clarify, a
+// written answer, or a check of an answer that could not be verified. Reviews
+// that do not ask for input have no category.
+func ApplicationAnswerCategory(status, reason string) string {
+	if status != "required" {
+		return ""
+	}
+	switch reason {
+	case ApplicationAnswerMissingFactReason:
+		return ApplicationAnswerCategoryMissing
+	case ApplicationAnswerPermissionReason:
+		return ApplicationAnswerCategoryPermission
+	case ApplicationAnswerConflictReason:
+		return ApplicationAnswerCategoryConflict
+	case ApplicationAnswerCompositionReason:
+		return ApplicationAnswerCategoryWritten
+	case ApplicationAnswerUnverifiedReason:
+		return ApplicationAnswerCategoryUnverified
+	}
+	return ""
+}
+
 // ApplicationAnswerTopic is a curated profile topic, never a learned variant.
 type ApplicationAnswerTopic struct {
 	ID    string `json:"id"`
@@ -99,6 +137,7 @@ type ApplicationAnswerReview struct {
 	JobCompany      string                       `json:"job_company,omitempty"`
 	Evidence        []string                     `json:"evidence,omitempty"`
 	Reason          string                       `json:"reason"`
+	Category        string                       `json:"category,omitempty"` // from ApplicationAnswerCategory
 	Source          string                       `json:"source"`
 	OccurrenceCount int                          `json:"occurrence_count"`
 	Lifecycle       string                       `json:"lifecycle"`

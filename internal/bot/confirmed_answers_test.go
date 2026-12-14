@@ -141,7 +141,15 @@ func TestConfirmedMeaningQuickConfirmationReusesOnlyOriginalConsentScope(t *test
 	require.True(t, different.Paused)
 	p.ConfirmedAnswers[0].Scope.Level = "equivalent"
 	snap.Fields[0].JobID = "original-job"
-	// A broad fact scope cannot promote an old consent string into a policy.
+	// The same exact question at the same employer and vacancy is the
+	// candidate's own decision, whatever reuse scope was chosen later.
+	sameQuestion, err := (&StepInterpreter{Mapping: store}).InterpretStep(ctx, snap, p)
+	require.NoError(t, err)
+	require.False(t, sameQuestion.Paused)
+	require.Equal(t, "Yes, I consent", sameQuestion.Fields[0].Value)
+	// A broad fact scope cannot promote an old consent string into a policy
+	// for another employer.
+	snap.EmployerKey = "Other employer"
 	broadFact, err := (&StepInterpreter{Mapping: store}).InterpretStep(ctx, snap, p)
 	require.NoError(t, err)
 	require.True(t, broadFact.Paused)

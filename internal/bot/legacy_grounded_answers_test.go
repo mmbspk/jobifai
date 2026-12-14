@@ -71,8 +71,11 @@ func TestLegacyAnswers_SponsorshipDoesNotEstablishWorkRightsOrVisaStatus(t *test
 			require.Empty(t, answer, question)
 		}
 	}
-	b := New(Config{Profile: basicProfile()})
-	answer, err := b.answerFormQuestion(context.Background(), nil, "Do you require sponsorship?", []string{"Yes", "No"})
+	profile := basicProfile()
+	profile.ApplicationDefaults.WorkRights = []domain.ApplicationWorkRight{{Country: "Australia", Status: "Citizen"}}
+	b := New(Config{Profile: profile})
+	lazy := &lazyDocGen{b: b, job: linkedInJob{ID: "fixture", Location: "Sydney, Australia"}}
+	answer, err := b.answerFormQuestion(context.Background(), lazy, "Do you require sponsorship?", []string{"Yes", "No"})
 	require.NoError(t, err)
 	require.Equal(t, "No", answer, "the explicit sponsorship fact still answers its own question")
 }

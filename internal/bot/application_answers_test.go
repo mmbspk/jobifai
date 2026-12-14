@@ -180,16 +180,19 @@ func TestApplicationAnswerSponsorshipTimingAndScopedEvidence(t *testing.T) {
 	for _, tc := range []struct {
 		question, location string
 		want               bool
-	}{{"Do you require sponsorship?", "Australia", false}, {"Will you require sponsorship in future?", "Australia", false}, {"Do you now or in the future require sponsorship?", "Germany", true}, {"Will you require sponsorship?", "Canada", true}} {
+	}{{"Do you require sponsorship?", "Australia", false}, {"Will you require sponsorship in future?", "Australia", false}, {"Do you now or in the future require sponsorship?", "Germany", true}} {
 		field := SnapField{Label: tc.question, JobLocation: tc.location}
 		value, _, ok := currentSponsorship(field, profile)
 		require.True(t, ok)
 		require.Equal(t, tc.want, *value)
 		require.True(t, sponsorshipEvidenceCompatible(field, bindingEvidenceForField(profile, "application_defaults.requires_sponsorship", field)))
 	}
+	// A country without saved work rights never takes the general answer.
+	_, _, ok := currentSponsorship(SnapField{Label: "Will you require sponsorship?", JobLocation: "Canada"}, profile)
+	require.False(t, ok)
 	profile.ApplicationDefaults.FutureRequiresSponsorship = nil
 	profile.ApplicationDefaults.WorkRights = nil
-	_, _, ok := currentSponsorship(SnapField{Label: "Will you require sponsorship in the future?"}, profile)
+	_, _, ok = currentSponsorship(SnapField{Label: "Will you require sponsorship in the future?"}, profile)
 	require.False(t, ok)
 	require.False(t, sponsorshipEvidenceCompatible(SnapField{Label: "Will you require sponsorship in future?"}, []ProfileEvidence{{Path: "/application_defaults/requires_sponsorship", Quote: "false"}}))
 	profile.ApplicationDefaults.CustomAnswers = []domain.ApplicationAnswer{{Question: "Relevant experience?", Answer: "I coordinate projects.", Employer: "Fixture", JobID: "job-a"}}

@@ -234,14 +234,31 @@ func TestInterpreter_SalaryFromDefaults(t *testing.T) {
 	assert.Equal(t, "90000", r.Value)
 }
 
+// The general sponsorship answer covers a vacancy in a country where the
+// candidate has saved work rights, and nowhere else.
+func australianSponsorshipField() SnapField {
+	field := radioField("f0", "Require Sponsorship", "Yes", "No")
+	field.JobLocation = "Sydney, Australia"
+	return field
+}
+
+func withAustralianRights(p *domain.ResumeProfile) *domain.ResumeProfile {
+	p.ApplicationDefaults.WorkRights = []domain.ApplicationWorkRight{{Country: "Australia", Status: "Citizen"}}
+	return p
+}
+
 func TestInterpreter_SponsorshipNo(t *testing.T) {
 	si := &StepInterpreter{}
-	snap := makeSnap(radioField("f0", "Require Sponsorship", "Yes", "No"))
-	interp, err := si.InterpretStep(context.Background(), snap, basicProfile())
+	snap := makeSnap(australianSponsorshipField())
+	interp, err := si.InterpretStep(context.Background(), snap, withAustralianRights(basicProfile()))
 	require.NoError(t, err)
 	r := resFor(t, interp, "f0")
 	assert.Equal(t, "No", r.Value)
 	assert.Equal(t, SourceProfile, r.Source)
+
+	interp, err = si.InterpretStep(context.Background(), snap, basicProfile())
+	require.NoError(t, err)
+	assert.Empty(t, resFor(t, interp, "f0").Value, "without work rights for the vacancy country the general answer is not used")
 }
 
 func TestInterpreter_UnknownSponsorshipRequiresCandidateFact(t *testing.T) {
@@ -267,8 +284,8 @@ func TestInterpreter_SponsorshipYes(t *testing.T) {
 	p := basicProfile()
 	sponsorship := true
 	p.ApplicationDefaults.RequiresSponsorship = &sponsorship
-	snap := makeSnap(radioField("f0", "Require Sponsorship", "Yes", "No"))
-	interp, err := si.InterpretStep(context.Background(), snap, p)
+	snap := makeSnap(australianSponsorshipField())
+	interp, err := si.InterpretStep(context.Background(), snap, withAustralianRights(p))
 	require.NoError(t, err)
 	r := resFor(t, interp, "f0")
 	assert.Equal(t, "Yes", r.Value)

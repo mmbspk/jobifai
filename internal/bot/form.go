@@ -3300,6 +3300,9 @@ func (b *Bot) answerFormQuestion(ctx context.Context, lazy *lazyDocGen, question
 			field.JobLocation, field.JobTitle = lazy.job.Location, lazy.job.Title
 		}
 		profile := b.currentProfile()
+		if local, ok := sponsorshipQuestionResolution(field, profile); ok && local.Action == ActionFill && !local.Pending {
+			return validatedLegacyAnswer(local.Value, options)
+		}
 		if local, ok := deterministicResolve(field, profile); ok && local.Action == ActionFill && !local.Pending {
 			return validatedLegacyAnswer(local.Value, options)
 		}

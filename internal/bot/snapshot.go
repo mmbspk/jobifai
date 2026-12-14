@@ -117,6 +117,9 @@ type StepSnapshot struct {
 	// jobDescription is the verified listing text, used only as untrusted
 	// context for written responses. Never persisted or used as a fact.
 	jobDescription string
+	// listingAliases are earlier identities of this same vacancy (an earlier
+	// attempt's listing key), so a decision confirmed there is found again.
+	listingAliases []listingAlias
 }
 
 // FieldByRef returns the SnapField for the given ref, and false if the ref is stale
@@ -202,8 +205,7 @@ func scopeApplicationSnapshot(snap *StepSnapshot, lazy *lazyDocGen) {
 // Context-dependent answers are reusable only for the same vacancy. Candidate
 // facts such as contact information and named skills keep field-level reuse.
 func scopeJobDependentFields(snap *StepSnapshot, job linkedInJob) {
-	context, _ := json.Marshal([]string{job.ID, job.URL, normalizeLabel(job.Title), normalizeLabel(job.Location)})
-	digest := sha256.Sum256(context)
+	jobContext := jobContextFor(job)
 	for i := range snap.Fields {
 		f := &snap.Fields[i]
 		// All questions receive the verified listing context so country-scoped
@@ -215,9 +217,16 @@ func scopeJobDependentFields(snap *StepSnapshot, job linkedInJob) {
 		// Eligibility and sponsorship answers can depend on the vacancy's
 		// jurisdiction even when the visible label omits the country.
 		if isJobDependentQuestion(question) || isWorkAuthorizationQuestion(question) || matchesAny(strings.ToLower(question), "sponsor") || writtenResponseField(*f) {
-			f.JobContext = fmt.Sprintf("job:%x", digest[:16])
+			f.JobContext = jobContext
 		}
 	}
+}
+
+// jobContextFor is the vacancy scope of a job-dependent question.
+func jobContextFor(job linkedInJob) string {
+	context, _ := json.Marshal([]string{job.ID, job.URL, normalizeLabel(job.Title), normalizeLabel(job.Location)})
+	digest := sha256.Sum256(context)
+	return fmt.Sprintf("job:%x", digest[:16])
 }
 
 // SemanticSignature returns a stable hash that identifies the form step by its structure

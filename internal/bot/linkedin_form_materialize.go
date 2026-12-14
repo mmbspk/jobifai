@@ -161,7 +161,7 @@ func educationRecord(profile *domain.ResumeProfile, path string) (domain.Educati
 func resolveEducationField(field SnapField, profile *domain.ResumeProfile) (FieldResolution, bool) {
 	record, ok := educationRecord(profile, field.ProfileRecordPath)
 	if !ok {
-		return FieldResolution{}, false
+		return onlyEducationRecordField(field, profile)
 	}
 	value := ""
 	switch strings.Trim(countryWords(field.Label), " ") {
@@ -185,6 +185,46 @@ func resolveEducationField(field SnapField, profile *domain.ResumeProfile) (Fiel
 		return FieldResolution{}, false
 	}
 	if strings.TrimSpace(value) == "" {
+		return FieldResolution{}, false
+	}
+	return makeText(field.Ref, value), true
+}
+
+// onlyEducationRecordField answers a field of study or degree question that
+// the form did not tie to an education record, when the profile has exactly
+// one record. With more than one record the question stays with the model,
+// which must say which record it used. A choice list must offer the saved
+// value as shown.
+func onlyEducationRecordField(field SnapField, profile *domain.ResumeProfile) (FieldResolution, bool) {
+	if field.ProfileRecordPath != "" || profile == nil || len(profile.EducationDetails) != 1 {
+		return FieldResolution{}, false
+	}
+	record := profile.EducationDetails[0]
+	value := ""
+	switch strings.Trim(countryWords(field.Label), " ") {
+	case "education field of study", "field of study", "area of study", "major":
+		value = record.FieldOfStudy
+	case "education degree", "degree":
+		value = record.EducationLevel
+	default:
+		return FieldResolution{}, false
+	}
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return FieldResolution{}, false
+	}
+	if field.Type == SnapTypeSelect || field.Type == SnapTypeRadio {
+		matched := ""
+		for _, option := range field.Options {
+			if strings.EqualFold(normalizeLabel(option), normalizeLabel(value)) {
+				matched = option
+			}
+		}
+		if matched == "" {
+			return FieldResolution{}, false
+		}
+		value = matched
+	} else if field.Type != SnapTypeText && field.Type != SnapTypeTypeahead {
 		return FieldResolution{}, false
 	}
 	return makeText(field.Ref, value), true

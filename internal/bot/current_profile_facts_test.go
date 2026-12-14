@@ -90,7 +90,9 @@ func TestCurrentProfileFacts_CountrySponsorshipOverridesGeneralDefault(t *testin
 	}{
 		{"question country", "Do you require sponsorship in Australia?", "", "Yes"},
 		{"vacancy country", "Do you require sponsorship?", "Sydney, Australia", "Yes"},
-		{"different vacancy", "Do you require sponsorship?", "London, United Kingdom", "No"},
+		// No work rights are saved for the United Kingdom, so the general
+		// answer is not sent there.
+		{"different vacancy", "Do you require sponsorship?", "London, United Kingdom", ""},
 		{"unknown jurisdiction", "Do you require sponsorship?", "", ""},
 		{"conflicting jurisdictions", "Do you require sponsorship in Australia?", "London, United Kingdom", ""},
 	} {
@@ -112,6 +114,8 @@ func TestCurrentProfileFacts_CountrySponsorshipOverridesGeneralDefault(t *testin
 
 func TestCurrentProfileFacts_WarmSponsorshipRefreshesAfterCountryUpdate(t *testing.T) {
 	profile := basicProfile()
+	// A known status in the vacancy country lets the general answer cover it.
+	profile.ApplicationDefaults.WorkRights = []domain.ApplicationWorkRight{{Country: "Australia", Status: "Citizen"}}
 	snap := makeSnap(SnapField{Ref: "f0", Label: "Will sponsorship be necessary for employment?", JobLocation: "Australia", Type: SnapTypeRadio, Options: []string{"Yes", "No"}, Required: true})
 	snap.EmployerKey = "sponsorship-issuer"
 	server := newGroundedCountingServer(t, func([]byte) string {

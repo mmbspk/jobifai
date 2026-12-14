@@ -145,6 +145,11 @@ type FieldResolution struct {
 	// factDate is the ISO date a SourceFact answer for one box of a split
 	// date shows a part of, so the three boxes are checked as one date.
 	factDate string
+	// missingDetail names exactly which saved information a missing-profile
+	// result lacks, for the candidate's review.
+	missingDetail string
+	// confirmedID is the confirmed answer reused by an exact prior decision.
+	confirmedID string
 }
 
 // StepInterpretation is the result of interpreting all fields in a snapshot step.
@@ -251,6 +256,7 @@ func (si *StepInterpreter) InterpretStep(ctx context.Context, snap StepSnapshot,
 		}
 		toLLM = append(toLLM, field.Ref)
 	}
+	missingDetails := map[string]FieldResolution{}
 	counts := make(map[string]int)
 	for _, f := range snap.Fields {
 		counts[f.FieldSignature(snap.Platform)]++
@@ -302,6 +308,9 @@ func (si *StepInterpreter) InterpretStep(ctx context.Context, snap StepSnapshot,
 		if !localOK {
 			local, localOK = compositePhoneResolution(f, snap, profile)
 		}
+		if !localOK && !manualDeclaration(f) {
+			local, localOK = sponsorshipQuestionResolution(f, profile)
+		}
 		if !localOK {
 			if !manualDeclaration(f) {
 				local, localOK = deterministicResolve(f, profile)
@@ -337,9 +346,20 @@ func (si *StepInterpreter) InterpretStep(ctx context.Context, snap StepSnapshot,
 			}
 		}
 
+		// A decision the candidate confirmed for this exact question at this
+		// same vacancy, saved under an earlier attempt's listing key.
+		if res, ok := priorExactConfirmation(profile, snap, f); ok && groundedResolutionCompatible(f, "", res.Value) {
+			result.Fields = append(result.Fields, res)
+			continue
+		}
+
 		// Pass 2: field-level mapping lookup.
 		// fieldSig encodes platform + group + label + type + options — unique per field identity.
-		if res, ok := mapping.LookupField(f.FieldSignature(snap.Platform), snap.EmployerKey); ok {
+		res, ok := mapping.LookupField(f.FieldSignature(snap.Platform), snap.EmployerKey)
+		if !ok {
+			res, ok = aliasMappingLookup(mapping, snap, f)
+		}
+		if ok {
 			res.Ref = f.Ref
 			res.Source = SourceMapping
 			// Profile-bound entries: resolve the current value from the live profile so
@@ -410,6 +430,9 @@ func (si *StepInterpreter) InterpretStep(ctx context.Context, snap StepSnapshot,
 			continue
 		}
 
+		if missingLocal != nil && missingLocal.missingDetail != "" {
+			missingDetails[f.Ref] = *missingLocal
+		}
 		if missingLocal != nil && (si.LLM == nil ||
 			(missingLocal.Reason == PendingMissingProfile && !hasSupplementalFactSource(f, profile)) ||
 			(missingLocal.Reason == PendingInvalidOption && !hasConstraintAlternative(f, profile))) {
@@ -469,6 +492,11 @@ func (si *StepInterpreter) InterpretStep(ctx context.Context, snap StepSnapshot,
 				// result, not proof that the profile lacks a fact.
 				if ok && writtenResponseField(field) && (llmResolutions[i].Reason == PendingMissingProfile || llmResolutions[i].Reason == PendingUnverified) {
 					llmResolutions[i].Reason = PendingComposition
+				}
+				// The saved information was read locally and lacks this answer;
+				// a model that could not support one does not change that.
+				if missing, known := missingDetails[resolution.Ref]; known && llmResolutions[i].Action != ActionFill && (llmResolutions[i].Reason == PendingMissingProfile || llmResolutions[i].Reason == PendingUnverified) {
+					llmResolutions[i] = missing
 				}
 			}
 			result.Fields = append(result.Fields, llmResolutions...)
