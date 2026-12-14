@@ -190,6 +190,19 @@ func (se *StepExecutor) ExecuteStep(ctx context.Context, snap StepSnapshot, inte
 	filledThisStep := 0
 	attemptedThisStep := 0
 	var fillErrors []error
+	dates := newSplitDateFills(snap, interp)
+	recordFilled := func(f SnapField, res FieldResolution) error {
+		if se.AfterFieldFill != nil {
+			if err := se.AfterFieldFill(ctx, f, res); err != nil {
+				result.Outcome, result.Err = StepOutcomeError, err
+				return err
+			}
+		}
+		filledThisStep++
+		result.FieldsFilled++
+		result.FilledRefs = append(result.FilledRefs, res.Ref)
+		return nil
+	}
 	for _, res := range interp.Fields {
 		if res.Pending {
 			continue
@@ -200,6 +213,12 @@ func (se *StepExecutor) ExecuteStep(ctx context.Context, snap StepSnapshot, inte
 
 		f, ok := snap.FieldByRef(res.Ref)
 		if !ok {
+			result.FieldsFailed = append(result.FieldsFailed, res.Ref)
+			continue
+		}
+		group := dates.groupOf(res.Ref)
+		if group != "" && dates.failed[group] {
+			// A box of a date that already failed is never filled on its own.
 			result.FieldsFailed = append(result.FieldsFailed, res.Ref)
 			continue
 		}
@@ -231,22 +250,42 @@ func (se *StepExecutor) ExecuteStep(ctx context.Context, snap StepSnapshot, inte
 			}
 		}
 
-		if fillResult.Filled {
-			if se.AfterFieldFill != nil {
-				if err := se.AfterFieldFill(ctx, f, res); err != nil {
-					result.Outcome, result.Err = StepOutcomeError, err
+		if fillResult.Filled && group != "" {
+			// A box of a split date counts only once every box of the date is
+			// filled and still shows its part.
+			parts, complete := dates.filled(group, f, res)
+			if !complete {
+				continue
+			}
+			if err := verifySplitDate(ctx, filler, parts); err != nil {
+				result.FieldsFailed = append(result.FieldsFailed, dates.fail(group)...)
+				fillErrors = append(fillErrors, err)
+				continue
+			}
+			for _, part := range parts {
+				if err := recordFilled(part.field, part.res); err != nil {
 					return result, err
 				}
 			}
-			filledThisStep++
-			result.FieldsFilled++
-			result.FilledRefs = append(result.FilledRefs, res.Ref)
+		} else if fillResult.Filled {
+			if err := recordFilled(f, res); err != nil {
+				return result, err
+			}
 		} else if !fillResult.Skipped {
 			result.FieldsFailed = append(result.FieldsFailed, res.Ref)
+			if group != "" {
+				result.FieldsFailed = append(result.FieldsFailed, dates.fail(group)...)
+				fillErrors = append(fillErrors, fmt.Errorf("step_exec: split date %q was only partly filled", group))
+			}
 			if fillResult.Err != nil {
 				fillErrors = append(fillErrors, fillResult.Err)
 			}
 		}
+	}
+	// A date whose boxes were not all attempted is not complete either.
+	for _, group := range dates.incomplete() {
+		result.FieldsFailed = append(result.FieldsFailed, dates.fail(group)...)
+		fillErrors = append(fillErrors, fmt.Errorf("step_exec: split date %q was only partly filled", group))
 	}
 
 	// Hard fields failed: surface as error.

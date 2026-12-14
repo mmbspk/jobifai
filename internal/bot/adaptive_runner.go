@@ -624,6 +624,10 @@ func (f *linkedInRodFiller) Fill(ctx context.Context, field SnapField, res Field
 	return fillAdaptiveControl(ctx, f.page, field, res.Value, profile)
 }
 
+func (f *linkedInRodFiller) VerifyFilled(ctx context.Context, field SnapField, value string) error {
+	return verifyAdaptiveControlValue(ctx, f.page, field, value)
+}
+
 func (f *linkedInRodFiller) NavigateNext(ctx context.Context) (bool, error) {
 	page := f.page.Context(ctx)
 	// Capture pre-click progress bar step index as the advancement baseline.
@@ -1054,6 +1058,10 @@ func (f *seekRodFiller) Fill(ctx context.Context, field SnapField, res FieldReso
 		profile = f.bot.currentProfile()
 	}
 	return fillAdaptiveControl(ctx, f.page, field, res.Value, profile)
+}
+
+func (f *seekRodFiller) VerifyFilled(ctx context.Context, field SnapField, value string) error {
+	return verifyAdaptiveControlValue(ctx, f.page, field, value)
 }
 
 func (f *seekRodFiller) NavigateNext(ctx context.Context) (bool, error) {

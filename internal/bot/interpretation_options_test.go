@@ -44,7 +44,7 @@ func TestInterpretationOptions_LargeDropdownColdLearnsWarmReuses(t *testing.T) {
 }
 
 func TestInterpretationOptions_RemainBounded(t *testing.T) {
-	for _, options := range [][]formFieldOption{make([]formFieldOption, maxInterpretOptions+1), {{Label: strings.Repeat("x", maxInterpretOptionBytes+1)}}} {
+	for _, options := range [][]formFieldOption{make([]formFieldOption, domain.MaxAnswerFieldOptions+1), {{Label: strings.Repeat("x", maxInterpretOptionBytes+1)}}} {
 		field := SnapField{Truncated: true, BrowserField: &formField{Options: options}}
 		_, ok := expandInterpretationOptions(field)
 		require.False(t, ok)

@@ -65,6 +65,21 @@ and their pre-submit deferral is released for normal re-evaluation.
 - **Untouched:** history, submitted answers and submission holds.
 - **Timing:** the server runs the recheck in the background after the save returns. Saves made during a running recheck coalesce into one more pass.
 - **Failures:** they are logged and never fail the save.
+- **Same date rules as live answering:** the saved control keeps its captured
+  date format (`date_format` in the saved field) and, for long dropdowns, its
+  complete choices. A day, month or year box is rechecked as its caption's
+  question and is released only when that box can show its part (its list
+  offers the value, its width is known, and its own limits allow it). A
+  whole-date control takes its captured format and ISO bounds, and a control
+  with an unknown format is never released.
+- **What the recheck cannot see:** a box's siblings. It releases a box whose
+  own part fits; the next application still checks all three boxes together
+  before filling any of them.
+- **Older gaps:** gaps saved before the date format was recorded have no
+  format. A native date input is read as ISO; other text fields are treated
+  like a text field with no stated format, as live answering does. Such a gap
+  for a field whose format was actually unknown can be released once and asked
+  again by the next application, which then saves the format.
 
 ## Derived durations
 
@@ -119,6 +134,13 @@ or year):
   symbol or pay period, a "$" for a currency that is not a dollar, or any
   label that is not a band ("Negotiable") stops the set being learned. A
   decline label such as "Prefer not to say" is allowed and never chosen.
+- **Dotted thousands are refused:** an amount with a dot followed by exactly
+  three digits ("€100.000", "€12.500 per hour") is a thousands separator in
+  some locales and a decimal fraction in others. The locale is never guessed,
+  so such a set is neither learned nor answered, whatever the pay period.
+  Meanings stored before this rule are read again from the current labels at
+  answer time and refused too. One or two decimals ("€12.50") and comma
+  thousands ("€100,000") are read as before.
 - **Wording must name both:** the question, its help text or its options must
   name the currency (code, or a symbol such as "A$", "£" or "€") and exactly
   one pay period. A bare "$" does not say which dollar, so "Expected annual
@@ -285,7 +307,25 @@ per country, the visa expiry date, when saved as an exact date. Wording such as
   show the same date: month lists must offer all twelve months by full name,
   short name or number, typed boxes need a stated width ("DD") unless they are
   numeric or a year, and list boxes must offer the value. Otherwise none of
-  them is filled from facts.
+  them is filled from facts. Day lists (31 choices) and long year lists are
+  read from their complete choices, up to `domain.MaxAnswerFieldOptions` (512)
+  and 16 KB of labels, the same budget used to show a long dropdown's full
+  choices to interpretation. The stored snapshot stays compact and the full
+  option hash is unchanged. A longer list is not filled from facts.
+- **All three or none:** a box is filled from facts only when the same plan
+  fills its two siblings from facts with the same date and meaning. If one box
+  is answered another way or left for review, the fact answers for the others
+  are withdrawn and the boxes wait for review.
+- **Partly filled dates:** the boxes of a date count as filled only after all
+  three are filled and each still shows its part (a picker that resets the day
+  when the year changes fails the date). If any box fails, the remaining boxes
+  are not filled and every box of the date is reported as failed: nothing is
+  recorded as answered, no form rejection is reported against the meaning, and
+  the step stops. Values already set are left as they are, never cleared or
+  rolled back. On the next scan a box that shows a value blocks fact answers
+  for the whole date, because values are never read back; the date is then
+  handled by the existing path. Controls recovered by form structure recovery
+  keep only the check each of their fills makes.
 - **Checked after filling:** a typed date must still show the requested value
   shortly after the fill, so a picker that reformats or clears it counts as a
   failed fill. An ISO date proposed by another path for a field that states a
@@ -305,22 +345,32 @@ explicit ARIA name (`aria-labelledby` or `aria-label`) must agree with the
 captured caption, meaning one's words appear together and in order in the
 other's (a name that adds a hint still agrees). Its ARIA role must suit the
 control kind: a textbox for text, a combobox or listbox for a list, radio roles
-for radio groups, and so on. A disagreement means the caption may belong to
+for radio groups, a checkbox, switch or group role for checkbox groups, and so
+on. A checkbox group's name and role are read only from a fieldset or
+`role="group"` owner that holds every option; an option's own name never names
+the group. A disagreement means the caption may belong to
 another control, so the fact answer is not used. Controls with no ARIA name or
 role are not affected. The check reads attributes already captured with the
 form; it makes no model call and no extra browser request.
 
 ## Not included yet
 
-- Option sets other than Yes/No, durations and salary bands.
-- Day lists and long year lists in split dates: the capture keeps at most 20
-  options, so such boxes are not filled from facts.
-- Date pickers that only accept a selection from their calendar, and pickers
-  that are autocomplete controls.
-- Rechecking saved gaps does not see a split date's caption, so a gap saved
-  for a day, month or year box is not released by the recheck. It is also not
-  told a date format, so a gap for a date field with an unknown format can be
-  released and then asked again by the next application.
+- Option sets other than Yes/No, durations and salary bands. Unknown decline
+  wording and sets with more than one decline label stay refused.
+- Date pickers that are read-only, that only accept a selection from their
+  calendar, or that are autocomplete controls. They have no captured semantics
+  that say which day a click or suggestion means, so they are not filled from
+  facts. Day and month order is still never taken from a locale.
+- Split dates with a list longer than 512 choices or 16 KB of labels.
+- Completing a partly filled split date. Box values are never read back, so a
+  date left partly filled by a failed step is not completed from facts.
+- Background answering does not yet pass a saved control's date format to its
+  model proposal; only the free recheck uses it.
+- Pay amounts written with dotted thousands ("€100.000"), even on sites whose
+  locale uses them.
+- Meanings learned for rich-text editors while they were still classified as
+  text controls may need to be learned again as textarea controls. ARIA name
+  agreement stays the containment rule above.
 - Form-rejection reporting on Greenhouse for radio and checkbox groups,
   custom dropdowns, rich text, split dates and embedded (iframe) forms, and
   for errors not linked to their control. The supported markup was checked

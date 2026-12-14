@@ -630,7 +630,12 @@ const jsScanFieldsInner = `
 		});
 		if(options.length===1&&(!question||question===cb.id||question===cb.name))question=options[0].label;
 		if(options.length===1&&/^i currently attend this institution$/i.test(options[0].label.trim()))question=options[0].label;
-		fields.push({ type: 'checkbox', name: cb.name || groupKey, question, options, group: sectionGroupFor(cb), helpText: helpTextFor(cb), required: all.some(x => x.required || x.getAttribute('aria-required') === 'true') });
+		// The group's explicit ARIA name and role come only from an owner that
+		// holds every option; an option's own name never names the question.
+		const cbOwner = all.length > 1 ? cb.closest('[role="group"], fieldset') : null;
+		const namedOwner = cbOwner && all.every(x => cbOwner.contains(x)) ? cbOwner : null;
+		fields.push({ type: 'checkbox', name: cb.name || groupKey, question, options, group: sectionGroupFor(cb), helpText: helpTextFor(cb), required: all.some(x => x.required || x.getAttribute('aria-required') === 'true'),
+		              a11yName: accessibleName(namedOwner), a11yRole: namedOwner ? (namedOwner.getAttribute('role') || '') : '' });
 	});
 
 	// Seek review step: custom checkbox widgets (role=checkbox) without native inputs.

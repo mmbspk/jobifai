@@ -514,6 +514,10 @@ func (f *greenhouseRodFiller) Fill(ctx context.Context, field SnapField, res Fie
 	return fillAdaptiveControl(ctx, f.page, field, res.Value)
 }
 
+func (f *greenhouseRodFiller) VerifyFilled(ctx context.Context, field SnapField, value string) error {
+	return verifyAdaptiveControlValue(ctx, f.page, field, value)
+}
+
 // currentPageURL returns the current URL of a page, or "" on error.
 func currentPageURL(page *rod.Page) string {
 	res, err := page.Eval(`() => window.location.href`)

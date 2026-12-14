@@ -139,6 +139,9 @@ type FieldResolution struct {
 	factEvidence []string
 	// factMeaning is the shared meaning signature behind a SourceFact answer.
 	factMeaning string
+	// factDate is the ISO date a SourceFact answer for one box of a split
+	// date shows a part of, so the three boxes are checked as one date.
+	factDate string
 }
 
 // StepInterpretation is the result of interpreting all fields in a snapshot step.
@@ -476,6 +479,8 @@ func (si *StepInterpreter) InterpretStep(ctx context.Context, snap StepSnapshot,
 			result.LLMUsed = true
 		}
 	}
+
+	requireWholeSplitDates(snap, &result)
 
 	// Optional questions without an observed employer rejection can stay blank.
 	// Capture, provider and output failures keep their operational handling.

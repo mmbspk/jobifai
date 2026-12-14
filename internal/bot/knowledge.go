@@ -50,16 +50,21 @@ func newSampledAnswerKnowledge(f *facts.Store, q *questions.Store, sampleRate fl
 
 func questionShape(f SnapField) (questions.Shape, bool) {
 	kind, ok := knowledge.KindFor(string(f.Type), f.InputType)
-	if !ok || f.Truncated {
+	if !ok {
 		return questions.Shape{}, false
 	}
 	// A day, month or year box asks the question of its caption: the three
-	// boxes of one split date share one meaning, never "Day" on its own.
+	// boxes of one split date share one meaning, never "Day" on its own. The
+	// shape never includes a box's choices, so a long day or year list is read
+	// from its complete choices by the date adapter instead.
 	if datePartOf(f) != "" {
 		if strings.TrimSpace(f.Group) == "" {
 			return questions.Shape{}, false
 		}
 		return questions.Shape{Text: f.Group, Help: f.HelpText, Kind: answerkit.DateControl}, true
+	}
+	if f.Truncated {
+		return questions.Shape{}, false
 	}
 	return questions.Shape{Text: f.Label, Help: f.HelpText, Kind: kind, Options: append([]string(nil), f.Options...)}, true
 }
@@ -158,7 +163,11 @@ func (k *knowledgeBase) Resolve(ctx context.Context, user string, snap StepSnaps
 		}
 	}
 	evidence = append(evidence, fmt.Sprintf("Shared question meaning %s, version %d; concept=%s", meaning.Signature[:12], meaning.Version, meaning.Requirement.Concept))
-	return FieldResolution{Ref: f.Ref, Source: SourceFact, Action: ActionFill, Value: value, factEvidence: evidence, factMeaning: meaning.Signature}, true
+	resolution := FieldResolution{Ref: f.Ref, Source: SourceFact, Action: ActionFill, Value: value, factEvidence: evidence, factMeaning: meaning.Signature}
+	if datePartOf(f) != "" {
+		resolution.factDate = used[0].Value.String
+	}
+	return resolution, true
 }
 
 func (k *knowledgeBase) ReportRejected(ctx context.Context, user, signature string) {

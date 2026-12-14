@@ -107,6 +107,7 @@ export interface ApplicationAnswerField {
   input_type?: string
   group?: string
   help_text?: string
+  date_format?: string
 }
 
 export type ApplicationAnswerReviewState = 'active' | 'history' | 'optional'

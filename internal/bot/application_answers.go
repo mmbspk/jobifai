@@ -238,7 +238,7 @@ func reviewEncounterIdentity(lazy *lazyDocGen, snap StepSnapshot, f SnapField, p
 	if expanded, ok := expandInterpretationOptions(f); ok && len(expanded.Options) <= domain.MaxAnswerFieldOptions {
 		saved = expanded
 	}
-	encounter.Field = &domain.ApplicationAnswerField{Version: 1, Type: string(saved.Type), Options: append([]string(nil), saved.Options...), OptionValues: append([]string(nil), saved.OptionValues...), Required: saved.Required, Truncated: saved.Truncated, MaxChars: saved.MaxChars, MinValue: saved.MinValue, MaxValue: saved.MaxValue, StepValue: saved.StepValue, Pattern: saved.Pattern, InputType: saved.InputType, Group: saved.Group, HelpText: saved.HelpText}
+	encounter.Field = &domain.ApplicationAnswerField{Version: 1, Type: string(saved.Type), Options: append([]string(nil), saved.Options...), OptionValues: append([]string(nil), saved.OptionValues...), Required: saved.Required, Truncated: saved.Truncated, MaxChars: saved.MaxChars, MinValue: saved.MinValue, MaxValue: saved.MaxValue, StepValue: saved.StepValue, Pattern: saved.Pattern, InputType: saved.InputType, Group: saved.Group, HelpText: saved.HelpText, DateFormat: saved.DateFormat}
 
 	if lazy != nil {
 		encounter.AttemptID = lazy.attemptID

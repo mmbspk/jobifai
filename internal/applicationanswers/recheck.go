@@ -4,7 +4,9 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"math"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/rs/zerolog/log"
@@ -110,21 +112,18 @@ func (s *Service) RecheckGaps(ctx context.Context, userID string) int {
 	}
 	released := 0
 	for _, c := range candidates {
-		kind, ok := knowledge.KindFor(c.field.Type, c.field.InputType)
-		if !ok || c.field.Truncated {
+		shape, spec, box, ok := savedQuestion(c.question, c.field)
+		if !ok {
 			continue
 		}
-		spec := answerkit.ControlSpec{Kind: kind, Required: c.field.Required, MaxChars: c.field.MaxChars, Pattern: c.field.Pattern}
-		for i, label := range c.field.Options {
-			spec.Options = append(spec.Options, answerkit.Option{ID: strconv.Itoa(i), Label: label})
-		}
 		q := knowledge.Question{
-			Shape:   questions.Shape{Text: c.question, Help: c.field.HelpText, Kind: kind, Options: c.field.Options},
+			Shape:   shape,
 			Spec:    spec,
 			Scope:   answerkit.Scope{Question: c.signature, Employer: c.employer, Job: c.jobID, Platform: c.platform},
 			Context: map[string]string{"job.country": c.country},
 		}
-		if _, _, _, ok := s.Knowledge.Answer(ctx, userID, q); !ok {
+		_, used, _, ok := s.Knowledge.Answer(ctx, userID, q)
+		if !ok || box != nil && !splitDatePartShows(*box, used) {
 			continue
 		}
 		if err := s.transaction(ctx, userID, func(tx *sql.Tx) error {
@@ -161,4 +160,64 @@ func (s *Service) gapCandidates(ctx context.Context, userID string) ([]gapCandid
 		out = append(out, c)
 	}
 	return out, rows.Err()
+}
+
+// savedQuestion rebuilds the question and control of a saved gap with the
+// same date rules as live answering: a split day, month or year box asks the
+// question of its caption and takes only its own part, a whole-date control
+// takes its captured format, and an unknown format is never answered.
+func savedQuestion(question string, field domain.ApplicationAnswerField) (questions.Shape, answerkit.ControlSpec, *answerkit.DatePartBox, bool) {
+	kind, ok := knowledge.KindFor(field.Type, field.InputType)
+	if !ok {
+		return questions.Shape{}, answerkit.ControlSpec{}, nil, false
+	}
+	spec := answerkit.ControlSpec{Kind: kind, Required: field.Required, MaxChars: field.MaxChars, Pattern: field.Pattern, Minimum: bound(field.MinValue), Maximum: bound(field.MaxValue), Step: bound(field.StepValue)}
+	if part := answerkit.DatePart(question); part != "" {
+		group := strings.Join(strings.Fields(field.Group), " ")
+		box := answerkit.DatePartBox{Part: part, ControlType: field.Type, Options: field.Options, Stated: field.DateFormat, MaxChars: field.MaxChars, Pattern: field.Pattern, Min: field.MinValue, Max: field.MaxValue, Step: field.StepValue}
+		format, ok := box.Format()
+		if group == "" || field.Truncated || !ok {
+			return questions.Shape{}, answerkit.ControlSpec{}, nil, false
+		}
+		spec.Kind, spec.DateFormat, spec.Minimum, spec.Maximum = answerkit.DateControl, format, nil, nil
+		return questions.Shape{Text: group, Help: field.HelpText, Kind: answerkit.DateControl}, spec, &box, true
+	}
+	if field.Truncated {
+		return questions.Shape{}, answerkit.ControlSpec{}, nil, false
+	}
+	for i, label := range field.Options {
+		spec.Options = append(spec.Options, answerkit.Option{ID: strconv.Itoa(i), Label: label})
+	}
+	format := field.DateFormat
+	if format == "" && field.InputType == "date" {
+		format = answerkit.ISODateFormat
+	}
+	spec, ok = answerkit.DateControlFor(spec, format, field.MinValue, field.MaxValue, field.StepValue)
+	if !ok {
+		return questions.Shape{}, answerkit.ControlSpec{}, nil, false
+	}
+	return questions.Shape{Text: question, Help: field.HelpText, Kind: kind, Options: field.Options}, spec, nil, true
+}
+
+// splitDatePartShows checks that one exact date answered the box and that the
+// box can show its part, as live answering does for each box.
+func splitDatePartShows(box answerkit.DatePartBox, used []answerkit.Fact) bool {
+	if len(used) == 0 {
+		return false
+	}
+	for _, fact := range used {
+		if fact.Value.Kind != answerkit.Date || fact.Value.String != used[0].Value.String {
+			return false
+		}
+	}
+	_, ok := box.Shows(used[0].Value.String)
+	return ok
+}
+
+func bound(raw string) *float64 {
+	v, err := strconv.ParseFloat(strings.TrimSpace(raw), 64)
+	if err != nil || math.IsNaN(v) || math.IsInf(v, 0) {
+		return nil
+	}
+	return &v
 }
