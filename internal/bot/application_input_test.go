@@ -252,3 +252,32 @@ func TestHeldApplicationResumesOnItsOwnTab(t *testing.T) {
 	assert.Equal(t, domain.ApplicationInputAnswered, items[0].State)
 	assert.Equal(t, "job-changed", items[0].Jobs[0].JobID)
 }
+
+// The LinkedIn external-ATS branch of AI Apply records a deferral exactly like
+// the native path, so the job can be retried once its question is answered.
+func TestAIApplyHeldForInputRecordsTheRetryableDeferralRow(t *testing.T) {
+	database := openMappingDB(t)
+	_, err := database.Exec("INSERT INTO users(id,email,password_hash) VALUES('candidate','candidate@fixture.test','fixture')")
+	require.NoError(t, err)
+	m := &Manager{db: database}
+	ac := newAttemptContext("candidate", "linkedin", "job-ats", "https://www.linkedin.com/jobs/view/7/", "Coordinator", "Acme Ltd", "applyFromURL", "")
+	beginAttempt(database, ac)
+	interp := StepInterpretation{Paused: true, Fields: []FieldResolution{{Ref: "f0", Source: SourceReview, Action: ActionSkip, Pending: true, Reason: PendingNeedsPermission}}}
+	cause := pausedStepError("", 1, interp)
+
+	lazy := &lazyDocGen{}
+	assert.False(t, heldForInput(cause, lazy), "no request: an ordinary deferral")
+	lazy.inputRequestID = "req-1"
+	assert.True(t, heldForInput(cause, lazy))
+	assert.False(t, heldForInput(errors.New("external_ats: page failed"), lazy), "technical failures are not held for input")
+	assert.False(t, heldForInput(errAlreadyApplied, lazy))
+
+	m.recordHeldForInput(t.Context(), ac, "candidate", "linkedin", "Acme Ltd", "Coordinator", "", ac.URL, "easy apply: "+cause.Error(), 8, "fit", cause)
+	var reason, failureCode, outcome, reasonCode string
+	require.NoError(t, database.QueryRow(`SELECT skip_reason,failure_code FROM jobs_skipped WHERE user_id='candidate' AND id='job-ats'`).Scan(&reason, &failureCode))
+	assert.Contains(t, reason, "easy apply: application deferred")
+	assert.Equal(t, "answer_confirmation", failureCode)
+	require.NoError(t, database.QueryRow(`SELECT outcome,reason_code FROM apply_attempts WHERE id=?`, ac.AttemptID).Scan(&outcome, &reasonCode))
+	assert.Equal(t, string(OutcomeBlocked), outcome)
+	assert.Equal(t, "answer_confirmation", reasonCode)
+}

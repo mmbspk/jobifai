@@ -1826,6 +1826,11 @@ func (m *Manager) ApplyFromURL(ctx context.Context, userID, jobURL, market strin
 			}
 			atsErr := b.externalATSApply(ctx, jobPage, lazy, ac, externalDest)
 			b.recordDeferredInput(ctx, lazy, atsErr)
+			if heldForInput(atsErr, lazy) {
+				// Same Cannot Apply row as a native deferral, so Retry can queue it.
+				m.recordHeldForInput(ctx, ac, userID, string(platform), company, role, location, jobURL, applyLabel+": "+atsErr.Error(), score, scoreReason, atsErr)
+				return ApplyFromURLResult{Company: company, Role: role, Score: score, ScoreReason: scoreReason, JobID: jobID, InputRequestID: lazy.inputRequestID, InputSkipped: lazy.inputSkipped}, atsErr
+			}
 			if atsErr != nil && !errors.Is(atsErr, errAlreadyApplied) {
 				log.Error().Err(atsErr).Str("job_id", jobID).Str("dest", externalDest).Msg("ai apply: external ATS failed")
 				finishAttempt(m.db, ac, classifyApplyOutcome(atsErr), "apply", "external_ats_error", atsErr.Error())
@@ -1872,18 +1877,8 @@ func (m *Manager) ApplyFromURL(ctx context.Context, userID, jobURL, market strin
 	}
 	applyErr = b.applyAttempt(ctx, jobPage, lazy, ac)
 
-	if applyErr != nil && !errors.Is(applyErr, errAlreadyApplied) && lazy.inputRequestID != "" && (lazy.inputSkipped || isCandidateDeferral(applyErr)) {
-		// Waiting for an answer is not a failed application: the job is
-		// listed with questions to answer, not in Cannot Apply.
-		fullReason := applyLabel + ": " + applyErr.Error()
-		if _, err := m.db.ExecContext(context.WithoutCancel(ctx),
-			`INSERT OR IGNORE INTO jobs_skipped(id,user_id,platform,company,role,location,link,skip_reason,suitability_score,suitability_reasoning,viewed_at)
-			 VALUES(?,?,?,?,?,?,?,?,?,?,datetime('now'))`,
-			jobID, userID, string(platform), company, role, location, jobURL, fullReason, score, scoreReason,
-		); err != nil {
-			log.Error().Err(err).Str("user_id", userID).Str("job_id", jobID).Msg("ai apply: record deferred application failed")
-		}
-		finishAttempt(m.db, ac, classifyApplyOutcome(applyErr), "apply", "apply_error", applyErr.Error())
+	if heldForInput(applyErr, lazy) {
+		m.recordHeldForInput(ctx, ac, userID, string(platform), company, role, location, jobURL, applyLabel+": "+applyErr.Error(), score, scoreReason, applyErr)
 		return ApplyFromURLResult{Company: company, Role: role, Score: score, ScoreReason: scoreReason, JobID: jobID, InputRequestID: lazy.inputRequestID, InputSkipped: lazy.inputSkipped}, applyErr
 	}
 
@@ -2009,6 +2004,26 @@ func (m *Manager) ApplyFromURL(ctx context.Context, userID, jobURL, market strin
 	}
 	finishAttempt(m.db, ac, finalOutcome, "submitted", "", "")
 	return ApplyFromURLResult{JobID: jobID, Company: company, Role: role, Score: score, ScoreReason: scoreReason}, nil
+}
+
+// heldForInput reports an AI Apply that waited for, or was deferred or
+// skipped on, a required answer: not a failed application.
+func heldForInput(err error, lazy *lazyDocGen) bool {
+	return err != nil && !errors.Is(err, errAlreadyApplied) && lazy != nil && lazy.inputRequestID != "" && (lazy.inputSkipped || isCandidateDeferral(err))
+}
+
+// recordHeldForInput writes the job's diagnostic row and attempt outcome the
+// way a native deferral does. The row is listed with questions to answer
+// (not in Cannot Apply) while its request is open, and Retry queues it.
+func (m *Manager) recordHeldForInput(ctx context.Context, ac *AttemptContext, userID, platform, company, role, location, jobURL, reason string, score int, scoreReason string, cause error) {
+	if _, err := m.db.ExecContext(context.WithoutCancel(ctx),
+		`INSERT OR IGNORE INTO jobs_skipped(id,user_id,platform,company,role,location,link,skip_reason,suitability_score,suitability_reasoning,viewed_at)
+		 VALUES(?,?,?,?,?,?,?,?,?,?,datetime('now'))`,
+		ac.JobID, userID, platform, company, role, location, jobURL, reason, score, scoreReason,
+	); err != nil {
+		log.Error().Err(err).Str("user_id", userID).Str("job_id", ac.JobID).Msg("ai apply: record deferred application failed")
+	}
+	finishAttempt(m.db, ac, classifyApplyOutcome(cause), "apply", "apply_error", cause.Error())
 }
 
 func newJobID() string {

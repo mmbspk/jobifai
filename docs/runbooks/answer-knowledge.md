@@ -337,6 +337,10 @@ contract is in `docs/design/pending-application-input.md`.
   tab is open and that the question still has the same choices, and
   re-interprets the step. Anything stale ends as a deferral with the answer
   kept for a retry; nothing is replayed blindly.
+- **Answer without reuse:** it is saved for that question and employer only.
+  The application continues if the answer path picks it up when the step is
+  read again; if the same question still blocks, the application is deferred
+  for a retry rather than asking the candidate twice.
 - **Answer later, timeout, stop, logout, restart:** the tab is released and the
   request stays deferred. The job is listed with questions to answer, not in
   Cannot Apply, and is not retried in the same run. A restart turns live waits
