@@ -9,7 +9,7 @@ async function stub(page: Page) {
   const request = () => ({
     id: 'req-1', review_id: 'rev-1', kind: 'permission', state: 'waiting', question: 'Do you consent to a reference check?', reason: 'This employer asks for your permission.',
     field: { version: 1, type: 'radio', options: ['Yes', 'No'] }, jobs: [{ job_id: 'j1', title: 'Store Manager', employer: 'Acme Foods', link: 'https://jobs.example.com/1', source: 'bot' }],
-    live: true, deadline: new Date(Date.now() + 170_000).toISOString(), revision: 3, created_at: '', updated_at: '',
+    live: true, deadline: new Date(Date.now() + 170_000).toISOString(), seconds_left: 170, revision: 3, created_at: '', updated_at: '',
   })
   await page.addInitScript(() => { localStorage.setItem('access_token', 'fixture-token') })
   await page.route('**/api/**', async route => {
@@ -44,7 +44,7 @@ test('desktop: answer a waiting question from the header without leaving the pag
   await expect(panel.getByRole('radio', { name: 'Yes' })).toBeChecked()
   await panel.getByRole('button', { name: 'Answer and continue' }).click()
   await expect(panel.getByText('Answer saved. The application is continuing.')).toBeVisible()
-  expect(state.answers).toEqual([expect.objectContaining({ answer: 'Yes', revision: 3, reuse: expect.objectContaining({ scope: 'employer' }) })])
+  expect(state.answers).toEqual([expect.objectContaining({ answer: 'Yes', revision: 3, reuse: expect.objectContaining({ scope: 'employer', meaning: expect.objectContaining({ kind: 'verification_consent', decision: 'allow', methods: ['reference_check'] }) }) })])
   await panel.getByRole('button', { name: 'Close questions' }).click()
   await expect(page.getByRole('button', { name: /Answers needed/ })).toHaveCount(0)
 })

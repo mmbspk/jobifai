@@ -17,7 +17,7 @@ export function ApplicationInputInline({ requestId }: { requestId: string }) {
       <p>Could not load the question. Your draft is kept.</p>
       <Button variant="secondary" onClick={() => void requests.refetch()}>Try again</Button>
     </div>}
-    {entry && <ApplicationInputItem item={entry.item} outcome={entry.outcome} />}
+    {entry && <ApplicationInputItem item={entry.item} outcome={entry.outcome} receivedAt={requests.dataUpdatedAt} />}
     {!requests.isPending && !requests.isError && !entry && <p role="status" className="text-sm text-[var(--color-text-muted)]">This application no longer needs your answer. Check its result in Jobs.</p>}
   </section>
 }

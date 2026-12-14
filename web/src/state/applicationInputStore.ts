@@ -28,8 +28,21 @@ let opener: HTMLElement | null = null
 const drafts = new Map<string, Drafts>()
 const outcomes = new Map<string, Outcomes>()
 const emptyOutcomes: Outcomes = {}
+let currentUser: string | null = null
 
-const storageKey = (userId: string) => 'jobifai:application-input-drafts:' + userId
+const STORAGE_PREFIX = 'jobifai:application-input-drafts:'
+const storageKey = (userId: string) => STORAGE_PREFIX + userId
+
+function removeStoredDrafts(keep?: string) {
+  try {
+    const keys: string[] = []
+    for (let i = 0; i < sessionStorage.length; i++) {
+      const key = sessionStorage.key(i)
+      if (key?.startsWith(STORAGE_PREFIX) && key !== (keep && storageKey(keep))) keys.push(key)
+    }
+    keys.forEach(k => sessionStorage.removeItem(k))
+  } catch { /* Storage may be unavailable. */ }
+}
 const emit = () => listeners.forEach(l => l())
 const subscribe = (l: () => void) => { listeners.add(l); return () => { listeners.delete(l) } }
 
@@ -88,7 +101,24 @@ export const applicationInputStore = {
     outcomes.set(userId, kept)
     emit()
   },
+  // A different account signed in: close the queue and drop every other account's data.
+  setUser(userId: string | null) {
+    if (!userId || userId === currentUser) return
+    const switched = currentUser !== null
+    currentUser = userId
+    for (const key of [...drafts.keys()]) if (key !== userId) drafts.delete(key)
+    for (const key of [...outcomes.keys()]) if (key !== userId) outcomes.delete(key)
+    removeStoredDrafts(userId)
+    if (switched) { panelOpen = false; opener = null }
+    emit()
+  },
+  // Sign-out removes drafts from memory and sessionStorage.
+  signOut() {
+    removeStoredDrafts()
+    applicationInputStore.reset()
+  },
   reset() {
+    currentUser = null
     panelOpen = false
     opener = null
     drafts.clear()

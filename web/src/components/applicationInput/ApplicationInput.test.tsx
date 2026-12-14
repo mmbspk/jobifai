@@ -13,7 +13,8 @@ import { ApplicationInputInline } from './ApplicationInputInline'
 import { ApplicationInputSettingsFields } from '../settings/ApplicationInputSettings'
 import { boundedInputSettings } from '../../lib/applicationInput'
 
-vi.mock('../../contexts/AuthContext', () => ({ useAuth: () => ({ user: { id: 'candidate' } }) }))
+const auth = vi.hoisted(() => ({ id: 'candidate' }))
+vi.mock('../../contexts/AuthContext', () => ({ useAuth: () => ({ user: { id: auth.id } }) }))
 vi.mock('../../api/applicationInput', () => ({ applicationInputApi: {
   summary: vi.fn(), requests: vi.fn(), answer: vi.fn(), later: vi.fn(), skip: vi.fn(), retry: vi.fn(), settings: vi.fn(), saveSettings: vi.fn(),
 } }))
@@ -22,7 +23,7 @@ const api = vi.mocked(applicationInputApi)
 const job = (employer = 'Harbour Clinic', id = 'job-1') => ({ job_id: id, title: 'Practice Coordinator', employer, link: 'https://jobs.example.com/' + id, source: 'bot' as const })
 const waiting: ApplicationInputRequest = {
   id: 'req-wait', review_id: 'rev-1', kind: 'missing_information', state: 'waiting', question: 'What is your notice period?', reason: 'Your profile does not say how soon you can start.',
-  field: { version: 1, type: 'select', options: ['Two weeks', 'One month'] }, jobs: [job()], live: true, deadline: new Date(Date.now() + 150_000).toISOString(), revision: 4, created_at: '', updated_at: '',
+  field: { version: 1, type: 'select', options: ['Two weeks', 'One month'] }, jobs: [job()], live: true, deadline: new Date(Date.now() + 150_000).toISOString(), seconds_left: 150, revision: 4, created_at: '', updated_at: '',
 }
 const deferred: ApplicationInputRequest = {
   id: 'req-later', review_id: 'rev-2', kind: 'conflict', state: 'deferred', question: 'Which city do you live in?', reason: 'Your profile and CV list different cities.',
@@ -49,6 +50,7 @@ function mount(ui: React.ReactNode) {
 
 beforeEach(() => {
   vi.clearAllMocks()
+  auth.id = 'candidate'
   sessionStorage.clear()
   applicationInputStore.reset()
   summary = { waiting: 1, deferred: 1, intake_paused: false }
@@ -281,7 +283,7 @@ describe('actions', () => {
   })
 
   it('switches to deferred actions when the countdown expires', async () => {
-    items = [{ ...waiting, deadline: new Date(Date.now() + 1200).toISOString() }]
+    items = [{ ...waiting, seconds_left: 1 }]
     act(() => applicationInputStore.open())
     mount(<ApplicationInputPanel />)
     expect(await screen.findByRole('button', { name: 'Answer and continue' })).toBeInTheDocument()
@@ -338,6 +340,125 @@ describe('reuse scope', () => {
     await user.click(screen.getByRole('radio', { name: 'Yes' }))
     await user.click(screen.getByRole('button', { name: 'Answer and continue' }))
     await waitFor(() => expect(api.answer).toHaveBeenCalledWith('req-perm', expect.objectContaining({ answer: 'Yes', revision: 1, reuse: expect.objectContaining({ scope: 'employer' }) })))
+  })
+})
+
+describe('permission meaning', () => {
+  it('saves permissions as verification consent prefilled from the chosen option', async () => {
+    const user = userEvent.setup()
+    items = [permission]
+    api.answer.mockResolvedValue({ ...permission, state: 'answered', revision: 2 })
+    act(() => applicationInputStore.open())
+    mount(<ApplicationInputPanel />)
+    await user.click(await screen.findByRole('radio', { name: 'Yes' }))
+    expect(screen.getByText('You allow reference checks.')).toBeInTheDocument()
+    await user.click(screen.getByRole('radio', { name: 'No' }))
+    expect(screen.getByText('You decline reference checks.')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Change where to reuse it' }))
+    expect(screen.getByLabelText('Information type')).toHaveValue('verification_consent')
+    expect(screen.getByLabelText('Your verification decision')).toHaveValue('decline')
+    expect(screen.getByRole('checkbox', { name: 'Reference checks' })).toBeChecked()
+    expect(screen.getByRole('checkbox', { name: 'Background checks' })).not.toBeChecked()
+    await user.click(screen.getByRole('button', { name: 'Answer and continue' }))
+    await waitFor(() => expect(api.answer).toHaveBeenCalledWith('req-perm', expect.objectContaining({ answer: 'No', reuse: expect.objectContaining({ scope: 'employer', meaning: expect.objectContaining({ kind: 'verification_consent', decision: 'decline', methods: ['reference_check'] }) }) })))
+  })
+
+  it('blocks saving a permission as a plain fact', async () => {
+    const user = userEvent.setup()
+    items = [permission]
+    act(() => applicationInputStore.open())
+    mount(<ApplicationInputPanel />)
+    await user.click(await screen.findByRole('radio', { name: 'Yes' }))
+    await user.click(screen.getByRole('button', { name: 'Change where to reuse it' }))
+    await user.selectOptions(screen.getByLabelText('Information type'), 'fact')
+    expect(screen.getByText('Save this as a permission, not as a fact or preference.')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Answer and continue' })).toBeDisabled()
+    await user.selectOptions(screen.getByLabelText('Information type'), 'verification_consent')
+    await user.selectOptions(screen.getByLabelText('Your verification decision'), 'allow')
+    await user.click(screen.getByRole('checkbox', { name: 'Reference checks' }))
+    expect(screen.getByRole('button', { name: 'Answer and continue' })).toBeEnabled()
+    expect(api.answer).not.toHaveBeenCalled()
+  })
+
+  it('asks for methods when the question does not name them', async () => {
+    const user = userEvent.setup()
+    items = [{ ...permission, question: 'Do you agree to pre-employment verification?' }]
+    act(() => applicationInputStore.open())
+    mount(<ApplicationInputPanel />)
+    await user.click(await screen.findByRole('radio', { name: 'Yes' }))
+    expect(screen.getByText('Choose which methods this permission covers.')).toBeInTheDocument()
+    expect(screen.getByLabelText('Your verification decision')).toHaveValue('allow')
+    expect(screen.getByRole('button', { name: 'Answer and continue' })).toBeDisabled()
+    await user.click(screen.getByRole('checkbox', { name: 'Background checks' }))
+    expect(screen.getByRole('button', { name: 'Answer and continue' })).toBeEnabled()
+  })
+})
+
+describe('countdown source', () => {
+  it('counts from seconds_left at fetch time, not the device clock against the deadline', async () => {
+    items = [{ ...waiting, deadline: new Date(Date.now() - 3_600_000).toISOString(), seconds_left: 150 }]
+    act(() => applicationInputStore.open())
+    mount(<ApplicationInputPanel />)
+    expect(await screen.findByText(/^2:(30|29) left$/)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Answer and continue' })).toBeInTheDocument()
+    expect(screen.queryByText(/Time ran out/)).not.toBeInTheDocument()
+    expect(screen.getByText(/^Open until/)).toBeInTheDocument()
+  })
+
+  it('shows no countdown without seconds_left', async () => {
+    items = [{ ...waiting, seconds_left: undefined }]
+    act(() => applicationInputStore.open())
+    mount(<ApplicationInputPanel />)
+    expect(await screen.findByRole('button', { name: 'Answer and continue' })).toBeInTheDocument()
+    expect(screen.queryByText(/ left$/)).not.toBeInTheDocument()
+  })
+})
+
+describe('account and availability changes', () => {
+  it('closes the panel and drops drafts and list when the account changes', async () => {
+    const user = userEvent.setup()
+    items = [deferred]
+    api.requests.mockImplementation(async () => ({ items: auth.id === 'candidate' ? items : [] }))
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const tree = () => <QueryClientProvider client={qc}><MemoryRouter><ApplicationInputPanel /></MemoryRouter></QueryClientProvider>
+    act(() => applicationInputStore.open())
+    const view = render(tree())
+    await user.type(await screen.findByRole('textbox', { name: 'Your answer' }), 'Hobart')
+    expect(sessionStorage.getItem('jobifai:application-input-drafts:candidate')).toContain('Hobart')
+    auth.id = 'other-account'
+    view.rerender(tree())
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    expect(sessionStorage.getItem('jobifai:application-input-drafts:candidate')).toBeNull()
+    act(() => applicationInputStore.open())
+    expect(await screen.findByText('No questions need your answer')).toBeInTheDocument()
+    expect(screen.queryByText('Which city do you live in?')).not.toBeInTheDocument()
+    expect(screen.queryByDisplayValue('Hobart')).not.toBeInTheDocument()
+    expect(applicationInputStore.draft('candidate', 'req-later')).toBeUndefined()
+  })
+
+  it('explains when the queue becomes unavailable and stops polling', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      let calls = 0
+      api.summary.mockImplementation(async () => {
+        calls++
+        if (calls > 1) throw new ApiError(404, 'not found')
+        return { waiting: 1, deferred: 0, intake_paused: false }
+      })
+      act(() => applicationInputStore.open())
+      mount(<ApplicationInputPanel />)
+      expect(await screen.findByRole('button', { name: 'Answer and continue' })).toBeInTheDocument()
+      await act(() => vi.advanceTimersByTimeAsync(3_500))
+      expect(await screen.findByText('Questions are not available right now')).toBeInTheDocument()
+      expect(screen.getByRole('dialog')).toBeInTheDocument()
+      const seen = calls
+      const listCalls = api.requests.mock.calls.length
+      await act(() => vi.advanceTimersByTimeAsync(30_000))
+      expect(calls).toBe(seen)
+      expect(api.requests.mock.calls.length).toBe(listCalls)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })
 

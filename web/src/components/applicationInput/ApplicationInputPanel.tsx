@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useLayoutEffect, useRef } from 'react'
 import * as Dialog from '@radix-ui/react-dialog'
 import { useQueryClient } from '@tanstack/react-query'
 import { Check, X } from 'lucide-react'
@@ -9,18 +9,19 @@ import { Button } from '../Button'
 import { ApplicationInputItem } from './ApplicationInputItem'
 import { inputGroup } from '../../lib/applicationInput'
 
-function QueueSection({ title, entries }: { title: string; entries: ApplicationInputEntry[] }) {
+function QueueSection({ title, entries, receivedAt }: { title: string; entries: ApplicationInputEntry[]; receivedAt: number }) {
   if (!entries.length) return null
   return <section aria-label={title} className="space-y-3">
     <h3 className="text-xs font-semibold uppercase tracking-wide text-[var(--color-text-dim)]">{title} · {entries.length}</h3>
-    {entries.map(e => <ApplicationInputItem key={e.item.id} item={e.item} outcome={e.outcome} headingLevel={4} />)}
+    {entries.map(e => <ApplicationInputItem key={e.item.id} item={e.item} outcome={e.outcome} receivedAt={receivedAt} headingLevel={4} />)}
   </section>
 }
 
 export function ApplicationInputQueue() {
   const { user } = useAuth()
-  const requests = useApplicationInputRequests(true)
   const summary = useApplicationInputSummary()
+  // Once the feature reports itself unavailable, the list stops polling too.
+  const requests = useApplicationInputRequests(!summary.unavailable)
   const qc = useQueryClient()
   const outcomes = useApplicationInputOutcomes(user?.id ?? '')
 
@@ -32,6 +33,10 @@ export function ApplicationInputQueue() {
     lastCounts.current = counts
   }, [counts, qc])
 
+  if (summary.unavailable) return <div role="alert" className="space-y-2 py-10 text-center">
+    <p className="font-semibold">Questions are not available right now</p>
+    <p className="text-sm text-[var(--color-text-dim)]">Jobifai cannot load application questions at the moment. Your drafts are kept on this device. Try again later.</p>
+  </div>
   if (requests.isPending) return <p role="status" className="text-sm text-[var(--color-text-muted)]">Loading questions…</p>
   const entries = mergeApplicationInput(requests.data?.items ?? [], outcomes)
   const waiting = entries.filter(e => inputGroup(e) === 'waiting')
@@ -48,15 +53,16 @@ export function ApplicationInputQueue() {
       <p className="font-semibold">No questions need your answer</p>
       <p className="text-sm text-[var(--color-text-dim)]">New questions appear here when an application needs you.</p>
     </div>}
-    <QueueSection title="Waiting now" entries={waiting} />
-    <QueueSection title="Answer later" entries={later} />
-    <QueueSection title="Ready to retry" entries={ready} />
+    <QueueSection title="Waiting now" entries={waiting} receivedAt={requests.dataUpdatedAt} />
+    <QueueSection title="Answer later" entries={later} receivedAt={requests.dataUpdatedAt} />
+    <QueueSection title="Ready to retry" entries={ready} receivedAt={requests.dataUpdatedAt} />
   </div>
 }
 
 export function ApplicationInputPanel() {
   const { user } = useAuth()
   const open = useApplicationInputPanelOpen()
+  useLayoutEffect(() => { applicationInputStore.setUser(user?.id ?? null) }, [user?.id])
   const close = () => {
     applicationInputStore.close()
     if (user) applicationInputStore.clearFinishedOutcomes(user.id)

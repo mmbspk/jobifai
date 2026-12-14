@@ -5,14 +5,19 @@ import { applicationInputApi } from '../../api/applicationInput'
 import { ApiError } from '../../api/client'
 import type { ApplicationInputRequest } from '../../types'
 import { useAuth } from '../../contexts/AuthContext'
-import { APPLICATION_INPUT_REQUESTS_KEY, APPLICATION_INPUT_SUMMARY_KEY, useCountdown, useOnline } from '../../hooks/useApplicationInput'
+import { APPLICATION_INPUT_REQUESTS_KEY, APPLICATION_INPUT_SUMMARY_KEY, applicationInputRequestsKey, useCountdown, useOnline } from '../../hooks/useApplicationInput'
 import { applicationInputStore, useApplicationInputDraft, type ApplicationInputOutcome } from '../../state/applicationInputStore'
 import { answerMeaningDraft } from '../../lib/applicationAnswerContext'
-import { KIND_BADGE, KIND_LABEL, defaultReuse, reuseSummary, safeLink, sharedEmployer } from '../../lib/applicationInput'
+import { KIND_BADGE, KIND_LABEL, defaultReuse, meaningProblem, permissionDecision, permissionSummary, reuseSummary, safeLink, sharedEmployer } from '../../lib/applicationInput'
 import { Button } from '../Button'
 import { Badge } from '../ui/badge'
 import { OriginalAnswerControl } from '../settings/OriginalAnswerControl'
 import { AnswerMeaningControl } from '../settings/AnswerMeaningControl'
+
+function deadlineText(deadline: string) {
+  const d = new Date(deadline)
+  return Number.isNaN(d.getTime()) ? '' : d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
+}
 
 function countdownText(seconds: number) {
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`
@@ -54,7 +59,7 @@ const OUTCOME_TEXT: Record<Exclude<ApplicationInputOutcome['kind'], 'saved'>, st
   retried: 'Application queued again. You can follow it in Jobs.',
 }
 
-export function ApplicationInputItem({ item, outcome, headingLevel = 3 }: { item: ApplicationInputRequest; outcome?: ApplicationInputOutcome; headingLevel?: 3 | 4 }) {
+export function ApplicationInputItem({ item, outcome, receivedAt = 0, headingLevel = 3 }: { item: ApplicationInputRequest; outcome?: ApplicationInputOutcome; receivedAt?: number; headingLevel?: 3 | 4 }) {
   const { user } = useAuth()
   const userId = user?.id ?? ''
   const qc = useQueryClient()
@@ -66,8 +71,7 @@ export function ApplicationInputItem({ item, outcome, headingLevel = 3 }: { item
   const [confirmSkip, setConfirmSkip] = useState(false)
   const busy = useIsMutating({ mutationKey: ['application-input', item.id] }) > 0
 
-  const liveDeadline = item.state === 'waiting' && item.live ? item.deadline : undefined
-  const seconds = useCountdown(liveDeadline)
+  const seconds = useCountdown(item.state === 'waiting' && item.live ? item.seconds_left : undefined, receivedAt)
   const expired = seconds !== null && seconds <= 0
   const waiting = item.state === 'waiting' && item.live && !expired
 
@@ -86,7 +90,7 @@ export function ApplicationInputItem({ item, outcome, headingLevel = 3 }: { item
     void qc.invalidateQueries({ queryKey: APPLICATION_INPUT_REQUESTS_KEY })
   }
   const replaceCached = (updated: ApplicationInputRequest) => {
-    qc.setQueryData<{ items: ApplicationInputRequest[] }>(APPLICATION_INPUT_REQUESTS_KEY, old => old && { items: old.items.map(i => i.id === updated.id ? updated : i) })
+    qc.setQueryData<{ items: ApplicationInputRequest[] }>(applicationInputRequestsKey(user?.id), old => old && { items: old.items.map(i => i.id === updated.id ? updated : i) })
   }
 
   const wasWaiting = useRef(waiting)
@@ -182,13 +186,20 @@ export function ApplicationInputItem({ item, outcome, headingLevel = 3 }: { item
   const field = item.field
   const fieldUnavailable = field && (field.version !== 1 || field.truncated || !['select', 'radio', 'checkbox', 'number', 'text', 'textarea', 'date'].includes(field.type) || ['select', 'radio', 'checkbox'].includes(field.type) && !field.options?.length)
   const invalidChoice = field && ['select', 'radio'].includes(field.type) && !field.options?.includes(answer)
-  const invalidMeaning = !reuse.meaning.statement.trim() || reuse.meaning.kind === 'verification_consent' && (!reuse.meaning.decision || !reuse.meaning.methods?.length)
+  const problem = meaningProblem(item, reuse)
+  const invalidMeaning = !!problem
+  const reuseOpen = showReuse || (!!answer.trim() && invalidMeaning)
+  const permission = permissionSummary(reuse)
   const canSubmit = !!answer.trim() && !fieldUnavailable && !invalidChoice && !invalidMeaning && online && !busy
 
   const changeAnswer = (value: string) => {
     let nextReuse = draft?.reuse
     if (nextReuse && nextReuse.meaning.statement === answerMeaningDraft(item.question, answer).meaning.statement) {
       nextReuse = { ...nextReuse, meaning: { ...nextReuse.meaning, statement: answerMeaningDraft(item.question, value).meaning.statement } }
+    }
+    // A decision prefilled from the old option follows the new option.
+    if (nextReuse && item.kind === 'permission' && nextReuse.meaning.decision === permissionDecision(answer)) {
+      nextReuse = { ...nextReuse, meaning: { ...nextReuse.meaning, decision: permissionDecision(value) } }
     }
     setDraft({ answer: value, reuse: nextReuse })
   }
@@ -197,6 +208,7 @@ export function ApplicationInputItem({ item, outcome, headingLevel = 3 }: { item
     <div className="flex flex-wrap items-center gap-2">
       <Badge variant={KIND_BADGE[item.kind] ?? 'default'}>{KIND_LABEL[item.kind] ?? 'Question'}</Badge>
       {waiting && seconds !== null && <span className="text-xs tabular-nums text-[var(--color-text-muted)]" aria-hidden>{countdownText(seconds)} left</span>}
+      {waiting && item.deadline && <span className="text-xs text-[var(--color-text-dim)]">Open until <time dateTime={item.deadline}>{deadlineText(item.deadline)}</time></span>}
       {seconds !== null && <span role="status" aria-live="polite" className="sr-only">{countdownAnnouncement(seconds)}</span>}
     </div>
     <JobLinks item={item} />
@@ -212,11 +224,13 @@ export function ApplicationInputItem({ item, outcome, headingLevel = 3 }: { item
     <form className="space-y-3" onSubmit={e => { e.preventDefault(); if (canSubmit) save.mutate() }}>
       <OriginalAnswerControl field={field} value={answer} onChange={changeAnswer} label="Your answer" />
       <div className="space-y-2 rounded-lg bg-[var(--color-surface-2)] p-3">
+        {permission && <p className="text-sm font-medium text-[var(--color-text)]">{permission}</p>}
         <p className="text-xs text-[var(--color-text-muted)]">{reuseSummary(item, reuse.scope)}</p>
-        <button type="button" aria-expanded={showReuse} aria-controls={id + '-reuse'} onClick={() => setShowReuse(v => !v)} className="inline-flex min-h-11 items-center text-xs font-medium text-[var(--color-accent)] hover:underline focus-visible:outline-2 focus-visible:outline-[var(--color-accent)]">
-          {showReuse ? 'Hide reuse details' : 'Change where to reuse it'}
-        </button>
-        {showReuse && <div id={id + '-reuse'}>
+        {answer.trim() && problem && <p role="status" className="text-xs text-[var(--color-warn)]">{problem}</p>}
+        {!(answer.trim() && invalidMeaning) && <button type="button" aria-expanded={reuseOpen} aria-controls={id + '-reuse'} onClick={() => setShowReuse(!reuseOpen)} className="inline-flex min-h-11 items-center text-xs font-medium text-[var(--color-accent)] hover:underline focus-visible:outline-2 focus-visible:outline-[var(--color-accent)]">
+          {reuseOpen ? 'Hide reuse details' : 'Change where to reuse it'}
+        </button>}
+        {reuseOpen && <div id={id + '-reuse'}>
           <AnswerMeaningControl value={reuse} onChange={next => setDraft({ answer, reuse: next })} employer={employer} country={item.country} allowEquivalent={item.kind !== 'permission'} />
         </div>}
       </div>

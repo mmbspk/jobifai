@@ -5,6 +5,7 @@ import { apiGet, apiPut } from '../api/client'
 import { notifyLogout } from '../hooks/useLogs'
 import { roleGenerationStore } from '../state/roleGenerationStore'
 import { documentCreationStore } from '../state/documentCreationStore'
+import { applicationInputStore } from '../state/applicationInputStore'
 
 interface AuthState {
   user: Me | null
@@ -33,6 +34,7 @@ function saveTokens(tokens: AuthTokens) {
 function clearTokens() {
   localStorage.removeItem(ACCESS_KEY)
   localStorage.removeItem(REFRESH_KEY)
+  applicationInputStore.signOut()
 }
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
@@ -42,6 +44,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const queryClient = useQueryClient()
 
   useEffect(() => { roleGenerationStore.setUser(user?.id ?? null) }, [user?.id])
+  useLayoutEffect(() => { applicationInputStore.setUser(user?.id ?? null) }, [user?.id])
   useLayoutEffect(() => { documentCreationStore.setUser(user?.id ?? null) }, [user?.id])
   useEffect(() => documentCreationStore.onSaved(userId => {
     if (userId !== user?.id) return
