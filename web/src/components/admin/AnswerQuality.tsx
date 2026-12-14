@@ -22,6 +22,7 @@ const reasonLabels: Record<string, string> = {
   unverified: 'Could not be verified',
   composition: 'Written answer not composed',
   ambiguous: 'More than one possible answer',
+  incomplete_date: 'Date only partly answerable',
   invalid_option: 'Did not fit the form',
   duplicate_control: 'Duplicate controls',
   optional: 'Optional, no request made',

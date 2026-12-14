@@ -217,6 +217,11 @@ func (se *StepExecutor) ExecuteStep(ctx context.Context, snap StepSnapshot, inte
 			continue
 		}
 		group := dates.groupOf(res.Ref)
+		if _, canVerify := filler.(filledValueVerifier); group != "" && !canVerify && !dates.failed[group] {
+			// Without a way to check the boxes again, no box is filled.
+			dates.fail(group)
+			fillErrors = append(fillErrors, fmt.Errorf("step_exec: split date %q cannot be checked after filling, so it is not filled from facts", group))
+		}
 		if group != "" && dates.failed[group] {
 			// A box of a date that already failed is never filled on its own.
 			result.FieldsFailed = append(result.FieldsFailed, res.Ref)

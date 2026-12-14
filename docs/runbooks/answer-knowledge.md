@@ -75,11 +75,12 @@ and their pre-submit deferral is released for normal re-evaluation.
 - **What the recheck cannot see:** a box's siblings. It releases a box whose
   own part fits; the next application still checks all three boxes together
   before filling any of them.
-- **Older gaps:** gaps saved before the date format was recorded have no
-  format. A native date input is read as ISO; other text fields are treated
-  like a text field with no stated format, as live answering does. Such a gap
-  for a field whose format was actually unknown can be released once and asked
-  again by the next application, which then saves the format.
+- **Date-like gaps without a format fail closed:** a gap whose saved control
+  is a date-type input, or whose question or help text reads as a date
+  question ("date", "DD/MM", "YYYY", "When could you start", "Available
+  from", "expiry", "date of birth"), and that has no recorded format, is never
+  released by the recheck. This covers gaps saved before formats were
+  recorded. Such a gap stays until it is seen again with a format or answered.
 
 ## Derived durations
 
@@ -315,7 +316,10 @@ per country, the visa expiry date, when saved as an exact date. Wording such as
 - **All three or none:** a box is filled from facts only when the same plan
   fills its two siblings from facts with the same date and meaning. If one box
   is answered another way or left for review, the fact answers for the others
-  are withdrawn and the boxes wait for review.
+  are withdrawn and the boxes wait for review with their own reason,
+  `incomplete_date` ("Jobifai could not fill every part of this date from your
+  saved information; this application was deferred"). Answer quality counts it
+  separately as "Date only partly answerable".
 - **Partly filled dates:** the boxes of a date count as filled only after all
   three are filled and each still shows its part (a picker that resets the day
   when the year changes fails the date). If any box fails, the remaining boxes
@@ -325,7 +329,9 @@ per country, the visa expiry date, when saved as an exact date. Wording such as
   rolled back. On the next scan a box that shows a value blocks fact answers
   for the whole date, because values are never read back; the date is then
   handled by the existing path. Controls recovered by form structure recovery
-  keep only the check each of their fills makes.
+  are checked again the same way, with the read-only check their own fill ends
+  with. A filler that cannot check its controls again fills no box of a split
+  date from facts.
 - **Checked after filling:** a typed date must still show the requested value
   shortly after the fill, so a picker that reformats or clears it counts as a
   failed fill. An ISO date proposed by another path for a field that states a

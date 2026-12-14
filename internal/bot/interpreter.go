@@ -77,6 +77,9 @@ const (
 	// PendingComposition: a written-response field for which no supported
 	// answer could be composed from current profile evidence.
 	PendingComposition PendingReason = "composition"
+	// PendingIncompleteDate: some boxes of a split date could be filled from
+	// saved facts but not all of them, so none is filled from facts.
+	PendingIncompleteDate PendingReason = "incomplete_date"
 	// PendingOptional: an optional field left blank without a paid request.
 	// Never pending; recorded as a non-blocking saved question.
 	PendingOptional PendingReason = "optional"

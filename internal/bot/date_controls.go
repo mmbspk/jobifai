@@ -213,7 +213,7 @@ func requireWholeSplitDates(snap StepSnapshot, result *StepInterpretation) {
 			}
 		}
 		if !whole {
-			result.Fields[i] = FieldResolution{Ref: r.Ref, Source: SourceReview, Action: ActionSkip, Pending: f.Required, Reason: PendingAmbiguous}
+			result.Fields[i] = FieldResolution{Ref: r.Ref, Source: SourceReview, Action: ActionSkip, Pending: f.Required, Reason: PendingIncompleteDate}
 		}
 	}
 }

@@ -12,6 +12,7 @@ import (
 	"github.com/user/jobifai/internal/answerkit"
 	"github.com/user/jobifai/internal/domain"
 	"github.com/user/jobifai/internal/questions"
+	"github.com/user/jobifai/internal/recovery"
 )
 
 var monthLabels = []string{"January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"}
@@ -123,13 +124,28 @@ func TestSplitDateFactAnswersAreAllOrNone(t *testing.T) {
 	} {
 		interp := StepInterpretation{Fields: append([]FieldResolution(nil), fields...)}
 		requireWholeSplitDates(snap, &interp)
-		for _, r := range interp.Fields {
+		for i, r := range interp.Fields {
 			assert.NotEqual(t, SourceFact, r.Source, "%s: %s", name, r.Ref)
-			if r.Source == SourceReview && r.Reason == PendingAmbiguous {
+			if fields[i].Source == SourceFact {
+				assert.Equal(t, PendingIncompleteDate, r.Reason, "%s: %s", name, r.Ref)
 				assert.True(t, r.Pending, "%s: required boxes wait for review", name)
 			}
 		}
 	}
+
+	// The withdrawn boxes are a plain candidate request, counted on their own.
+	withdrawn := FieldResolution{Ref: "f0", Source: SourceReview, Action: ActionSkip, Pending: true, Reason: PendingIncompleteDate}
+	assert.True(t, candidatePending(withdrawn))
+	assert.False(t, technicalHoldPending(withdrawn))
+	assert.Equal(t, "Jobifai could not fill every part of this date from your saved information; this application was deferred", answerReviewReason(withdrawn))
+	outcome, reason := answerOutcome(withdrawn)
+	assert.Equal(t, AnswerOutcomeAsked, outcome)
+	assert.Equal(t, "incomplete_date", reason)
+	optional := splitDate(group, SnapField{Ref: "f1", Type: SnapTypeNumber, InputType: "numeric", Label: "Month", Group: group})
+	interp := StepInterpretation{Fields: []FieldResolution{splitDateFact("f0", "5", "2027-02-05"), splitDateFact("f2", "2027", "2027-02-05")}}
+	requireWholeSplitDates(optional, &interp)
+	assert.True(t, interp.Fields[0].Pending, "the day box is required")
+	assert.True(t, optionalOmissionReason(PendingIncompleteDate), "an optional box may stay blank")
 }
 
 type splitDateFiller struct {
@@ -186,6 +202,34 @@ func TestPartlyFilledSplitDateIsNeverReportedAsFilled(t *testing.T) {
 	assert.Equal(t, []string{"f3"}, recorded, "a box cleared by a later fill fails the date")
 	assert.ElementsMatch(t, []string{"f0", "f1", "f2"}, result.FieldsFailed)
 	assert.NotContains(t, result.FilledRefs, "f0")
+
+	// A filler that cannot check its controls again fills no box of the date.
+	var attemptedPlain []string
+	plain := &stubFillerFn{fillFn: func(_ context.Context, f SnapField, _ FieldResolution) FieldFillResult {
+		attemptedPlain = append(attemptedPlain, f.Ref)
+		return FieldFillResult{Filled: true}
+	}}
+	result, _ = NewStepExecutor(basicBounds(), noGuard()).ExecuteStep(context.Background(), snap, interp, plain)
+	assert.Equal(t, []string{"f3"}, attemptedPlain)
+	assert.ElementsMatch(t, []string{"f0", "f1", "f2"}, result.FieldsFailed)
+	assert.Equal(t, []string{"f3"}, result.FilledRefs)
+}
+
+// Controls found by form structure recovery are checked again with the same
+// read-only check their own fill ends with, so they can be verified as a group.
+func TestRecoveredControlsAreCheckedAgainAfterFilling(t *testing.T) {
+	page := rodTestPage(t, richFormMarkup("first", "Full name"))
+	a, _ := recoverFixtureForm(t, page, &recovery.MemoryStore{}, &formStructureFixtureModel{})
+	require.Len(t, a.fields, 1)
+	snap := captureStepSnapshot(a.fields, nil, "linkedin", 0, "")
+	field := snap.Fields[0]
+	require.NotNil(t, field.BrowserField.Recovered)
+	filler := &linkedInRodFiller{page: page}
+	require.True(t, fillRecoveredFormControl(context.Background(), page, field, "Jane Smith", basicProfile()).Filled)
+	assert.NoError(t, filler.VerifyFilled(context.Background(), field, "Jane Smith"))
+	_, err := page.Eval(`()=>{document.getElementById('first').textContent='';}`)
+	require.NoError(t, err)
+	assert.Error(t, filler.VerifyFilled(context.Background(), field, "Jane Smith"), "a recovered control that was cleared fails the check")
 }
 
 const splitDateListMarkup = `<html><body><form data-testid="quick-apply-form"><fieldset><legend>When could you start?</legend>

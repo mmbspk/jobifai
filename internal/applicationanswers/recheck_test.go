@@ -84,12 +84,14 @@ func TestRecheckUsesTheDateRulesOfLiveAnswering(t *testing.T) {
 	ctx := context.Background()
 	p := domain.ResumeProfile{}
 	require.NoError(t, cfg.Set("candidate", "resume_profile", p))
-	caption, typed := "When could you start?", "Available from"
+	caption, typed, plain := "When could you start?", "Available from", "Earliest availability"
 	start := answerkit.Requirement{Concept: "start_date", Kind: "fact"}
 	for _, user := range []string{"other", "third"} {
 		require.NoError(t, (&questions.Store{DB: db}).RecordVerified(ctx, user, questions.Shape{Text: caption, Kind: answerkit.DateControl}, start, nil, nil))
 		require.NoError(t, (&questions.Store{DB: db}).RecordVerified(ctx, user, questions.Shape{Text: typed, Kind: answerkit.TextControl}, start, nil, nil))
 		require.NoError(t, (&questions.Store{DB: db}).RecordVerified(ctx, user, questions.Shape{Text: typed, Kind: answerkit.DateControl}, start, nil, nil))
+		require.NoError(t, (&questions.Store{DB: db}).RecordVerified(ctx, user, questions.Shape{Text: typed + " (DD/MM/YYYY)", Kind: answerkit.TextControl}, start, nil, nil))
+		require.NoError(t, (&questions.Store{DB: db}).RecordVerified(ctx, user, questions.Shape{Text: plain, Kind: answerkit.TextControl}, start, nil, nil))
 	}
 	days := make([]string, 31)
 	for i := range days {
@@ -117,9 +119,13 @@ func TestRecheckUsesTheDateRulesOfLiveAnswering(t *testing.T) {
 		"an incomplete list":                   {gap("truncated", "Day", domain.ApplicationAnswerField{Type: "select", Options: days[:20], Truncated: true, Group: caption}), false},
 		"an unknown date format":               {gap("unknown", typed, domain.ApplicationAnswerField{Type: "text", InputType: "text", DateFormat: answerkit.UnknownDateFormat}), false},
 		"a stated date format":                 {gap("stated", typed, domain.ApplicationAnswerField{Type: "text", InputType: "text", DateFormat: "DD/MM/YYYY"}), true},
-		"a date past the latest allowed":       {gap("latest", typed, domain.ApplicationAnswerField{Type: "text", InputType: "date", MaxValue: "2026-12-31"}), false},
-		"a native date":                        {gap("native", typed, domain.ApplicationAnswerField{Type: "text", InputType: "date", MinValue: "2027-01-01"}), true},
-		"a plain text field":                   {gap("plain", typed, domain.ApplicationAnswerField{Type: "text", InputType: "text"}), true},
+		"a date past the latest allowed":       {gap("latest", typed, domain.ApplicationAnswerField{Type: "text", InputType: "date", MaxValue: "2026-12-31", DateFormat: answerkit.ISODateFormat}), false},
+		"a native date with its format":        {gap("native", typed, domain.ApplicationAnswerField{Type: "text", InputType: "date", MinValue: "2027-01-01", DateFormat: answerkit.ISODateFormat}), true},
+		// Gaps saved before formats were recorded fail closed.
+		"an older native date":               {gap("old-native", typed, domain.ApplicationAnswerField{Type: "text", InputType: "date", MinValue: "2027-01-01"}), false},
+		"an older date question":             {gap("old-text", typed, domain.ApplicationAnswerField{Type: "text", InputType: "text"}), false},
+		"an older stated-format question":    {gap("old-stated", typed+" (DD/MM/YYYY)", domain.ApplicationAnswerField{Type: "text", InputType: "text"}), false},
+		"a wording not recognised as a date": {gap("plain", plain, domain.ApplicationAnswerField{Type: "text", InputType: "text"}), true},
 	}
 	p.ApplicationDefaults.EarliestStartDate = "2027-02-05"
 	require.NoError(t, svc.SaveProfile(ctx, "candidate", &p, ""))

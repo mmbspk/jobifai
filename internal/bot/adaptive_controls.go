@@ -107,10 +107,11 @@ func currentAdaptiveControl(ctx context.Context, page *rod.Page, field SnapField
 }
 
 // verifyAdaptiveControlValue confirms that a filled text box or dropdown still
-// shows value. Recovered controls keep the check their own fill makes.
+// shows value. Recovered controls are re-read with the same read-only check
+// their own fill ends with.
 func verifyAdaptiveControlValue(ctx context.Context, page *rod.Page, field SnapField, value string) error {
 	if field.BrowserField != nil && field.BrowserField.Recovered != nil {
-		return nil
+		return verifyRecoveredFormAccepted(ctx, page, field.BrowserField.Recovered, value)
 	}
 	currentField, err := currentAdaptiveControl(ctx, page, field)
 	if err != nil {

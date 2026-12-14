@@ -81,6 +81,8 @@ func answerReviewReason(r FieldResolution) string {
 		return "Jobifai could not write a supported answer to this written question from your profile; this application was deferred"
 	case PendingAmbiguous:
 		return "Your saved information allows more than one answer; this application was deferred"
+	case PendingIncompleteDate:
+		return "Jobifai could not fill every part of this date from your saved information; this application was deferred"
 	default:
 		return "The proposed answer could not be independently verified; this application was deferred"
 	}

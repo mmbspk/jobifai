@@ -18,7 +18,7 @@ func candidatePending(r FieldResolution) bool {
 		return false
 	}
 	switch r.Reason {
-	case PendingMissingProfile, PendingAmbiguous, PendingNeedsPermission, PendingUnverified, PendingComposition:
+	case PendingMissingProfile, PendingAmbiguous, PendingNeedsPermission, PendingUnverified, PendingComposition, PendingIncompleteDate:
 		return true
 	}
 	return false
@@ -36,7 +36,7 @@ func technicalHoldPending(r FieldResolution) bool {
 // Duplicate controls, provider, output and limit failures are excluded.
 func optionalOmissionReason(reason PendingReason) bool {
 	switch reason {
-	case PendingMissingProfile, PendingAmbiguous, PendingUnverified, PendingComposition, PendingInvalidOption:
+	case PendingMissingProfile, PendingAmbiguous, PendingUnverified, PendingComposition, PendingInvalidOption, PendingIncompleteDate:
 		return true
 	}
 	return false

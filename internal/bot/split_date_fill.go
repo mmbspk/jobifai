@@ -2,6 +2,7 @@ package bot
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sort"
 )
@@ -88,12 +89,12 @@ type filledValueVerifier interface {
 
 // verifySplitDate checks every box of a completed date once all of them are
 // filled: a picker that clears or changes one box when another is set leaves
-// a date that is not the one requested. Fillers that cannot re-read a control
-// rely on the check each fill already makes.
+// a date that is not the one requested. A filler that cannot re-read its
+// controls cannot complete a date from facts.
 func verifySplitDate(ctx context.Context, filler FieldFiller, parts []splitDatePart) error {
 	verifier, ok := filler.(filledValueVerifier)
 	if !ok {
-		return nil
+		return errors.New("step_exec: this form's controls cannot be checked again, so a split date is not filled from facts")
 	}
 	for _, part := range parts {
 		if err := verifier.VerifyFilled(ctx, part.field, part.res.Value); err != nil {

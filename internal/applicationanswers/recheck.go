@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"math"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -162,6 +163,18 @@ func (s *Service) gapCandidates(ctx context.Context, userID string) ([]gapCandid
 	return out, rows.Err()
 }
 
+// dateWords recognises a question that asks for a date. Live capture records a
+// date control's format, so this only decides what a gap without one is.
+var dateWords = regexp.MustCompile(`(?i)\bdates?\b|\b(?:dd|mm)\s*[/.\-]\s*(?:mm|dd)\b|\byyyy\b|\bwhen (?:can|could|would) you (?:start|begin|commence)\b|\bavailable from\b|\bexpir(?:e|es|y|ation)\b|\bbirthday\b|\bdob\b`)
+
+func dateLike(question string, field domain.ApplicationAnswerField) bool {
+	switch field.InputType {
+	case "date", "month", "week", "datetime-local", "time":
+		return true
+	}
+	return field.Type == "date" || dateWords.MatchString(question+" "+field.HelpText)
+}
+
 // savedQuestion rebuilds the question and control of a saved gap with the
 // same date rules as live answering: a split day, month or year box asks the
 // question of its caption and takes only its own part, a whole-date control
@@ -188,11 +201,13 @@ func savedQuestion(question string, field domain.ApplicationAnswerField) (questi
 	for i, label := range field.Options {
 		spec.Options = append(spec.Options, answerkit.Option{ID: strconv.Itoa(i), Label: label})
 	}
-	format := field.DateFormat
-	if format == "" && field.InputType == "date" {
-		format = answerkit.ISODateFormat
+	// A date-like control without a recorded format was saved before formats
+	// were recorded, or its format was never captured. Its representation is
+	// unknown, so it stays until it is seen again with a format or answered.
+	if field.DateFormat == "" && dateLike(question, field) {
+		return questions.Shape{}, answerkit.ControlSpec{}, nil, false
 	}
-	spec, ok = answerkit.DateControlFor(spec, format, field.MinValue, field.MaxValue, field.StepValue)
+	spec, ok = answerkit.DateControlFor(spec, field.DateFormat, field.MinValue, field.MaxValue, field.StepValue)
 	if !ok {
 		return questions.Shape{}, answerkit.ControlSpec{}, nil, false
 	}
