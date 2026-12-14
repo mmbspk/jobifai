@@ -72,7 +72,12 @@ export interface ApplicationAnswerReview {
   evidence?: string[]
   occurrence_count?: number
   created_at?: string
+  reason?: string
+  category?: ApplicationAnswerReviewCategory
 }
+
+/** What a review asking for input needs; derived on the server from its reason. */
+export type ApplicationAnswerReviewCategory = 'missing_information' | 'permission' | 'conflict' | 'composition' | 'verification'
 
 export interface AnswerMeaning {
   statement: string

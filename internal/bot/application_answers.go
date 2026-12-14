@@ -76,15 +76,15 @@ func answerReviewReason(r FieldResolution) string {
 	case PendingMissingProfile:
 		return domain.ApplicationAnswerMissingFactReason
 	case PendingNeedsPermission:
-		return "This declaration needs your explicit confirmation; this application was deferred"
+		return domain.ApplicationAnswerPermissionReason
 	case PendingComposition:
-		return "Jobifai could not write a supported answer to this written question from your profile; this application was deferred"
+		return domain.ApplicationAnswerCompositionReason
 	case PendingAmbiguous:
-		return "Your saved information allows more than one answer; this application was deferred"
+		return domain.ApplicationAnswerConflictReason
 	case PendingIncompleteDate:
 		return "Jobifai could not fill every part of this date from your saved information; this application was deferred"
 	default:
-		return "The proposed answer could not be independently verified; this application was deferred"
+		return domain.ApplicationAnswerUnverifiedReason
 	}
 }
 
@@ -144,6 +144,9 @@ func (b *Bot) prepareAnswerReviews(ctx context.Context, lazy *lazyDocGen, snap S
 		if factUse {
 			encounter.Source = "profile_information"
 			encounter.Reason = "Answered from your current profile information using a shared question meaning"
+			if r.factMeaning == "" {
+				encounter.Reason = "Answered from your current profile information"
+			}
 			encounter.Evidence = append(encounter.Evidence, r.factEvidence...)
 		}
 		if confirmedUse {
@@ -158,6 +161,9 @@ func (b *Bot) prepareAnswerReviews(ctx context.Context, lazy *lazyDocGen, snap S
 			encounter.Status = "required"
 			encounter.ProposedAnswer = ""
 			encounter.Reason = answerReviewReason(r)
+			if r.missingDetail != "" {
+				encounter.Evidence = append(encounter.Evidence, r.missingDetail)
+			}
 		}
 		if r.grounded != nil {
 			for _, entry := range r.grounded.evidence {
@@ -182,7 +188,7 @@ func (b *Bot) prepareAnswerReviews(ctx context.Context, lazy *lazyDocGen, snap S
 						referenced = true
 					}
 				}
-				if r.Provenance == ProvenanceConfirmedByReviewer && a.Original.FieldSignature == encounter.FieldSignature && a.Original.Answer == r.Value {
+				if r.Provenance == ProvenanceConfirmedByReviewer && (a.Original.FieldSignature == encounter.FieldSignature && a.Original.Answer == r.Value || r.confirmedID != "" && a.ID == r.confirmedID) {
 					referenced = true
 				}
 				if referenced {

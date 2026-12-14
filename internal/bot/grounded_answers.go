@@ -355,20 +355,38 @@ func countryWords(value string) string {
 	return strings.Join(strings.FieldsFunc(strings.ToLower(value), func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsNumber(r) }), " ")
 }
 
+// countryContext is the question and vacancy text searched for country names.
+// Region names that contain another place's name ("New South Wales") are
+// joined into neutral tokens first (regionJoiner).
+func countryContext(field SnapField) string {
+	contextText := " " + countryWords(field.Label+" "+field.Group+" "+field.HelpText+" "+field.JobLocation) + " "
+	return regionJoiner.Replace(contextText)
+}
+
 func questionCountryMatches(field SnapField, country string) bool {
+	return countryMatchesIn(field, country, applicationCountryAliases)
+}
+
+// vacancyCountryMatches also resolves cities and regions (vacancyRegionAliases).
+// It decides which work-rights row a sponsorship question is about.
+func vacancyCountryMatches(field SnapField, country string) bool {
+	return countryMatchesIn(field, country, vacancyCountryAliases)
+}
+
+func countryMatchesIn(field SnapField, country string, table map[string][]string) bool {
 	canonical := countryWords(country)
-	for name, aliases := range applicationCountryAliases {
+	for name, aliases := range table {
 		for _, alias := range aliases {
 			if canonical == alias {
 				canonical = name
 			}
 		}
 	}
-	aliases := applicationCountryAliases[canonical]
+	aliases := table[canonical]
 	if len(aliases) == 0 {
 		aliases = []string{canonical}
 	}
-	contextText := " " + countryWords(field.Label+" "+field.Group+" "+field.HelpText+" "+field.JobLocation) + " "
+	contextText := countryContext(field)
 	matched := false
 	for _, alias := range aliases {
 		if alias != "" && strings.Contains(contextText, " "+alias+" ") {
@@ -381,7 +399,7 @@ func questionCountryMatches(field SnapField, country string) bool {
 			return false
 		}
 	}
-	for name, others := range applicationCountryAliases {
+	for name, others := range table {
 		if name == canonical {
 			continue
 		}

@@ -259,6 +259,9 @@ func confirmedResolutionUsed(p *domain.ResumeProfile, snap StepSnapshot, f SnapF
 		return false
 	}
 	if r.Source == SourceMapping && r.Provenance == ProvenanceConfirmedByReviewer {
+		if r.confirmedID != "" {
+			return true
+		}
 		return exactConfirmationAllows(p, snap, f, r.Value)
 	}
 	if r.Provenance != ProvenanceVerifiedByModel {

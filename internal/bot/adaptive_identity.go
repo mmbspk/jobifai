@@ -11,8 +11,13 @@ import (
 
 // Native mappings use a verified issuer link. Without one, reuse stays within
 // the listing; a display name alone cannot identify an employer across jobs.
+// The listing key uses the site's own listing number when the URL has one, so
+// a retry of the same listing keeps the same key.
 func nativeEmployerScope(ctx context.Context, page *rod.Page, platform string, job linkedInJob) string {
 	fallback := platform + ":listing:" + job.ID
+	if listing := canonicalListingID(platform, job.URL); listing != "" {
+		fallback = platform + ":listing:" + listing
+	}
 	result, err := page.Context(ctx).Eval(`(company)=>{
   const norm=s=>String(s||'').replace(/\s+/g,' ').trim().toLowerCase();
   const links=[...document.querySelectorAll('.job-details-jobs-unified-top-card__company-name a,[data-automation="job-detail-company-name"] a,a[data-automation="job-detail-company-name"],[data-testid="job-detail-company-name"] a')].filter(el=>{const r=el.getBoundingClientRect();return r.width>0&&r.height>0&&norm(el.textContent)===norm(company);}).map(el=>el.href);

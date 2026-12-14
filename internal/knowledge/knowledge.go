@@ -182,25 +182,32 @@ func wordingFitsConcept(req answerkit.Requirement, text string) bool {
 
 // Answer returns exactly one supported rendering from current owned facts, or
 // false. A miss is not evidence that the candidate lacks the information. A
-// sighting is recorded only for catalogued questions.
+// sighting is recorded only for catalogued questions. On a catalog miss a
+// fixed set of unambiguous wordings is read locally (LocalMeaning), so owned
+// facts answer them before any meaning has been learned. A stale or missing
+// fact projection is rebuilt here, so no profile save is needed first.
 func (b *Base) Answer(ctx context.Context, user string, q Question) (answerkit.Result, []answerkit.Fact, questions.Meaning, bool) {
 	var none questions.Meaning
 	if b == nil || user == "" || q.Shape.Kind == answerkit.UploadControl {
 		return answerkit.Result{}, nil, none, false
 	}
 	meaning, found, err := b.Questions.Lookup(ctx, q.Shape)
-	if err != nil || !found {
+	if err != nil {
 		return answerkit.Result{}, nil, none, false
 	}
-	if err := b.Questions.RecordSighting(ctx, user, q.Shape); err != nil {
-		log.Debug().Err(err).Msg("answer knowledge: sighting not recorded")
-	}
-	if b.sampled(user, meaning.Signature) {
-		// Let the checked model path answer; its verified reading confirms the
-		// meaning again or disputes it.
-		if err := b.Questions.RecordSampled(ctx, user, meaning.Signature); err != nil {
-			log.Debug().Err(err).Msg("answer knowledge: sample not recorded")
+	if found {
+		if err := b.Questions.RecordSighting(ctx, user, q.Shape); err != nil {
+			log.Debug().Err(err).Msg("answer knowledge: sighting not recorded")
 		}
+		if b.sampled(user, meaning.Signature) {
+			// Let the checked model path answer; its verified reading confirms the
+			// meaning again or disputes it.
+			if err := b.Questions.RecordSampled(ctx, user, meaning.Signature); err != nil {
+				log.Debug().Err(err).Msg("answer knowledge: sample not recorded")
+			}
+			return answerkit.Result{}, nil, none, false
+		}
+	} else if meaning, found = LocalMeaning(q.Shape); !found {
 		return answerkit.Result{}, nil, none, false
 	}
 	req, ok := questions.Bind(meaning, q.Scope, q.Context)
@@ -220,6 +227,7 @@ func (b *Base) Answer(ctx context.Context, user string, q Question) (answerkit.R
 		}
 	}
 	if err != nil {
+		log.Debug().Err(err).Msg("answer knowledge: owned facts unavailable")
 		return answerkit.Result{}, nil, none, false
 	}
 	var chosen *answerkit.Result

@@ -19,7 +19,8 @@ func bindingValueCompatible(field SnapField, binding, value string) bool {
 	if strings.HasPrefix(binding, "personal_information.") && personalBindingContextIsQualified(field.Label+" "+field.Group+" "+field.HelpText) {
 		return false
 	}
-	if isWorkAuthorizationQuestion(field.Label+" "+field.Group+" "+field.HelpText) && !strings.HasPrefix(binding, "application_defaults.form_answers.") {
+	sponsorship := (binding == "application_defaults.requires_sponsorship" || binding == "application_defaults.future_requires_sponsorship") && sponsorshipQuestion(field)
+	if isWorkAuthorizationQuestion(field.Label+" "+field.Group+" "+field.HelpText) && !strings.HasPrefix(binding, "application_defaults.form_answers.") && !sponsorship {
 		return false
 	}
 	if field.MaxChars > 0 && utf8.RuneCountInString(value) > field.MaxChars {

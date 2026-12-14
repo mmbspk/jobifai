@@ -162,8 +162,15 @@ func (k *knowledgeBase) Resolve(ctx context.Context, user string, snap StepSnaps
 			}
 		}
 	}
-	evidence = append(evidence, fmt.Sprintf("Shared question meaning %s, version %d; concept=%s", meaning.Signature[:12], meaning.Version, meaning.Requirement.Concept))
-	resolution := FieldResolution{Ref: f.Ref, Source: SourceFact, Action: ActionFill, Value: value, factEvidence: evidence, factMeaning: meaning.Signature}
+	signature := meaning.Signature
+	if strings.HasPrefix(signature, knowledge.LocalPrefix) {
+		// A local reading is not a shared meaning: nothing to report rejections against.
+		evidence = append(evidence, "Question read from its wording; concept="+meaning.Requirement.Concept)
+		signature = ""
+	} else {
+		evidence = append(evidence, fmt.Sprintf("Shared question meaning %s, version %d; concept=%s", meaning.Signature[:12], meaning.Version, meaning.Requirement.Concept))
+	}
+	resolution := FieldResolution{Ref: f.Ref, Source: SourceFact, Action: ActionFill, Value: value, factEvidence: evidence, factMeaning: signature}
 	if datePartOf(f) != "" {
 		resolution.factDate = used[0].Value.String
 	}

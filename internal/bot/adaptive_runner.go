@@ -156,6 +156,7 @@ func (b *Bot) adaptiveEasyApply(ctx context.Context, page *rod.Page, lazy *lazyD
 
 	b.log.Info().Str("attempt_id", lazy.attemptID).Int("initial_fields", len(firstFields)).Msg("adaptive: modal ready, entering step loop")
 	employerScope := nativeEmployerScope(ctx, page, "linkedin", lazy.job)
+	listingAliases := b.sameListingAliases(ctx, "linkedin", lazy.job, employerScope)
 
 	// Set up the adaptive pipeline components.
 	profile := b.currentProfile()
@@ -252,6 +253,7 @@ func (b *Bot) adaptiveEasyApply(ctx context.Context, page *rod.Page, lazy *lazyD
 		scopeApplicationSnapshot(&snap, lazy)
 		lazy.applyCaps(capsFromFormFields(fields))
 		snap.EmployerKey = employerScope
+		snap.listingAliases = listingAliases
 
 		// Interpret: deterministic → mapping → LLM.
 		interp, err := si.InterpretStep(ctx, snap, profile)
@@ -823,6 +825,7 @@ func (b *Bot) adaptiveSeekApply(ctx context.Context, page *rod.Page, lazy *lazyD
 		return err
 	}
 	employerScope := nativeEmployerScope(ctx, page, "seek", lazy.job)
+	listingAliases := b.sameListingAliases(ctx, "seek", lazy.job, employerScope)
 
 	// Persist session tokens before any navigation so a fresh rotate is recorded.
 	b.seekPersistSession(page)
@@ -966,6 +969,7 @@ func (b *Bot) adaptiveSeekApply(ctx context.Context, page *rod.Page, lazy *lazyD
 		scopeApplicationSnapshot(&snap, lazy)
 		lazy.applyCaps(capsFromFormFields(fields))
 		snap.EmployerKey = employerScope
+		snap.listingAliases = listingAliases
 
 		interp, err := si.InterpretStep(ctx, snap, profile)
 		if err != nil {
