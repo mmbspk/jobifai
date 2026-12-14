@@ -59,10 +59,7 @@ func TestSalaryBandsThatDisagreeAreNotLearned(t *testing.T) {
 		_, ok := DeriveOptionMeanings(salary("AUD", "year"), labels)
 		assert.False(t, ok, name)
 	}
-	euro, ok := DeriveOptionMeanings(salary("EUR", "year"), []string{"€50.000 - €60.000", "€60.000+"})
-	require.True(t, ok)
-	assert.Equal(t, 50.0, *euro[0].Meaning.Bounds.Minimum, "a dot is a decimal point, so 50.000 is 50: far below any saved range, it never matches")
-	_, ok = DeriveOptionMeanings(salary("EUR", "year"), []string{"$50k-60k", "$60k+"})
+	_, ok := DeriveOptionMeanings(salary("EUR", "year"), []string{"$50k-60k", "$60k+"})
 	assert.False(t, ok, "a dollar sign is never euros")
 	_, ok = DeriveOptionMeanings(answerkit.Requirement{Concept: "salary", Kind: "fact", Qualifiers: map[string]string{"pay_period": "year"}}, []string{"50k-60k"})
 	assert.False(t, ok, "a pay requirement without a currency reads nothing")
@@ -95,4 +92,35 @@ func TestDeclineLabelsAreKeptAsNonAnswers(t *testing.T) {
 	assert.False(t, ok, "a set of only decline labels offers no answer")
 	assert.True(t, IsDeclineLabel("I’d rather not say"))
 	assert.False(t, IsDeclineLabel("Not sure"), "other wording is not guessed")
+}
+
+// A dot followed by three digits is a thousands separator in some locales and
+// a decimal fraction in others. The locale is never guessed, so such a set is
+// not learned, whatever the pay period: "€12.500 per hour" could be 12.5 or
+// 12,500, and both are plausible amounts for some currency and period.
+func TestDottedThousandsAreRefusedNotReadAsDecimals(t *testing.T) {
+	for name, tc := range map[string]struct {
+		period string
+		labels []string
+	}{
+		"annual bands":             {"year", []string{"€100.000 - €120.000", "€120.000+"}},
+		"one dotted band":          {"year", []string{"€80k - €99k", "€100.000+"}},
+		"hourly amount":            {"hour", []string{"€12.500 per hour", "€20 - €30 per hour"}},
+		"several groups":           {"year", []string{"Under €1.000.000", "€1.000.000+"}},
+		"with a suffix":            {"year", []string{"€100.000k+", "Under €100k"}},
+		"with decimal comma":       {"year", []string{"€100.000,00 - €120.000,00", "€120.000,00+"}},
+		"a bound below a range":    {"year", []string{"Less than €50.000", "€50k - €60k"}},
+		"upper end of a range":     {"year", []string{"€50 - €60.000", "€60k+"}},
+		"exact amount":             {"month", []string{"€4.500", "€5k+ per month"}},
+		"amount before the symbol": {"year", []string{"100.000 €", "120k €+"}},
+	} {
+		_, ok := DeriveOptionMeanings(salary("EUR", tc.period), tc.labels)
+		assert.False(t, ok, name)
+	}
+	hourly := bandsByLabel(t, salary("EUR", "hour"), "€12.50 - €19.99 per hour", "€20.5+ per hour")
+	assert.Equal(t, 12.5, *hourly["€12.50 - €19.99 per hour"].Bounds.Minimum, "one or two decimals are not a thousands separator")
+	assert.Equal(t, 20.5, *hourly["€20.5+ per hour"].Bounds.Minimum)
+	annual := bandsByLabel(t, salary("EUR", "year"), "€100,000 - €119,999", "€1.2m+")
+	assert.Equal(t, 100000.0, *annual["€100,000 - €119,999"].Bounds.Minimum)
+	assert.Equal(t, 1200000.0, *annual["€1.2m+"].Bounds.Minimum)
 }

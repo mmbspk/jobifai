@@ -81,6 +81,8 @@ func answerReviewReason(r FieldResolution) string {
 		return "Jobifai could not write a supported answer to this written question from your profile; this application was deferred"
 	case PendingAmbiguous:
 		return "Your saved information allows more than one answer; this application was deferred"
+	case PendingIncompleteDate:
+		return "Jobifai could not fill every part of this date from your saved information; this application was deferred"
 	default:
 		return "The proposed answer could not be independently verified; this application was deferred"
 	}
@@ -238,7 +240,7 @@ func reviewEncounterIdentity(lazy *lazyDocGen, snap StepSnapshot, f SnapField, p
 	if expanded, ok := expandInterpretationOptions(f); ok && len(expanded.Options) <= domain.MaxAnswerFieldOptions {
 		saved = expanded
 	}
-	encounter.Field = &domain.ApplicationAnswerField{Version: 1, Type: string(saved.Type), Options: append([]string(nil), saved.Options...), OptionValues: append([]string(nil), saved.OptionValues...), Required: saved.Required, Truncated: saved.Truncated, MaxChars: saved.MaxChars, MinValue: saved.MinValue, MaxValue: saved.MaxValue, StepValue: saved.StepValue, Pattern: saved.Pattern, InputType: saved.InputType, Group: saved.Group, HelpText: saved.HelpText}
+	encounter.Field = &domain.ApplicationAnswerField{Version: 1, Type: string(saved.Type), Options: append([]string(nil), saved.Options...), OptionValues: append([]string(nil), saved.OptionValues...), Required: saved.Required, Truncated: saved.Truncated, MaxChars: saved.MaxChars, MinValue: saved.MinValue, MaxValue: saved.MaxValue, StepValue: saved.StepValue, Pattern: saved.Pattern, InputType: saved.InputType, Group: saved.Group, HelpText: saved.HelpText, DateFormat: saved.DateFormat}
 
 	if lazy != nil {
 		encounter.AttemptID = lazy.attemptID

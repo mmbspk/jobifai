@@ -8,8 +8,9 @@ import (
 )
 
 // Salary bands are read only when every label agrees with the requirement's
-// currency and pay period. A label that names another currency or period, or
-// a bare "$" for a currency that is not a dollar, is not understood.
+// currency and pay period. A label that names another currency or period, a
+// bare "$" for a currency that is not a dollar, or an amount whose dot may be
+// a thousands separator ("€100.000"), is not understood.
 
 var (
 	amountToken   = `(\d{1,3}(?:,\d{3})+|\d+(?:\.\d+)?)\s*(k|m)?`
@@ -38,6 +39,10 @@ var (
 	// Three-letter words that are part of a band label, not a currency code.
 	labelWords   = map[string]bool{"and": true, "per": true}
 	spacedSuffix = regexp.MustCompile(`(\d)\s+([km])\b`)
+	// A dot followed by exactly three digits ("100.000", "12.500") is either
+	// a thousands separator or a decimal fraction depending on the site's
+	// locale, which is never inferred.
+	dottedThousands = regexp.MustCompile(`\d\.\d{3}(?:\D|$)`)
 )
 
 // SalaryWordingFits reports whether the question or its options name the
@@ -133,7 +138,7 @@ func stripSalaryMarkers(label, currency, period string) (string, bool) {
 // applies to both amounts.
 func salaryMeaning(label, currency, period string) (answerkit.Value, bool) {
 	l, ok := stripSalaryMarkers(label, currency, period)
-	if !ok {
+	if !ok || dottedThousands.MatchString(l) {
 		return answerkit.Value{}, false
 	}
 	band := func(i answerkit.Interval) (answerkit.Value, bool) {

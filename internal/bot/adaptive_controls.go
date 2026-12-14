@@ -28,34 +28,10 @@ func fillAdaptiveControl(ctx context.Context, page *rod.Page, field SnapField, v
 	if err := verifyEducationBinding(ctx, page, field, profile); err != nil {
 		return FieldFillResult{Err: err}
 	}
-	raw, err := page.Context(ctx).Eval(jsScanFields, map[string]any{"includeAnsweredRadios": true, "includeAnsweredFields": true})
-	if err != nil || raw == nil {
-		return FieldFillResult{Err: fmt.Errorf("adaptive: current controls unreadable")}
-	}
-	var current []formField
-	if err := json.Unmarshal([]byte(raw.Value.String()), &current); err != nil {
+	currentField, err := currentAdaptiveControl(ctx, page, field)
+	if err != nil {
 		return FieldFillResult{Err: err}
 	}
-	snap := captureStepSnapshot(current, nil, "", 0, "")
-	// Vacancy scope is checked by the adapter before every side effect. It is
-	// separate from the current control's observable identity.
-	control := field
-	control.JobContext = ""
-	control.ProfileRecordPath = ""
-	var matches []formField
-	for i, f := range snap.Fields {
-		if f.FieldSignature("") != control.FieldSignature("") {
-			continue
-		}
-		if field.ControlID != "" && f.ControlID != field.ControlID {
-			continue
-		}
-		matches = append(matches, current[i])
-	}
-	if len(matches) != 1 {
-		return FieldFillResult{Err: recovery.Fail(recovery.Stale, fmt.Errorf("current control for %s is absent or ambiguous", field.Ref))}
-	}
-	currentField := matches[0]
 	if currentField.Typeahead {
 		result := fillAdaptiveTypeahead(ctx, page, currentField, value, adaptiveCityCountry(field, value, profile))
 		if result.Filled {
@@ -95,6 +71,60 @@ func fillAdaptiveControl(ctx context.Context, page *rod.Page, field SnapField, v
 		return FieldFillResult{Err: err}
 	}
 	return FieldFillResult{Filled: true}
+}
+
+// currentAdaptiveControl re-reads the form and binds the one current control
+// compatible with field.
+func currentAdaptiveControl(ctx context.Context, page *rod.Page, field SnapField) (formField, error) {
+	raw, err := page.Context(ctx).Eval(jsScanFields, map[string]any{"includeAnsweredRadios": true, "includeAnsweredFields": true})
+	if err != nil || raw == nil {
+		return formField{}, fmt.Errorf("adaptive: current controls unreadable")
+	}
+	var current []formField
+	if err := json.Unmarshal([]byte(raw.Value.String()), &current); err != nil {
+		return formField{}, err
+	}
+	snap := captureStepSnapshot(current, nil, "", 0, "")
+	// Vacancy scope is checked by the adapter before every side effect. It is
+	// separate from the current control's observable identity.
+	control := field
+	control.JobContext = ""
+	control.ProfileRecordPath = ""
+	var matches []formField
+	for i, f := range snap.Fields {
+		if f.FieldSignature("") != control.FieldSignature("") {
+			continue
+		}
+		if field.ControlID != "" && f.ControlID != field.ControlID {
+			continue
+		}
+		matches = append(matches, current[i])
+	}
+	if len(matches) != 1 {
+		return formField{}, recovery.Fail(recovery.Stale, fmt.Errorf("current control for %s is absent or ambiguous", field.Ref))
+	}
+	return matches[0], nil
+}
+
+// verifyAdaptiveControlValue confirms that a filled text box or dropdown still
+// shows value. Recovered controls are re-read with the same read-only check
+// their own fill ends with.
+func verifyAdaptiveControlValue(ctx context.Context, page *rod.Page, field SnapField, value string) error {
+	if field.BrowserField != nil && field.BrowserField.Recovered != nil {
+		return verifyRecoveredFormAccepted(ctx, page, field.BrowserField.Recovered, value)
+	}
+	currentField, err := currentAdaptiveControl(ctx, page, field)
+	if err != nil {
+		return err
+	}
+	shown, err := page.Context(ctx).Eval(jsAdaptiveValueShown, currentField, value)
+	if err != nil {
+		return err
+	}
+	if shown == nil || !shown.Value.Bool() {
+		return fmt.Errorf("adaptive: field %s no longer shows the requested value", field.Ref)
+	}
+	return nil
 }
 
 // Only an affirmative candidate-city field, filled with the current saved city,
@@ -282,6 +312,28 @@ const jsAdaptiveTextRetained = `(field, value) => {` + jsLinkedInApplyContainerF
   const el=candidates[0];
   resolve(el.value===String(value)&&el.checkValidity());
  }, 250));
+}`
+
+const jsAdaptiveValueShown = `(field, value) => {` + jsLinkedInApplyContainerFn + `
+ const scope=resolveApplyContainer();
+ if(!scope)return false;
+ const normalized=s=>String(s||'').trim().toLowerCase();
+ let candidates=field.id?allInDOM(scope,'input,select,textarea').filter(el=>el.id===field.id):[];
+ if(!field.id&&field.type==='text'){
+  const inputs=allInDOM(scope,'input,textarea').filter(el=>{
+   const type=(el.type||'text').toLowerCase();
+   if(['hidden','file','radio','checkbox','submit','button','reset','image'].includes(type))return false;
+   const r=el.getBoundingClientRect();return r.width>0&&r.height>0;
+  });
+  if(inputs[field.index])candidates=[inputs[field.index]];
+ }
+ if(candidates.length!==1)return false;
+ const el=candidates[0];
+ if(el.tagName==='SELECT'){
+  const options=[...el.options].filter(opt=>!opt.disabled&&(normalized(opt.text)===normalized(value)||normalized(opt.value)===normalized(value)));
+  return options.length===1&&options[0].selected&&el.checkValidity();
+ }
+ return el.value===String(value)&&el.checkValidity();
 }`
 
 const jsAdaptiveFillControl = `(field, value, checkboxSelection) => {` + jsLinkedInApplyContainerFn + `

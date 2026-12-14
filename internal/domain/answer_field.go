@@ -32,6 +32,9 @@ type ApplicationAnswerField struct {
 	InputType    string   `json:"input_type,omitempty"`
 	Group        string   `json:"group,omitempty"`
 	HelpText     string   `json:"help_text,omitempty"`
+	// DateFormat is the exact date representation captured for the control
+	// (such as "DD/MM/YYYY", or a split box's own width "DD"), or "unknown".
+	DateFormat string `json:"date_format,omitempty"`
 }
 
 // MaxAnswerFieldOptions bounds a saved question's choices. It matches the
@@ -44,6 +47,9 @@ func (f *ApplicationAnswerField) Validate() error {
 	}
 	if f.Version != 1 || len(f.Options) > MaxAnswerFieldOptions || len(f.OptionValues) > MaxAnswerFieldOptions || f.MaxChars < 0 || f.MaxChars > 100000 {
 		return fmt.Errorf("%w: unsupported or oversized original control", ErrInvalidAnswerField)
+	}
+	if len(f.DateFormat) > 32 {
+		return fmt.Errorf("%w: unsupported date format", ErrInvalidAnswerField)
 	}
 	for _, value := range append(append([]string{}, f.Options...), f.OptionValues...) {
 		if len(value) > 2000 {

@@ -1,16 +1,19 @@
 package bot
 
-import "encoding/json"
+import (
+	"encoding/json"
+
+	"github.com/user/jobifai/internal/domain"
+)
 
 // Stored snapshots stay compact. An unresolved live dropdown can provide its
 // complete public choices to interpretation within a separate bounded budget.
 // The full option hash stays unchanged, so verified answers replay against the
 // same full list and invalidate when the website changes it.
-const maxInterpretOptions = 512
 const maxInterpretOptionBytes = 16 * 1024
 
 func expandInterpretationOptions(field SnapField) (SnapField, bool) {
-	if !field.Truncated || field.BrowserField == nil || len(field.BrowserField.Options) > maxInterpretOptions {
+	if !field.Truncated || field.BrowserField == nil || len(field.BrowserField.Options) > domain.MaxAnswerFieldOptions {
 		return field, false
 	}
 	labels := make([]string, len(field.BrowserField.Options))

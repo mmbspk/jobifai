@@ -341,6 +341,18 @@ func Options(m Meaning, current []answerkit.Option) ([]answerkit.Option, bool) {
 	for _, o := range m.Options {
 		byLabel[o.Label] = o
 	}
+	// Pay bands are read again from the current labels, so a band stored
+	// before a reading rule was tightened (such as "€100.000" taken as 100)
+	// never answers.
+	if m.Requirement.Concept == "salary" {
+		labels := make([]string, len(current))
+		for i, o := range current {
+			labels[i] = o.Label
+		}
+		if _, ok := DeriveOptionMeanings(m.Requirement, labels); !ok {
+			return nil, false
+		}
+	}
 	out := make([]answerkit.Option, len(current))
 	for i, o := range current {
 		meaning, ok := byLabel[normalize(o.Label)]
