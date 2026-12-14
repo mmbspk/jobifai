@@ -232,7 +232,13 @@ func reviewEncounterIdentity(lazy *lazyDocGen, snap StepSnapshot, f SnapField, p
 		MaxChars                                                                     int
 	}{f.Group, f.HelpText, sponsorshipTiming(f), f.OptionSetHash, f.InputType, f.Locale, f.MinValue, f.MaxValue, f.StepValue, f.Pattern, f.Options, f.OptionValues, f.Required, f.MaxChars})
 	encounter.ContextKey = string(qualifiers)
-	encounter.Field = &domain.ApplicationAnswerField{Version: 1, Type: string(f.Type), Options: append([]string(nil), f.Options...), OptionValues: append([]string(nil), f.OptionValues...), Required: f.Required, Truncated: f.Truncated, MaxChars: f.MaxChars, MinValue: f.MinValue, MaxValue: f.MaxValue, StepValue: f.StepValue, Pattern: f.Pattern, InputType: f.InputType, Group: f.Group, HelpText: f.HelpText}
+	// A long dropdown keeps its full current choices (within the stored bound)
+	// so the candidate can answer it in Settings.
+	saved := f
+	if expanded, ok := expandInterpretationOptions(f); ok && len(expanded.Options) <= domain.MaxAnswerFieldOptions {
+		saved = expanded
+	}
+	encounter.Field = &domain.ApplicationAnswerField{Version: 1, Type: string(saved.Type), Options: append([]string(nil), saved.Options...), OptionValues: append([]string(nil), saved.OptionValues...), Required: saved.Required, Truncated: saved.Truncated, MaxChars: saved.MaxChars, MinValue: saved.MinValue, MaxValue: saved.MaxValue, StepValue: saved.StepValue, Pattern: saved.Pattern, InputType: saved.InputType, Group: saved.Group, HelpText: saved.HelpText}
 
 	if lazy != nil {
 		encounter.AttemptID = lazy.attemptID
