@@ -104,3 +104,44 @@ func TestLinkedInNativeAgreementCheckboxes_BindsExplicitChoice(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, trusted.Value.Bool())
 }
+
+func TestLinkedInNativeAgreementCheckboxes_ConfirmedStepReachesReview(t *testing.T) {
+	html := `<html><body><dialog open><div data-sdui-screen="EasyApply" id="apply"><h2>Additional Questions</h2><progress aria-valuenow="87" max="100"></progress>
+	<div><p>I acknowledge the Candidate Privacy Policy. *</p><fieldset><div><div><input id="one" type="checkbox"><label for="one"></label></div><p>I consent</p></div></fieldset><p>This field is required</p></div>
+	<div><p>I accept the Example Terms and Conditions *</p><fieldset><div><div><input id="two" type="checkbox"><label for="two"></label></div><p>I consent</p></div></fieldset><p>This field is required</p></div>
+	<button id="review" type="button">Review</button></div></dialog><script>
+	window.agreementClicks=[];window.reviewClicks=[];window.submits=0;
+	for(const id of ['one','two'])document.getElementById(id).addEventListener('click',e=>{window.agreementClicks.push(e.isTrusted);if(!e.isTrusted)e.preventDefault();});
+	document.getElementById('review').onclick=e=>{window.reviewClicks.push(e.isTrusted);if(!e.isTrusted||!document.getElementById('one').checked||!document.getElementById('two').checked)return;
+	 document.getElementById('apply').innerHTML='<h2>Review</h2><button id="submit">Submit application</button>';
+	 document.getElementById('submit').onclick=()=>window.submits++;
+	};</script></body></html>`
+	page := rodTestPage(t, html)
+	read, err := page.Eval(jsScanFields, map[string]any{"includeAnsweredFields": true})
+	require.NoError(t, err)
+	var fields []formField
+	require.NoError(t, json.Unmarshal([]byte(read.Value.String()), &fields))
+	snap := captureStepSnapshot(fields, nil, "linkedin", 6, "Additional Questions")
+	snap.EmployerKey = "linkedin:listing:current"
+	profile := basicProfile()
+	for i := range snap.Fields {
+		field := &snap.Fields[i]
+		field.JobID = "current"
+		profile.ConfirmedAnswers = append(profile.ConfirmedAnswers, domain.ConfirmedApplicationAnswer{
+			ID: "decision-" + field.Ref, Status: "active",
+			Original: domain.ConfirmedAnswerOriginal{Question: field.Label, Answer: "I consent", JobID: "current", Employer: snap.EmployerKey, Platform: "linkedin",
+				Field: &domain.ApplicationAnswerField{Version: 1, Type: "checkbox", Options: field.Options, Required: true, Group: field.Group, HelpText: field.HelpText}},
+			Scope: domain.AnswerReuseScope{Level: "question", JobID: "current", Employer: snap.EmployerKey, Platform: "linkedin"},
+		})
+	}
+	interp, err := (&StepInterpreter{}).InterpretStep(context.Background(), snap, profile)
+	require.NoError(t, err)
+	require.False(t, interp.Paused)
+	filler := &linkedInRodFiller{page: page, bot: newTestBot(t)}
+	result, err := NewStepExecutor(DefaultStepExecBounds(), nil).ExecuteStep(context.Background(), snap, interp, filler)
+	require.NoError(t, err)
+	assert.Equal(t, StepOutcomeAdvanced, result.Outcome)
+	state, err := page.Eval(`()=>JSON.stringify({agreements:window.agreementClicks,review:window.reviewClicks,submits:window.submits})`)
+	require.NoError(t, err)
+	assert.Equal(t, `{"agreements":[true,true],"review":[true],"submits":0}`, state.Value.String())
+}
