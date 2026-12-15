@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
 import { ChevronRight } from 'lucide-react'
-import { Link, useLocation, useNavigate } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
 import { useBot } from '../hooks/useBot'
 import { useLogs } from '../hooks/useLogs'
 import { LogPanel } from '../components/LogPanel'
@@ -21,15 +21,8 @@ import { useQuota } from '../hooks/useQuota'
 import { quotaBlockMessage } from '../lib/quotaMessages'
 import { ApplicationInputBanner } from '../components/applicationInput/ApplicationInputBanner'
 
-function focusLogs() {
-  const panel = document.getElementById('logs')
-  panel?.scrollIntoView({ block: 'start' })
-  panel?.querySelector<HTMLElement>('[role="region"]')?.focus({ preventScroll: true })
-}
-
 export function Dashboard() {
   const navigate = useNavigate()
-  const location = useLocation()
   const primaryRef = useRef<HTMLDivElement>(null)
   const [logsHeight, setLogsHeight] = useState<number>()
   useLayoutEffect(() => {
@@ -45,10 +38,7 @@ export function Dashboard() {
     window.addEventListener('resize', measure)
     return () => { observer?.disconnect(); window.removeEventListener('resize', measure) }
   }, [])
-  function viewLogs() { navigate('/#logs'); focusLogs() }
-  useEffect(() => {
-    if (location.hash === '#logs') focusLogs()
-  }, [location.hash])
+  function viewLogs() { navigate('/logs') }
   const { user } = useAuth()
   const review = useManualReview()
   const { status, start, stop, pause, resume, startError } = useBot()

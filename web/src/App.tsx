@@ -1,6 +1,7 @@
 import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom'
 import { Layout } from './components/Layout'
 import { Dashboard } from './pages/Dashboard'
+import { RunLogs } from './pages/RunLogs'
 import { JobsApplied } from './pages/JobsApplied'
 import { JobsSkipped } from './pages/JobsSkipped'
 import { JobsCannotApply } from './pages/JobsCannotApply'
@@ -180,6 +181,7 @@ function AppRoutes() {
 
       {/* Authenticated app shell (paths other than /) */}
       <Route element={<ProtectedRoute><Layout /></ProtectedRoute>}>
+        <Route path="/logs"                  element={<RunLogs />} />
         <Route path="/jobs/applied"          element={<JobsApplied />} />
         <Route path="/jobs/skipped"          element={<JobsSkipped />} />
         <Route path="/jobs/cannot-apply"     element={<JobsCannotApply />} />

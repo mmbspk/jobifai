@@ -26,7 +26,7 @@ type runEntry struct {
 //
 // Each bot run is bounded by Register/Unregister calls from Manager. Lines are
 // only stored when a run is active and their log_id + automation_run_id fields
-// match the registered run. The 500-row per-user cap is maintained transactionally.
+// match the registered run. A new run replaces the previous run's logs.
 type RunLogSink struct {
 	db *sql.DB
 	// sinkLog is wired directly to stderr and is NOT in its own writer chain,
@@ -148,32 +148,10 @@ func (s *RunLogSink) Write(p []byte) (int, error) {
 	level, _ := m["level"].(string)
 	msg := extractLogMsg(m)
 
-	// Trim-and-insert in one transaction to maintain the exact 500-row cap.
-	tx, err := s.db.BeginTx(tctx, nil)
-	if err != nil {
-		s.sinkLog.Error().Err(err).Str("user_id", userID).Msg("begin tx")
-		return len(p), nil
-	}
-	if _, err = tx.ExecContext(tctx,
-		`DELETE FROM bot_run_logs
-		 WHERE user_id = ? AND seq IN (
-		   SELECT seq FROM bot_run_logs WHERE user_id = ? ORDER BY seq ASC
-		   LIMIT MAX(0, (SELECT COUNT(*) FROM bot_run_logs WHERE user_id = ?) - 499)
-		 )`,
-		userID, userID, userID); err != nil {
-		_ = tx.Rollback()
-		s.sinkLog.Error().Err(err).Str("user_id", userID).Msg("trim")
-		return len(p), nil
-	}
-	if _, err = tx.ExecContext(tctx,
+	if _, err := s.db.ExecContext(tctx,
 		`INSERT INTO bot_run_logs (id, user_id, run_id, level, message, raw_json) VALUES (?,?,?,?,?,?)`,
 		logID, userID, automationRunID, level, msg, string(p)); err != nil {
-		_ = tx.Rollback()
 		s.sinkLog.Error().Err(err).Str("user_id", userID).Msg("insert")
-		return len(p), nil
-	}
-	if err = tx.Commit(); err != nil {
-		s.sinkLog.Error().Err(err).Str("user_id", userID).Msg("commit")
 	}
 	return len(p), nil
 }
@@ -182,6 +160,15 @@ func (s *RunLogSink) Write(p []byte) (int, error) {
 // transaction to avoid the race where a new registration between two separate
 // queries would return the new run ID paired with stale log rows.
 func (s *RunLogSink) LatestRun(ctx context.Context, userID string) (domain.BotRunLogs, error) {
+	return s.readRun(ctx, userID, false)
+}
+
+// AllRun returns every persisted line for the current run in insertion order.
+func (s *RunLogSink) AllRun(ctx context.Context, userID string) (domain.BotRunLogs, error) {
+	return s.readRun(ctx, userID, true)
+}
+
+func (s *RunLogSink) readRun(ctx context.Context, userID string, all bool) (domain.BotRunLogs, error) {
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return domain.BotRunLogs{}, err
@@ -198,11 +185,16 @@ func (s *RunLogSink) LatestRun(ctx context.Context, userID string) (domain.BotRu
 		return domain.BotRunLogs{}, err
 	}
 
-	rows, err := tx.QueryContext(ctx,
-		`SELECT id, level, message, raw_json, created_at
-		 FROM bot_run_logs WHERE user_id = ? AND run_id = ?
-		 ORDER BY seq ASC LIMIT 500`,
-		userID, runID)
+	query := `SELECT id, level, message, raw_json, created_at
+		 FROM bot_run_logs WHERE user_id = ? AND run_id = ? ORDER BY seq ASC`
+	if !all {
+		query = `SELECT id, level, message, raw_json, created_at FROM (
+			SELECT seq, id, level, message, raw_json, created_at
+			FROM bot_run_logs WHERE user_id = ? AND run_id = ?
+			ORDER BY seq DESC LIMIT 500
+		) ORDER BY seq ASC`
+	}
+	rows, err := tx.QueryContext(ctx, query, userID, runID)
 	if err != nil {
 		return domain.BotRunLogs{}, err
 	}

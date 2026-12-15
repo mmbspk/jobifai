@@ -290,6 +290,7 @@ type QuotaService interface {
 // BotRunLogger persists and retrieves bot run log lines.
 type BotRunLogger interface {
 	LatestRun(ctx context.Context, userID string) (domain.BotRunLogs, error)
+	AllRun(ctx context.Context, userID string) (domain.BotRunLogs, error)
 }
 
 // ResourceService meters non-AI resource consumption against the shared credit balance.

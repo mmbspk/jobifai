@@ -115,9 +115,9 @@ func TestRunLogSink_Register_ErrorLeavesMapUnchanged(t *testing.T) {
 	_ = writeErr
 }
 
-// TestRunLogSink_ConcurrentWrites_CapExactly500 writes 600 lines from 10 goroutines
-// and asserts exactly 500 rows are retained.
-func TestRunLogSink_ConcurrentWrites_CapExactly500(t *testing.T) {
+// TestRunLogSink_ConcurrentWrites_RetainsFullRun checks that the full run is
+// available while the dashboard query returns only the newest 500 lines.
+func TestRunLogSink_ConcurrentWrites_RetainsFullRun(t *testing.T) {
 	db := openTestDB(t)
 	sink := bot.NewRunLogSink(db)
 
@@ -143,7 +143,15 @@ func TestRunLogSink_ConcurrentWrites_CapExactly500(t *testing.T) {
 	var count int
 	require.NoError(t, db.QueryRowContext(context.Background(),
 		`SELECT COUNT(*) FROM bot_run_logs WHERE user_id = ?`, userID).Scan(&count))
-	assert.Equal(t, 500, count)
+	assert.Equal(t, 600, count)
+	all, err := sink.AllRun(context.Background(), userID)
+	require.NoError(t, err)
+	assert.Len(t, all.Lines, 600)
+	latest, err := sink.LatestRun(context.Background(), userID)
+	require.NoError(t, err)
+	assert.Len(t, latest.Lines, 500)
+	assert.Equal(t, all.Lines[100].ID, latest.Lines[0].ID)
+	assert.Equal(t, all.Lines[599].ID, latest.Lines[499].ID)
 }
 
 // TestRunLogSink_WriteOverlapsRegistration_NoStaleRows verifies that a write racing

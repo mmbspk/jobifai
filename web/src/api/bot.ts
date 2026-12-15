@@ -75,6 +75,7 @@ export interface ReviewDocumentsResponse {
 export const botApi = {
   status: () => apiGet<BotStatus>('/bot/status'),
   runLogs: () => apiGet<BotRunLogs>('/bot/run-logs'),
+  allRunLogs: () => apiGet<BotRunLogs>('/bot/run-logs?all=true'),
   start: (platform: string) => apiPost<void>('/bot/start', { platform }),
   stop: () => apiPost<void>('/bot/stop'),
   pause: () => apiPost<void>('/bot/pause'),
