@@ -34,9 +34,10 @@ interpreter skipped them and Review stayed on the page. The post-click
 The scanner now binds a question and validation message only inside a section
 that owns exactly the checkbox group. It uses the visible `*` as requiredness
 evidence before validation, and the sibling error after rejection. Policy and
-terms questions pause for an explicit candidate decision in the current
-attempt; a prior attempt's answer cannot silently grant consent. The binder
-uses the option's visible sibling caption when the associated label is empty.
+terms questions pause for an explicit candidate decision. A saved decision is
+reused only for the same verified listing and exact question/control shape,
+including a retry with a new internal job ID. The binder uses the option's
+visible sibling caption when the associated label is empty.
 
 ## Separate identities
 

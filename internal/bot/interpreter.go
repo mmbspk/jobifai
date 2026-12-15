@@ -279,7 +279,7 @@ func (si *StepInterpreter) InterpretStep(ctx context.Context, snap StepSnapshot,
 				continue
 			}
 			if !f.Filled {
-				if confirmed, ok := currentAttemptAgreementConfirmation(profile, snap, f); ok {
+				if confirmed, ok := priorExactConfirmation(profile, snap, f); ok {
 					result.Fields = append(result.Fields, confirmed)
 					continue
 				}

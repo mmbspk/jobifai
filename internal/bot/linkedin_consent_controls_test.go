@@ -50,8 +50,9 @@ func TestLinkedInNativeAgreementCheckboxes_PauseWithObservedValidation(t *testin
 	require.NoError(t, err)
 	assert.Equal(t, "[false,false]", state.Value.String())
 
-	// A fresh, question-scoped decision for this attempt can be translated
-	// into each current checkbox. An earlier attempt cannot accept policies.
+	// The exact confirmed decision binds each current checkbox. Generate uses
+	// a new internal job ID on retry, so the same listing's verified alias must
+	// find the saved decision without extending it to other listings.
 	snap.EmployerKey = "linkedin:listing:current"
 	profile := basicProfile()
 	for i := range snap.Fields {
@@ -61,7 +62,7 @@ func TestLinkedInNativeAgreementCheckboxes_PauseWithObservedValidation(t *testin
 			ID: "decision-" + field.Ref, Status: "active",
 			Original: domain.ConfirmedAnswerOriginal{Question: field.Label, Answer: "I consent", JobID: "current", Employer: snap.EmployerKey, Platform: "linkedin",
 				Field: &domain.ApplicationAnswerField{Version: 1, Type: "checkbox", Options: field.Options, Required: true, Group: field.Group, HelpText: field.HelpText}},
-			Scope: domain.AnswerReuseScope{Level: "question", JobID: "current", Employer: snap.EmployerKey, Platform: "linkedin"},
+			Scope: domain.AnswerReuseScope{Level: "employer", Employer: snap.EmployerKey, Platform: "linkedin"},
 		})
 	}
 	confirmed, err := (&StepInterpreter{}).InterpretStep(context.Background(), snap, profile)
@@ -74,7 +75,14 @@ func TestLinkedInNativeAgreementCheckboxes_PauseWithObservedValidation(t *testin
 	}
 	for i := range profile.ConfirmedAnswers {
 		profile.ConfirmedAnswers[i].Original.JobID = "prior-attempt"
+		profile.ConfirmedAnswers[i].Original.Employer = "linkedin:listing:prior-attempt"
+		profile.ConfirmedAnswers[i].Scope.Employer = "linkedin:listing:prior-attempt"
 	}
+	snap.listingAliases = []listingAlias{{EmployerKey: "linkedin:listing:prior-attempt", JobID: "prior-attempt"}}
+	reused, err := (&StepInterpreter{}).InterpretStep(context.Background(), snap, profile)
+	require.NoError(t, err)
+	assert.False(t, reused.Paused)
+	snap.listingAliases = nil
 	stale, err := (&StepInterpreter{}).InterpretStep(context.Background(), snap, profile)
 	require.NoError(t, err)
 	assert.True(t, stale.Paused)
@@ -129,11 +137,12 @@ func TestLinkedInNativeAgreementCheckboxes_ConfirmedStepReachesReview(t *testing
 		field.JobID = "current"
 		profile.ConfirmedAnswers = append(profile.ConfirmedAnswers, domain.ConfirmedApplicationAnswer{
 			ID: "decision-" + field.Ref, Status: "active",
-			Original: domain.ConfirmedAnswerOriginal{Question: field.Label, Answer: "I consent", JobID: "current", Employer: snap.EmployerKey, Platform: "linkedin",
+			Original: domain.ConfirmedAnswerOriginal{Question: field.Label, Answer: "I consent", JobID: "prior-attempt", Employer: "linkedin:listing:prior-attempt", Platform: "linkedin",
 				Field: &domain.ApplicationAnswerField{Version: 1, Type: "checkbox", Options: field.Options, Required: true, Group: field.Group, HelpText: field.HelpText}},
-			Scope: domain.AnswerReuseScope{Level: "question", JobID: "current", Employer: snap.EmployerKey, Platform: "linkedin"},
+			Scope: domain.AnswerReuseScope{Level: "employer", Employer: "linkedin:listing:prior-attempt", Platform: "linkedin"},
 		})
 	}
+	snap.listingAliases = []listingAlias{{EmployerKey: "linkedin:listing:prior-attempt", JobID: "prior-attempt"}}
 	interp, err := (&StepInterpreter{}).InterpretStep(context.Background(), snap, profile)
 	require.NoError(t, err)
 	require.False(t, interp.Paused)
