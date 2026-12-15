@@ -3,6 +3,8 @@
 Epic #127, stories #128–#137. Qualification is recorded in
 [the validation record](adaptive-apply-validation.md). Production defaults to
 Legacy; enabling a pilot does not establish production readiness.
+The step capture, answer, native action and reconciliation contract is in
+[the step transaction design](../design/adaptive-apply-step-transaction.md).
 
 ## Resolution and execution
 
@@ -71,7 +73,14 @@ for example `resume_job_12345678_abc12345.pdf` and
 `cover_letter_job_12345678_abcdef12.pdf`. Stored versions, cached renders and
 previous application paths retain their identity. Applied-document downloads
 also identify the job; original-upload downloads retain their supplied filename.
-Controls are re-read before filling. Navigation requires observable advancement.
+Controls are re-read before filling. LinkedIn Next/Continue/Review navigation
+uses one revalidated, trusted browser press; dispatching JavaScript mouse events
+does not establish that the site acted. Navigation requires observable
+advancement. A newly visible, scoped Submit action is review-page evidence,
+not permission to click Submit. A stalled step records progress and validation
+markers without candidate values. The optional duplicate-control omission
+described in #228 remains subject to live qualification of the employer's
+validation and the control-instance design.
 Before each step action the worker checks rollback, available browser quota and
 application identity. Native Submit completes its hover, identity and document
 preflight before persisting durable intent. Dispatch guards recheck afterwards

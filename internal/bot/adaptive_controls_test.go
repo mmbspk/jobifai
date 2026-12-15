@@ -292,7 +292,7 @@ func TestAdaptiveControl_ReusedIDWithChangedQuestionCannotFill(t *testing.T) {
 }
 
 func TestAdaptiveControl_AmbiguousLabelsPauseBeforeActions(t *testing.T) {
-	page := adaptiveControlTestPage(t, `<html><body><form data-testid="quick-apply-form"><label for="one">Years of experience</label><input id="one"><label for="two">Years of experience</label><input id="two"></form></body></html>`)
+	page := adaptiveControlTestPage(t, `<html><body><form data-testid="quick-apply-form"><label for="one">Years of experience</label><input id="one" required><label for="two">Years of experience</label><input id="two" required></form></body></html>`)
 	res, err := page.Eval(jsScanFields, map[string]any{"includeAnsweredFields": true})
 	require.NoError(t, err)
 	var fields []formField
@@ -307,6 +307,32 @@ func TestAdaptiveControl_AmbiguousLabelsPauseBeforeActions(t *testing.T) {
 		assert.Equal(t, PendingDuplicateControl, field.Reason, "duplicate controls are a capture problem, not a candidate question")
 		assert.False(t, candidatePending(field))
 	}
+}
+
+func TestAdaptiveControl_OptionalDuplicateLabelsDoNotPause(t *testing.T) {
+	page := adaptiveControlTestPage(t, `<html><body><form data-testid="quick-apply-form"><label for="name">First name</label><input id="name" required><label for="one">Additional details</label><input id="one"><label for="two">Additional details</label><input id="two"></form></body></html>`)
+	res, err := page.Eval(jsScanFields, map[string]any{"includeAnsweredFields": true})
+	require.NoError(t, err)
+	var fields []formField
+	require.NoError(t, json.Unmarshal([]byte(res.Value.String()), &fields))
+	snap := captureStepSnapshot(fields, nil, "seek", 0, "Application")
+	llm := &stubLLM{}
+	interp, err := (&StepInterpreter{LLM: llm}).InterpretStep(context.Background(), snap, basicProfile())
+	require.NoError(t, err)
+	assert.False(t, interp.Paused)
+	assert.Zero(t, llm.calls)
+	require.Len(t, interp.Fields, 3)
+	assert.Equal(t, ActionFill, interp.Fields[0].Action)
+	for _, field := range interp.Fields[1:] {
+		assert.Equal(t, ActionSkip, field.Action)
+		assert.Equal(t, PendingOptional, field.Reason)
+		assert.False(t, field.Pending)
+	}
+	snap.Fields[1].ValidationErr = "Invalid input"
+	interp, err = (&StepInterpreter{LLM: llm}).InterpretStep(context.Background(), snap, basicProfile())
+	require.NoError(t, err)
+	assert.True(t, interp.Paused, "an employer-rejected control cannot be omitted")
+	assert.Equal(t, PendingDuplicateControl, interp.Fields[1].Reason)
 }
 
 func TestAdaptiveControl_ChangedConstraintsRejectStaleFill(t *testing.T) {

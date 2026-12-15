@@ -264,6 +264,13 @@ func (si *StepInterpreter) InterpretStep(ctx context.Context, snap StepSnapshot,
 
 	for fieldIndex, f := range snap.Fields {
 		if counts[f.FieldSignature(snap.Platform)] > 1 {
+			// Two optional controls with the same observable meaning cannot be
+			// bound safely, but neither needs an answer to advance. Keep a hold
+			// for required controls and for fields the employer has rejected.
+			if !f.Required && f.ValidationErr == "" {
+				result.Fields = append(result.Fields, FieldResolution{Ref: f.Ref, Source: SourceReview, Action: ActionSkip, Reason: PendingOptional})
+				continue
+			}
 			result.Fields = append(result.Fields, FieldResolution{Ref: f.Ref, Source: SourceReview, Action: ActionSkip, Pending: true, Reason: PendingDuplicateControl})
 			continue
 		}
