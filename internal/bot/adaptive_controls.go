@@ -48,6 +48,12 @@ func fillAdaptiveControl(ctx context.Context, page *rod.Page, field SnapField, v
 		if !ok {
 			return FieldFillResult{Err: fmt.Errorf("adaptive: checkbox answer has no unique current selections")}
 		}
+		if policyAgreement(field) {
+			if len(selections) != 1 || len(currentField.Options) != 1 {
+				return FieldFillResult{Err: fmt.Errorf("adaptive: policy agreement has no unique current choice")}
+			}
+			return fillAdaptivePolicyCheckbox(ctx, page, currentField, selections[0])
+		}
 	}
 	filled, err := page.Context(ctx).Eval(jsAdaptiveFillControl, currentField, value, selections)
 	if err != nil {
@@ -72,6 +78,79 @@ func fillAdaptiveControl(ctx context.Context, page *rod.Page, field SnapField, v
 	}
 	return FieldFillResult{Filled: true}
 }
+
+// A candidate-confirmed agreement is pressed with browser input. The current
+// question and one physical checkbox were already rebound by
+// currentAdaptiveControl; do not rely on an untrusted DOM click for consent.
+func fillAdaptivePolicyCheckbox(ctx context.Context, page *rod.Page, field formField, label string) FieldFillResult {
+	page = page.Context(ctx)
+	control, err := page.Sleeper(rod.NotFoundSleeper).ElementByJS(rod.Eval(jsAdaptivePolicyCheckboxTarget, field, label, false))
+	if err != nil {
+		return FieldFillResult{Err: fmt.Errorf("adaptive: policy checkbox could not be bound: %w", err)}
+	}
+	checked, err := control.Eval(`()=>this.checked`)
+	if err != nil {
+		return FieldFillResult{Err: err}
+	}
+	if !checked.Value.Bool() {
+		if _, err := control.Eval(`()=>this.scrollIntoView({block:'center',behavior:'instant'})`); err != nil {
+			return FieldFillResult{Err: err}
+		}
+		point, hitErr := linkedInNativeClickPoint(ctx, control)
+		target, useLabel := control, false
+		if hitErr != nil {
+			labelTarget, labelErr := page.Sleeper(rod.NotFoundSleeper).ElementByJS(rod.Eval(jsAdaptivePolicyCheckboxTarget, field, label, true))
+			if labelErr != nil {
+				return FieldFillResult{Err: hitErr}
+			}
+			target, useLabel = labelTarget, true
+			point, hitErr = linkedInNativeClickPoint(ctx, labelTarget)
+		}
+		if hitErr != nil {
+			return FieldFillResult{Err: hitErr}
+		}
+		if err := moveBoundedMouse(ctx, page, *point); err != nil {
+			return FieldFillResult{Err: err}
+		}
+		same, err := target.Eval(`(field,label,useLabel)=>this===(`+jsAdaptivePolicyCheckboxTarget+`)(field,label,useLabel)`, field, label, useLabel)
+		if err != nil || same == nil || !same.Value.Bool() {
+			return FieldFillResult{Err: fmt.Errorf("adaptive: policy checkbox changed after hover")}
+		}
+		point, hitErr = probeLinkedInNativeClickPoint(ctx, target)
+		if hitErr != nil {
+			return FieldFillResult{Err: hitErr}
+		}
+		fresh, err := page.Eval(jsAdaptivePolicyCheckboxState, field, label)
+		if err != nil || fresh == nil || !fresh.Value.Get("found").Bool() || fresh.Value.Get("checked").Bool() {
+			return FieldFillResult{Err: fmt.Errorf("adaptive: policy checkbox changed before click")}
+		}
+		if err := clickBoundedMouse(ctx, page, *point); err != nil {
+			return FieldFillResult{Err: err}
+		}
+	}
+	retained, err := page.Eval(jsAdaptivePolicyCheckboxState, field, label)
+	if err != nil || retained == nil || !retained.Value.Get("found").Bool() || !retained.Value.Get("checked").Bool() {
+		return FieldFillResult{Err: fmt.Errorf("adaptive: policy checkbox did not retain the confirmed choice")}
+	}
+	return FieldFillResult{Filled: true}
+}
+
+const jsAdaptivePolicyCheckboxTarget = `(field,label,useLabel) => {` + jsLinkedInApplyContainerFn + `
+ const scope=resolveApplyContainer();if(!scope||!field||!Array.isArray(field.options)||field.options.length!==1)return null;
+ const option=field.options[0];if(option.label!==label||!option.id)return null;
+ const matches=allInDOM(scope,'input[type="checkbox"]').filter(el=>el.id===option.id&&checkboxOptionCaption(el)===label&&(el.value||el.id)===option.value);
+ if(matches.length!==1||matches[0].disabled)return null;
+ if(!useLabel)return matches[0];
+ const labels=allInDOM(scope,'label[for]').filter(el=>el.htmlFor===option.id);
+ return labels.length===1?labels[0]:null;
+}`
+
+const jsAdaptivePolicyCheckboxState = `(field,label) => {` + jsLinkedInApplyContainerFn + `
+ const scope=resolveApplyContainer();if(!scope||!field||!Array.isArray(field.options)||field.options.length!==1)return {found:false};
+ const option=field.options[0];if(option.label!==label||!option.id)return {found:false};
+ const matches=allInDOM(scope,'input[type="checkbox"]').filter(el=>el.id===option.id&&checkboxOptionCaption(el)===label&&(el.value||el.id)===option.value);
+ return matches.length===1?{found:true,checked:matches[0].checked}:{found:false};
+}`
 
 // currentAdaptiveControl re-reads the form and binds the one current control
 // compatible with field.
@@ -358,8 +437,7 @@ const jsAdaptiveFillControl = `(field, value, checkboxSelection) => {` + jsLinke
     if((control.value||control.id)!==opt.value||(control.name&&control.name!==field.name))return null;
     const associated=control.id?allInDOM(scope,'label[for]').filter(el=>el.htmlFor===control.id):[];
     if(associated.length>1)return null;
-    const caption=associated[0]||control.closest('label')||control.parentElement;
-    if(!caption||normalized(caption.textContent.replace(/\s+/g,' '))!==normalized(opt.label))return null;
+    if(normalized(checkboxOptionCaption(control))!==normalized(opt.label))return null;
     return control;
    });
    if(group.some((control,index)=>!control||(control.disabled&&(selected.has(index)||control.checked))))return null;

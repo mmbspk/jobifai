@@ -274,6 +274,19 @@ func (si *StepInterpreter) InterpretStep(ctx context.Context, snap StepSnapshot,
 			result.Fields = append(result.Fields, FieldResolution{Ref: f.Ref, Source: SourceReview, Action: ActionSkip, Pending: true, Reason: PendingDuplicateControl})
 			continue
 		}
+		if policyAgreement(f) {
+			if f.Filled && f.ValidationErr == "" {
+				continue
+			}
+			if !f.Filled {
+				if confirmed, ok := currentAttemptAgreementConfirmation(profile, snap, f); ok {
+					result.Fields = append(result.Fields, confirmed)
+					continue
+				}
+			}
+			result.Fields = append(result.Fields, FieldResolution{Ref: f.Ref, Source: SourceReview, Action: ActionSkip, Pending: true, Reason: PendingNeedsPermission})
+			continue
+		}
 		if f.Truncated && f.BrowserField == nil {
 			result.Fields = append(result.Fields, FieldResolution{Ref: f.Ref, Source: SourceReview, Action: ActionSkip, Pending: true, Reason: PendingLimitExceeded})
 			continue

@@ -202,6 +202,12 @@ func supportedProfileEvidence(profile *domain.ResumeProfile, evidence []ProfileE
 // field of study list), not a declaration.
 const maxDeclarationOptions = 6
 
+// Policy and terms can change behind a stable URL or caption. A confirmation
+// from another application attempt must never silently accept them again.
+func policyAgreement(field SnapField) bool {
+	return matchesAny(strings.ToLower(field.Label+" "+field.Group+" "+field.HelpText), "terms and conditions", "terms of service", "privacy policy")
+}
+
 func manualDeclaration(field SnapField) bool {
 	options := ""
 	if len(field.Options) <= maxDeclarationOptions {

@@ -19,8 +19,24 @@ The navigation helper at that time dispatched JavaScript `PointerEvent` and
 `MouseEvent` objects and returned success after dispatch. Those events have
 `isTrusted=false`. A successful dispatch did not prove that the site accepted
 the navigation action. A browser fixture that requires trusted input now
-exercises this failure mode. This is a confirmed code defect; whether it was
-the only cause of the live non-advance still needs a fresh observed attempt.
+exercises this failure mode. This was a confirmed action defect, but a fresh
+live attempt showed it was not the cause of the remaining 87% stall.
+
+A later private failure capture established the remaining cause for this
+listing. The 87% page contains two unchecked policy agreement checkboxes. Each
+has an empty checkbox label, an `I consent` option caption, its actual question
+in a preceding paragraph, and a `This field is required` message after the
+fieldset. Neither input has a `required` or `aria-invalid` attribute. The
+scanner reduced both questions to the same optional signature, so the
+interpreter skipped them and Review stayed on the page. The post-click
+`aria-invalid` count of zero was therefore incomplete validation evidence.
+
+The scanner now binds a question and validation message only inside a section
+that owns exactly the checkbox group. It uses the visible `*` as requiredness
+evidence before validation, and the sibling error after rejection. Policy and
+terms questions pause for an explicit candidate decision in the current
+attempt; a prior attempt's answer cannot silently grant consent. The binder
+uses the option's visible sibling caption when the associated label is empty.
 
 ## Separate identities
 
@@ -69,12 +85,12 @@ revalidated after rerender, never reused across steps as answer authority.
    checks, one native press, and positive submission confirmation. An uncertain
    outcome stays unknown for reconciliation.
 
-The current local change implements the trusted, revalidated navigation press
-and observes either progress or a scoped review action. It also records bounded
-post-click state when those signals are absent. The control-instance and
-requiredness model above remains work for #230; the optional-duplicate rule is
-an interim safe omission, not proof that a particular employer will accept the
-step.
+The current local change implements the trusted, revalidated navigation press,
+observes progress or a scoped review action, and recognizes this captured
+agreement layout. It also records bounded post-click state when advancement
+signals are absent. The general control-instance and requiredness model remains
+work for #230; the optional-duplicate rule is an interim safe omission for
+other unseen layouts.
 
 ## Qualification matrix
 

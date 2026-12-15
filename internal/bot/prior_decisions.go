@@ -132,6 +132,25 @@ func priorExactConfirmation(p *domain.ResumeProfile, snap StepSnapshot, f SnapFi
 	return FieldResolution{Ref: f.Ref, Source: SourceMapping, Action: ActionFill, Value: value, Provenance: ProvenanceConfirmedByReviewer, confirmedID: chosen.ID}, true
 }
 
+// Agreement checkboxes require an explicit decision for this application
+// attempt. Keep only confirmations created for its current job identity;
+// earlier attempts and broader employer/equivalent scopes cannot grant it.
+func currentAttemptAgreementConfirmation(p *domain.ResumeProfile, snap StepSnapshot, f SnapField) (FieldResolution, bool) {
+	if p == nil || !policyAgreement(f) || f.JobID == "" || snap.EmployerKey == "" {
+		return FieldResolution{}, false
+	}
+	copyProfile := *p
+	copyProfile.ConfirmedAnswers = nil
+	for _, answer := range p.ConfirmedAnswers {
+		if answer.Original.JobID == f.JobID && answer.Scope.Level == "question" {
+			copyProfile.ConfirmedAnswers = append(copyProfile.ConfirmedAnswers, answer)
+		}
+	}
+	current := snap
+	current.listingAliases = nil
+	return priorExactConfirmation(&copyProfile, current, f)
+}
+
 func confirmationCurrent(validUntil string) bool {
 	if validUntil == "" {
 		return true
@@ -164,6 +183,9 @@ func currentAnswerLabel(f SnapField, answer string) (string, bool) {
 	answer = strings.TrimSpace(answer)
 	if answer == "" {
 		return "", false
+	}
+	if f.Type == SnapTypeCheckbox {
+		return canonicalCheckboxAnswer(f, answer)
 	}
 	if f.Type != SnapTypeRadio && f.Type != SnapTypeSelect {
 		return answer, len(f.Options) == 0
