@@ -3,6 +3,7 @@
 Parent: [adaptive engine #127](https://github.com/mmbspk/jobifai/issues/127).
 Live regression: [#228](https://github.com/mmbspk/jobifai/issues/228).
 Release qualification: [#220](https://github.com/mmbspk/jobifai/issues/220).
+Control-identity redesign: [#230](https://github.com/mmbspk/jobifai/issues/230).
 
 ## What the live sequence proved
 
@@ -71,7 +72,7 @@ revalidated after rerender, never reused across steps as answer authority.
 The current local change implements the trusted, revalidated navigation press
 and observes either progress or a scoped review action. It also records bounded
 post-click state when those signals are absent. The control-instance and
-requiredness model above remains work for #228; the optional-duplicate rule is
+requiredness model above remains work for #230; the optional-duplicate rule is
 an interim safe omission, not proof that a particular employer will accept the
 step.
 
