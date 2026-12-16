@@ -42,7 +42,7 @@ test('reviews an imported CV in the common panel before saving at 320px', async 
   const rightRow = common.getByRole('button', { name: /Right to work.*From CV/ })
   const summaryWidth = (await rightRow.getByText('Australia: Australian permanent resident', { exact: true }).boundingBox())!.width
   expect(summaryWidth).toBeGreaterThan((await rightRow.boundingBox())!.width * 0.9)
-  await page.getByText('View CV answer evidence', { exact: true }).click()
+  await page.getByText('View imported answer evidence', { exact: true }).click()
   await expect(page.getByText('Needs your clarification before use')).toBeVisible()
   await page.getByRole('button', { name: 'Review expected pay', exact: true }).click()
   await expect(page.getByLabel('Salary minimum')).toHaveValue('')

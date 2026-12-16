@@ -375,3 +375,24 @@ func TestApplicationAnswerCommonCorrectionKeepsOtherMissingFactsActionable(t *te
 	require.NoError(t, err)
 	require.Equal(t, 1, page.UnresolvedCount)
 }
+
+func TestLinkedInSourceFollowsOnlyMatchingProfileFacts(t *testing.T) {
+	svc, _, _ := setup(t)
+	ctx := context.Background()
+	draft := domain.ResumeProfile{ApplicationDefaults: domain.ApplicationDefaults{NoticePeriod: "Two weeks"}}
+	id, err := svc.CaptureImport(ctx, "candidate", &draft, []domain.CVAnswerPrefill{{TopicID: "notice_period", Source: "linkedin_evidence", Evidence: []domain.CVAnswerEvidence{{Quote: "Two weeks"}}}})
+	require.NoError(t, err)
+	require.NotEmpty(t, id)
+	require.NoError(t, svc.SaveProfileWithImport(ctx, "candidate", &draft, "", id))
+	view, err := svc.Get(ctx, "candidate")
+	require.NoError(t, err)
+	require.Equal(t, "linkedin", view.Sources["notice_period"].Source)
+	require.Equal(t, "From LinkedIn", view.Sources["notice_period"].Label)
+	require.Equal(t, []string{"Two weeks"}, view.Sources["notice_period"].Evidence)
+	draft.ApplicationDefaults.NoticePeriod = "Immediately"
+	require.NoError(t, svc.SaveProfileWithImport(ctx, "candidate", &draft, "", id))
+	view, err = svc.Get(ctx, "candidate")
+	require.NoError(t, err)
+	require.Equal(t, "candidate", view.Sources["notice_period"].Source)
+	require.Empty(t, view.Sources["notice_period"].Evidence)
+}

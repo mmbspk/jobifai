@@ -171,6 +171,11 @@ func (h *SettingsHandlers) extractProfile(w http.ResponseWriter, r *http.Request
 	}
 	if link != "" {
 		profile.PersonalInformation.LinkedIn = link
+		for i := range prefill {
+			if prefill[i].Source == "cv_evidence" {
+				prefill[i].Source = "linkedin_evidence"
+			}
+		}
 	}
 	h.writeProfileUpload(w, r, userID, profile, prefill)
 }

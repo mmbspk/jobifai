@@ -218,6 +218,9 @@ func (s *Service) view(ctx context.Context, tx *sql.Tx, userID string, p *domain
 		if source == "cv" {
 			info.Label = "From CV"
 		}
+		if source == "linkedin" {
+			info.Label = "From LinkedIn"
+		}
 		if source == "candidate" {
 			info.Label = "Saved by you"
 		}
@@ -503,8 +506,17 @@ func (s *Service) CaptureImport(ctx context.Context, userID string, p *domain.Re
 			return err
 		}
 		grouped := map[string][]string{}
+		sources := map[string]string{}
 		for _, item := range prefill {
-			if item.Source != "cv_evidence" || item.NeedsConfirmation || len(item.Evidence) == 0 {
+			if item.NeedsConfirmation || len(item.Evidence) == 0 {
+				continue
+			}
+			switch item.Source {
+			case "cv_evidence":
+				sources[item.TopicID] = "cv"
+			case "linkedin_evidence":
+				sources[item.TopicID] = "linkedin"
+			default:
 				continue
 			}
 			for _, e := range item.Evidence {
@@ -517,7 +529,7 @@ func (s *Service) CaptureImport(ctx context.Context, userID string, p *domain.Re
 		importID = uuid.NewString()
 		for id, evidence := range grouped {
 			raw, _ := json.Marshal(evidence)
-			_, err := tx.ExecContext(ctx, `INSERT INTO application_answer_imports(user_id,import_id,topic_id,fact_digest,evidence_json,created_at) VALUES(?,?,?,?,?,?)`, userID, importID, id, digest(topicValue(p, prefs, id)), string(raw), time.Now().UTC().Format(time.RFC3339Nano))
+			_, err := tx.ExecContext(ctx, `INSERT INTO application_answer_imports(user_id,import_id,topic_id,source,fact_digest,evidence_json,created_at) VALUES(?,?,?,?,?,?,?)`, userID, importID, id, sources[id], digest(topicValue(p, prefs, id)), string(raw), time.Now().UTC().Format(time.RFC3339Nano))
 			if err != nil {
 				return err
 			}
@@ -532,15 +544,15 @@ func (s *Service) attachImportTx(ctx context.Context, tx *sql.Tx, userID, import
 	if importID == "" {
 		return nil
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT topic_id,fact_digest,evidence_json FROM application_answer_imports WHERE user_id=? AND import_id=?`, userID, importID)
+	rows, err := tx.QueryContext(ctx, `SELECT topic_id,fact_digest,evidence_json,source FROM application_answer_imports WHERE user_id=? AND import_id=?`, userID, importID)
 	if err != nil {
 		return err
 	}
-	type origin struct{ id, hash, raw string }
+	type origin struct{ id, hash, raw, source string }
 	var origins []origin
 	for rows.Next() {
 		var o origin
-		if err := rows.Scan(&o.id, &o.hash, &o.raw); err != nil {
+		if err := rows.Scan(&o.id, &o.hash, &o.raw, &o.source); err != nil {
 			_ = rows.Close()
 			return err
 		}
@@ -567,7 +579,7 @@ func (s *Service) attachImportTx(ctx context.Context, tx *sql.Tx, userID, import
 		if err := json.Unmarshal([]byte(o.raw), &evidence); err != nil {
 			return err
 		}
-		if err := s.sourceTx(ctx, tx, userID, o.id, "cv", evidence, p, prefs); err != nil {
+		if err := s.sourceTx(ctx, tx, userID, o.id, o.source, evidence, p, prefs); err != nil {
 			return err
 		}
 	}

@@ -2,6 +2,7 @@ package handler_test
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"mime/multipart"
 	"net/http"
@@ -239,17 +240,24 @@ func TestSettings_ResumeUpload_NonYAML_NoLLMConfigured_Returns422(t *testing.T) 
 	assert.Equal(t, http.StatusUnprocessableEntity, w.Code)
 }
 
+type linkedInExtractor struct{ stubExtractor }
+
+func (linkedInExtractor) ExtractWithEvidence(context.Context, string) (*domain.ResumeProfile, []domain.CVAnswerPrefill, error) {
+	return &domain.ResumeProfile{Summary: "extracted", ApplicationDefaults: domain.ApplicationDefaults{NoticePeriod: "Two weeks"}}, []domain.CVAnswerPrefill{{TopicID: "notice_period", Source: "cv_evidence", Evidence: []domain.CVAnswerEvidence{{Quote: "Two weeks"}}}}, nil
+}
+
 func TestLinkedInDraft(t *testing.T) {
 	svc, _ := newTestServices(t)
-	svc.LLMFactory = func(string) (handler.ResumeExtractor, handler.ResumeTailor) { return stubExtractor{}, nil }
+	svc.LLMFactory = func(string) (handler.ResumeExtractor, handler.ResumeTailor) { return linkedInExtractor{}, nil }
 	router := handler.NewRouter(svc)
 	token := registerAndLogin(t, router, "member@example.com", "password123")
 	path := "/api/settings/resume/linkedin"
-	input := map[string]string{"url": "https://example.com/in/alex", "text": "Alex Example, software engineer with ten years of experience."}
+	input := map[string]string{"url": "https://example.com/in/alex", "text": "Alex Example, software engineer with ten years of experience. Notice period: Two weeks."}
 	require.Equal(t, 422, authPost(t, router, path, token, input).Code)
 	input["url"] = "https://www.linkedin.com/in/alex/?trk=share"
 	w := authPost(t, router, path, token, input)
 	require.Equal(t, 200, w.Code, w.Body.String())
+	require.Contains(t, w.Body.String(), "linkedin_evidence")
 	var draft domain.ResumeProfile
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &draft))
 	require.Equal(t, "extracted", draft.Summary)
