@@ -12,9 +12,12 @@ import {
   JobSearchBar,
   ListFooter,
   LoadMoreButton,
+  ScoreFilter,
+  SortFilter,
 } from '../components/jobs/job-list-shared'
 import { jobsApi } from '../api/jobs'
 import { useGeneralSettings } from '../hooks/useGeneralSettings'
+import { useDebouncedValue } from '../hooks/useDebouncedValue'
 
 const PAGE_SIZE = 50
 
@@ -36,23 +39,29 @@ export function JobsSkipped() {
   const [search, setSearch] = useState('')
   const [platform, setPlatform] = useState('')
   const [skipReason, setSkipReason] = useState('')
+  const [score, setScore] = useState('')
+  const [sort, setSort] = useState('latest')
+  const debouncedSearch = useDebouncedValue(search)
 
   const { data: generalSettings } = useGeneralSettings()
   const halalEnabled = generalSettings?.halal_job_filter === true
 
   const { data, fetchNextPage, hasNextPage, isFetchingNextPage, isLoading } = useInfiniteQuery({
-    queryKey: ['jobs-skipped', platform, skipReason, todayFilter],
+    queryKey: ['jobs-skipped', platform, skipReason, todayFilter, debouncedSearch, score, sort],
     queryFn: ({ pageParam = 0 }) =>
-      jobsApi.skipped({
+      jobsApi.skippedPage({
         platform: platform || undefined,
         skip_reason: skipReason || undefined,
         today: todayFilter || undefined,
+        search: debouncedSearch,
+        score,
+        sort,
         limit: PAGE_SIZE,
         offset: pageParam,
       }),
     initialPageParam: 0,
     getNextPageParam: (last, all) =>
-      last.length === PAGE_SIZE ? all.flat().length : undefined,
+      all.reduce((count, page) => count + page.items.length, 0) < last.total ? all.reduce((count, page) => count + page.items.length, 0) : undefined,
   })
 
   const deleteMutation = useMutation({
@@ -60,10 +69,8 @@ export function JobsSkipped() {
     onSuccess: () => qc.invalidateQueries({ queryKey: ['jobs-skipped'] }),
   })
 
-  const all = data?.pages.flat() ?? []
-  const filtered = search
-    ? all.filter(j => j.company.toLowerCase().includes(search.toLowerCase()) || j.role.toLowerCase().includes(search.toLowerCase()))
-    : all
+  const all = data?.pages.flatMap(page => page.items) ?? []
+  const total = data?.pages[0]?.total ?? 0
 
   return (
     <JobListPage title="Skipped" description="Roles Jobifai viewed but did not apply to, with reasons.">
@@ -74,16 +81,19 @@ export function JobsSkipped() {
         <FilterSelect value={skipReason} onChange={setSkipReason} aria-label="Skip reason">
           {SKIP_REASONS.map(r => <option key={r} value={r}>{r || 'All reasons'}</option>)}
         </FilterSelect>
+        <ScoreFilter value={score} onChange={setScore} includeUnknown />
+        <SortFilter value={sort} onChange={setSort} />
       </JobSearchBar>
 
       {todayFilter && <ActiveFilterChip label="Today only" onClear={() => setSearchParams({})} />}
 
+      {!isLoading && <ListFooter shown={all.length} total={total} />}
       <JobListPanel>
         {isLoading && <JobListSkeleton />}
-        {!isLoading && filtered.length === 0 && (
+        {!isLoading && all.length === 0 && (
           <JobListEmpty message="No skipped roles in this view." />
         )}
-        {filtered.map(job => (
+        {all.map(job => (
           <SkippedJobItem
             key={job.id}
             job={job}
@@ -95,7 +105,6 @@ export function JobsSkipped() {
       </JobListPanel>
 
       {hasNextPage && <LoadMoreButton loading={isFetchingNextPage} onClick={() => fetchNextPage()} />}
-      <ListFooter shown={filtered.length} />
     </JobListPage>
   )
 }

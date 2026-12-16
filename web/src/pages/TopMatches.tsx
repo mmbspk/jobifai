@@ -11,30 +11,39 @@ import {
   JobSearchBar,
   ListFooter,
   LoadMoreButton,
+  FilterSelect,
+  ScoreFilter,
+  SortFilter,
 } from '../components/jobs/job-list-shared'
 import { jobsApi } from '../api/jobs'
 import { useGeneralSettings } from '../hooks/useGeneralSettings'
 import type { PendingReview } from '../types'
+import { useDebouncedValue } from '../hooks/useDebouncedValue'
 
 const PAGE_SIZE = 50
 
 export function TopMatches() {
   const qc = useQueryClient()
   const [search, setSearch] = useState('')
+  const [platform, setPlatform] = useState('')
+  const [score, setScore] = useState('')
+  const [sort, setSort] = useState('score_desc')
+  const debouncedSearch = useDebouncedValue(search)
 
   const { data, fetchNextPage, hasNextPage, isFetchingNextPage, isLoading } = useInfiniteQuery({
-    queryKey: ['jobs-top-matches'],
+    queryKey: ['jobs-top-matches', platform, debouncedSearch, score, sort],
     queryFn: ({ pageParam = 0 }) =>
-      jobsApi.topMatches({ limit: PAGE_SIZE, offset: pageParam }),
+      jobsApi.topMatchesPage({ platform: platform || undefined, search: debouncedSearch, score, sort, limit: PAGE_SIZE, offset: pageParam }),
     initialPageParam: 0,
     getNextPageParam: (last, all) =>
-      last.length === PAGE_SIZE ? all.flat().length : undefined,
+      all.reduce((count, page) => count + page.items.length, 0) < last.total ? all.reduce((count, page) => count + page.items.length, 0) : undefined,
     staleTime: 60_000,
   })
   const { data: generalSettings } = useGeneralSettings(300_000)
   const halalEnabled = generalSettings?.halal_job_filter === true
 
-  const all = useMemo(() => data?.pages.flat() ?? [], [data?.pages])
+  const all = useMemo(() => data?.pages.flatMap(page => page.items) ?? [], [data?.pages])
+  const total = data?.pages[0]?.total ?? 0
 
   const deleteMutation = useMutation({
     mutationFn: jobsApi.deletePendingReview,
@@ -66,18 +75,6 @@ export function TopMatches() {
     },
   })
 
-  const filtered = useMemo(
-    () =>
-      search
-        ? all.filter(
-            j =>
-              j.company.toLowerCase().includes(search.toLowerCase()) ||
-              j.role.toLowerCase().includes(search.toLowerCase()),
-          )
-        : all,
-    [all, search],
-  )
-
   const pending = deleteMutation.isPending || applyMutation.isPending || blacklistMutation.isPending || blacklistAndClearMutation.isPending
 
   return (
@@ -91,16 +88,25 @@ export function TopMatches() {
       </InfoBanner>
 
 
-      <JobSearchBar value={search} onChange={setSearch} />
+      <JobSearchBar value={search} onChange={setSearch}>
+        <FilterSelect value={platform} onChange={setPlatform} aria-label="Platform">
+          <option value="">All platforms</option>
+          <option value="linkedin">LinkedIn</option>
+          <option value="seek">Seek</option>
+        </FilterSelect>
+        <ScoreFilter value={score} onChange={setScore} />
+        <SortFilter value={sort} onChange={setSort} />
+      </JobSearchBar>
 
+      {!isLoading && <ListFooter shown={all.length} total={total} />}
       <JobListPanel>
         {isLoading && <JobListSkeleton />}
-        {!isLoading && filtered.length === 0 && (
+        {!isLoading && all.length === 0 && (
           <JobListEmpty
             message="No strong manual matches yet. Jobifai will add high-scoring roles here when automated application isn't available."
           />
         )}
-        {filtered.map(job => (
+        {all.map(job => (
           <TopMatchJobItem
             key={job.job_id}
             job={job}
@@ -115,7 +121,6 @@ export function TopMatches() {
       </JobListPanel>
 
       {hasNextPage && <LoadMoreButton loading={isFetchingNextPage} onClick={() => fetchNextPage()} />}
-      <ListFooter shown={filtered.length} />
     </JobListPage>
   )
 }

@@ -34,13 +34,13 @@ export function JobSearchBar({
   children?: React.ReactNode
 }) {
   return (
-    <div className="feature-panel job-search-bar flex flex-col sm:flex-row gap-2 p-3">
+    <div className="feature-panel job-search-bar flex flex-wrap gap-2 p-3">
       <input
         value={value}
         onChange={e => onChange(e.target.value)}
         placeholder={placeholder}
         aria-label={placeholder}
-        className={cn(inputClassName, 'flex-1')}
+        className={cn(inputClassName, 'min-w-[180px] flex-[1_1_220px]')}
       />
       {children}
     </div>
@@ -67,6 +67,27 @@ export function FilterSelect({
     >
       {children}
     </select>
+  )
+}
+
+export function ScoreFilter({ value, onChange, includeUnknown = false }: { value: string; onChange: (v: string) => void; includeUnknown?: boolean }) {
+  return (
+    <FilterSelect value={value} onChange={onChange} aria-label="Score filter">
+      <option value="">Any score</option>
+      {Array.from({ length: 11 }, (_, score) => <option key={score} value={score}>Score {score}</option>)}
+      {includeUnknown && <option value="unknown">Not scored</option>}
+    </FilterSelect>
+  )
+}
+
+export function SortFilter({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+  return (
+    <FilterSelect value={value} onChange={onChange} aria-label="Sort jobs">
+      <option value="latest">Newest first</option>
+      <option value="oldest">Oldest first</option>
+      <option value="score_desc">Highest score</option>
+      <option value="score_asc">Lowest score</option>
+    </FilterSelect>
   )
 }
 
@@ -118,8 +139,8 @@ export function LoadMoreButton({ onClick, loading }: { onClick: () => void; load
 
 export function ListFooter({ shown, total }: { shown: number; total?: number }) {
   return (
-    <p className="text-xs text-[var(--color-text-dim)] text-right tabular-nums">
-      {total != null ? `${shown} of ${total} shown` : `${shown} shown`}
+    <p className="text-xs text-[var(--color-text-dim)] text-right tabular-nums" role="status">
+      {total != null ? `Showing ${shown} of ${total} jobs` : `Showing ${shown} jobs`}
     </p>
   )
 }

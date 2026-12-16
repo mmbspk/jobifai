@@ -40,25 +40,33 @@ export function getToken(): string | null {
   return localStorage.getItem('access_token')
 }
 
-async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
+async function apiFetchResponse(path: string, init?: RequestInit): Promise<Response> {
   const token = getToken()
   const authHeader: Record<string, string> = token ? { Authorization: `Bearer ${token}` } : {}
   const res = await fetch(`${BASE}${path}`, {
     ...init,
     headers: { 'Content-Type': 'application/json', ...authHeader, ...init?.headers },
   })
-  if (res.ok) {
-    if (res.status === 204) return undefined as T
-    return res.json()
-  }
+  if (res.ok) return res
   let msg = res.statusText
   let code = ''
   try { const j = await res.json(); msg = j.error ?? j.message ?? msg; code = j.code ?? '' } catch { /* ignore */ }
   throw new ApiError(res.status, msg, code)
 }
 
+async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
+  const res = await apiFetchResponse(path, init)
+  if (res.status === 204) return undefined as T
+  return res.json()
+}
+
 export async function apiGet<T>(path: string): Promise<T> {
   return apiFetch<T>(path, { method: 'GET', headers: {} })
+}
+
+export async function apiGetWithTotal<T>(path: string): Promise<{ items: T[]; total: number }> {
+  const res = await apiFetchResponse(path, { method: 'GET' })
+  return { items: await res.json() as T[], total: Number(res.headers.get('X-Total-Count') ?? 0) }
 }
 
 export async function apiPost<T>(path: string, body?: unknown, opts?: number | ApiRequestOpts): Promise<T> {

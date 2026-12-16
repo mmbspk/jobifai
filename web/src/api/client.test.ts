@@ -15,7 +15,7 @@ vi.hoisted(() => {
   }
 })
 
-import { ApiError, getToken, apiGet, apiPost, apiDelete } from './client'
+import { ApiError, getToken, apiGet, apiGetWithTotal, apiPost, apiDelete } from './client'
 
 beforeEach(() => {
   localStorage.clear()
@@ -57,6 +57,16 @@ describe('getToken', () => {
 // ── apiGet ────────────────────────────────────────────────────────────────────
 
 describe('apiGet', () => {
+  test('reads the filtered total alongside a job page', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(new Response(JSON.stringify([{ id: 'one' }]), {
+      status: 200,
+      headers: { 'X-Total-Count': '12' },
+    }))
+    await expect(apiGetWithTotal<{ id: string }>('/jobs/skipped?with_total=true')).resolves.toEqual({
+      items: [{ id: 'one' }], total: 12,
+    })
+  })
+
   test('returns parsed JSON on 200', async () => {
     vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce({
       ok: true,
