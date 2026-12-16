@@ -8,7 +8,7 @@ import (
 )
 
 // SupportedRendererVersions lists renderer_version values this binary can reconstruct.
-var SupportedRendererVersions = []string{RendererVersion, resume.LegacyPDFRendererVersion}
+var SupportedRendererVersions = []string{RendererVersion, resume.PreviousPDFRendererVersion, resume.LegacyPDFRendererVersion}
 
 type RenderSnapshot struct {
 	RendererVersion string               `json:"renderer_version"`

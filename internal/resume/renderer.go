@@ -138,7 +138,9 @@ a.profile-link { color: inherit; text-decoration: underline; overflow-wrap: anyw
   <h1>{{.P.PersonalInformation.Name}} {{.P.PersonalInformation.Surname}}</h1>
   {{if .P.PersonalInformation.Headline}}<p class="job-title">{{.P.PersonalInformation.Headline}}</p>{{end}}
   <div class="contact-info">
+    {{if .ATSEnabled}}{{if or .P.PersonalInformation.City .P.PersonalInformation.Country}}<p>Location: {{if .P.PersonalInformation.City}}{{.P.PersonalInformation.City}}{{if .P.PersonalInformation.Country}}, {{end}}{{end}}{{.P.PersonalInformation.Country}}</p>{{end}}{{else}}
     {{if .P.PersonalInformation.City}}<p>{{.P.PersonalInformation.City}}{{if .P.PersonalInformation.Country}}, {{.P.PersonalInformation.Country}}{{end}}</p>{{end}}
+    {{end}}
     {{if .P.PersonalInformation.Email}}<p>{{if .LinksEnabled}}{{with emailLink .P.PersonalInformation.Email}}<a class="profile-link" href="{{.}}">{{$.P.PersonalInformation.Email}}</a>{{else}}{{.P.PersonalInformation.Email}}{{end}}{{else}}{{.P.PersonalInformation.Email}}{{end}}</p>{{end}}
     {{if .P.PersonalInformation.Phone}}<p>{{.P.PersonalInformation.PhonePrefix}}{{.P.PersonalInformation.Phone}}</p>{{end}}
     {{if .P.PersonalInformation.LinkedIn}}<p>{{if .LinksEnabled}}LinkedIn: {{with webLink .P.PersonalInformation.LinkedIn}}<a class="profile-link" href="{{.}}">{{$.P.PersonalInformation.LinkedIn}}</a>{{else}}{{.P.PersonalInformation.LinkedIn}}{{end}}{{else}}<a href="{{.P.PersonalInformation.LinkedIn}}">{{.P.PersonalInformation.LinkedIn}}</a>{{end}}</p>{{end}}
@@ -157,7 +159,13 @@ a.profile-link { color: inherit; text-decoration: underline; overflow-wrap: anyw
   {{range .P.ExperienceDetails}}
   <div class="entry">
     <div class="entry-title-line">{{.Position}}</div>
+    {{if $.ATSEnabled}}
+    {{if .Company}}<p class="entry-meta-line">Employer: {{.Company}}</p>{{end}}
+    {{if .Location}}<p class="entry-meta-line">Location: {{.Location}}</p>{{end}}
+    {{if .EmploymentPeriod}}<p class="entry-meta-line">Dates: {{.EmploymentPeriod}}</p>{{end}}
+    {{else}}
     <div class="entry-meta-line">{{.Company}}{{if .Location}} · {{.Location}}{{end}}{{if .EmploymentPeriod}} · <em>{{.EmploymentPeriod}}</em>{{end}}</div>
+    {{end}}
     {{if .KeyResponsibilities}}<ul class="compact-list">{{range .KeyResponsibilities}}<li>{{.}}</li>{{end}}</ul>{{end}}
   </div>
   {{end}}</section>{{end}}
@@ -194,8 +202,16 @@ a.profile-link { color: inherit; text-decoration: underline; overflow-wrap: anyw
   {{if .P.EducationDetails}}<section id="education"><h2>{{.L.Education}}</h2>
   {{range .P.EducationDetails}}
   <div class="entry">
+    {{if $.ATSEnabled}}
+    {{if .EducationLevel}}<div class="entry-title-line">{{.EducationLevel}}{{if .FieldOfStudy}} in {{.FieldOfStudy}}{{end}}</div>{{else if .FieldOfStudy}}<div class="entry-title-line">{{.FieldOfStudy}}</div>{{end}}
+    {{if .Institution}}<p class="entry-meta-line">Institution: {{.Institution}}</p>{{end}}
+    {{if .Location}}<p class="entry-meta-line">Location: {{.Location}}</p>{{end}}
+    {{if .StartDate}}<p class="entry-meta-line">Start date: {{.StartDate}}</p>{{end}}
+    {{if .YearOfCompletion}}<p class="entry-meta-line">Completion: {{.YearOfCompletion}}</p>{{end}}
+    {{else}}
     <div class="entry-title-line">{{.EducationLevel}}{{if .FieldOfStudy}} in {{.FieldOfStudy}}{{end}}</div>
     <div class="entry-meta-line">{{.Institution}}{{if .StartDate}} · {{.StartDate}} – {{.YearOfCompletion}}{{else}}{{if .YearOfCompletion}} · {{.YearOfCompletion}}{{end}}{{end}}</div>
+    {{end}}
     {{if .Thesis}}<p class="entry-desc"><em>Thesis: {{.Thesis}}</em></p>{{end}}
   </div>
   {{end}}</section>{{end}}
@@ -211,8 +227,11 @@ func renderResumeHTML(p *domain.ResumeProfile, css string, labels SectionLabels)
 }
 
 func renderResumeHTMLVersion(p *domain.ResumeProfile, css string, labels SectionLabels, version string) (string, error) {
-	if version != PDFRendererVersion && version != LegacyPDFRendererVersion {
+	if version != PDFRendererVersion && version != PreviousPDFRendererVersion && version != LegacyPDFRendererVersion {
 		return "", fmt.Errorf("unsupported resume renderer version %q", version)
+	}
+	if version == PDFRendererVersion {
+		css += atsResumeCSS
 	}
 	var buf bytes.Buffer
 	data := struct {
@@ -220,7 +239,8 @@ func renderResumeHTMLVersion(p *domain.ResumeProfile, css string, labels Section
 		L            SectionLabels
 		CSS          template.CSS
 		LinksEnabled bool
-	}{P: p, L: labels, CSS: template.CSS(css), LinksEnabled: version == PDFRendererVersion}
+		ATSEnabled   bool
+	}{P: p, L: labels, CSS: template.CSS(css), LinksEnabled: version != LegacyPDFRendererVersion, ATSEnabled: version == PDFRendererVersion}
 	if err := resumeTempl.Execute(&buf, data); err != nil {
 		return "", fmt.Errorf("render resume html: %w", err)
 	}
@@ -353,6 +373,18 @@ func (r *PDFRenderer) htmlToPDF(ctx context.Context, html string) (_ []byte, ret
 
 // DefaultPDFCSS returns the built-in stylesheet used when no market/style override applies.
 func DefaultPDFCSS() string { return defaultCSS }
+
+// Keep new resumes in document order regardless of the selected visual style.
+// Older renderer versions retain their original layout for saved-document reconstruction.
+const atsResumeCSS = `
+main { display: block; }
+.two-column { display: block; }
+.contact-info { display: block; }
+.contact-info p { display: block; margin: 0 0 0.1rem; }
+.contact-info p + p::before { content: none; }
+.entry-meta-line { margin-bottom: 0.1rem; font-style: normal; }
+#summary p { text-align: left; hyphens: none; }
+`
 
 const defaultCSS = `
 body { font-family: 'Segoe UI', Arial, sans-serif; font-size: 11pt; color: #222; margin: 0; padding: 2cm; }

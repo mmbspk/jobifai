@@ -1,8 +1,9 @@
 package resume
 
 const (
-	PDFRendererVersion       = "jobifai-pdf-v2"
-	LegacyPDFRendererVersion = "jobifai-pdf-v1"
+	PDFRendererVersion         = "jobifai-pdf-v3"
+	PreviousPDFRendererVersion = "jobifai-pdf-v2"
+	LegacyPDFRendererVersion   = "jobifai-pdf-v1"
 )
 
 // SectionLabels are PDF section headings. Defaults are English; markets override via YAML for future locale packs.
@@ -23,7 +24,7 @@ type SectionLabels struct {
 func DefaultSectionLabels() SectionLabels {
 	return SectionLabels{
 		Summary:        "Professional Summary",
-		Skills:         "Technical Expertise",
+		Skills:         "Skills",
 		Experience:     "Work Experience",
 		Projects:       "Projects",
 		Certifications: "Certifications",
