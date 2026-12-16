@@ -26,7 +26,9 @@ func applicationInputError(w http.ResponseWriter, err error) {
 	case errors.Is(err, domain.ErrNotFound):
 		notFound(w, "application question not found")
 	case errors.Is(err, applicationinput.ErrNotQueued):
-		conflict(w, "These applications cannot be retried yet. Check their status in Jobs first.")
+		conflict(w, "This application is not ready to queue. Check its status in Jobs.")
+	case errors.Is(err, applicationinput.ErrAnswersPending):
+		conflict(w, "Answer the other questions for this application before retrying it.")
 	case errors.Is(err, domain.ErrApplicationAnswerConflict):
 		conflict(w, "This question changed. Reload it before answering.")
 	case errors.Is(err, applicationanswers.ErrInvalidInput), errors.Is(err, domain.ErrInvalidAnswerField),
@@ -158,9 +160,12 @@ func (h *ApplicationInputHandlers) Retry(w http.ResponseWriter, r *http.Request)
 		applicationInputError(w, err)
 		return
 	}
-	message := "The application will be tried again with your answer."
+	message := "The application is queued for the next bot run with your saved answers."
+	if queued == 0 {
+		message = "This application is already queued for the next bot run."
+	}
 	if queued > 1 {
-		message = fmt.Sprintf("%d applications will be tried again with your answer.", queued)
+		message = fmt.Sprintf("%d applications are queued for the next bot run with your saved answers.", queued)
 	}
 	writeJSON(w, http.StatusAccepted, map[string]string{"message": message})
 }

@@ -530,8 +530,11 @@ contract is in `docs/design/pending-application-input.md`.
   into deferrals at startup.
 - **Skip:** the application is released as skipped by the candidate and is
   listed with skipped jobs.
-- **Retry:** an answered request queues its jobs through the normal evaluation
-  and apply queue.
+- **Retry:** after all questions for a released job are answered, Retry queues
+  that job once through the normal evaluation and apply queue and closes its
+  related question cards. If the Automation Bot is already running, it reads
+  this queue on its next run. Retry does not reopen the released tab or submit
+  an application immediately.
 - **Ceiling:** at most 3 live waiting applications per user (`max_waiting`,
   1 to 5), further bounded by browser workers (`bot.BrowserWorkersPerUser`:
   one bot run and one AI Apply). At the ceiling, new applications are not

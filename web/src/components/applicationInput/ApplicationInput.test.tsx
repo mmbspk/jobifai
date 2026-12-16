@@ -152,7 +152,18 @@ describe('ready to retry', () => {
     expect(within(ready).getByRole('button', { name: 'Skip this application' })).toBeInTheDocument()
     await user.click(within(ready).getByRole('button', { name: 'Retry application' }))
     await waitFor(() => expect(api.retry).toHaveBeenCalledWith('req-ready', 11))
-    expect(await within(ready).findByText(/Application queued again/)).toBeInTheDocument()
+    expect(await within(ready).findByText(/Application queued for the next bot run/)).toBeInTheDocument()
+  })
+
+  it('shows the retry conflict instead of claiming the question changed', async () => {
+    const user = userEvent.setup()
+    items = [answered]
+    api.retry.mockRejectedValueOnce(new ApiError(409, 'Answer the other questions for this application before retrying it.'))
+    act(() => applicationInputStore.open())
+    mount(<ApplicationInputPanel />)
+    await user.click(await screen.findByRole('button', { name: 'Retry application' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Answer the other questions for this application before retrying it.')
+    expect(screen.queryByText(/This question changed while you were answering/)).not.toBeInTheDocument()
   })
 
   it('skips a ready request after confirmation', async () => {
@@ -260,7 +271,7 @@ describe('actions', () => {
     items = []
     await user.click(await screen.findByRole('button', { name: 'Retry application' }))
     await waitFor(() => expect(api.retry).toHaveBeenCalledWith('req-later', 8))
-    expect(await screen.findByText(/Application queued again/)).toBeInTheDocument()
+    expect(await screen.findByText(/Application queued for the next bot run/)).toBeInTheDocument()
   })
 
   it('handles a stale revision by refreshing while keeping the draft', async () => {

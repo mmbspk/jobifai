@@ -6,7 +6,7 @@ Agreed between #218 (backend) and #219 (UI, PR #224). They extend the contract b
 
 1. `input_request_id` (optional string) is set on both AI Apply objects: `ApplyURLResponse` and `ApplyTask` (web/src/api/bot.ts, and the Go task record in internal/handler/apply_tasks.go). It is part of the persisted task response, so a reloaded page sees it. Response `status` values added for it: `awaiting_input` (task still `running`, the application holds its tab), `input_deferred` (task finished; the job waits in the queue) and `skipped` (the candidate skipped it).
 2. Skip is allowed for `waiting` and `deferred` requests. An `answered` request is ready to retry instead (409 for skip).
-3. `GET /api/application-input/requests` returns `waiting`, `deferred` and `answered` requests whose linked jobs have not been retried yet ("ready to retry"). A deferred request whose review was resolved elsewhere (for example in Profile → Application answers) is shown as `answered`, so the UI can offer Retry. Summary counts only `waiting` and `deferred`; answered requests that are ready to retry do not count as blocking. A retried or skipped request leaves the list.
+3. `GET /api/application-input/requests` returns `waiting`, `deferred` and `answered` requests whose linked jobs have not been retried yet ("ready to retry"). A deferred request whose review was resolved elsewhere (for example in Profile → Application answers) is shown as `answered`, so the UI can offer Retry. Summary counts only `waiting` and `deferred`; answered requests that are ready to retry do not count as blocking. Retrying one job closes every answered question card for that job; a shared question remains open if another job still needs it.
 4. `ApplicationInputRequest` has optional `evidence: string[]`: up to 5 short quotes of saved information relevant to the question, from the linked review's latest evidence (the same source as the review), never secrets. Mirrored in web/src/types.ts.
 5. `ApplicationInputRequest` has `seconds_left` (integer): seconds until the response window ends, computed by the server when the response is built, present only when `live` (0 at the very end). The UI counts down from it instead of the browser clock. Mirrored in web/src/types.ts.
 6. Answering a `permission` request rejects (400) a `reuse` whose meaning `kind` is `fact`, and a `reuse` with scope `equivalent` (it would apply to every employer). Permissions are stored as a scoped permission (`verification_consent`, employer scope by default, or question scope), on top of the existing `AnswerMeaningConfirmation` validation. An answer without `reuse` stays scoped to that question and employer.
@@ -67,7 +67,7 @@ Optional questions never become requests. Technical failures never become reques
 | POST | `/api/application-input/requests/{id}/answer` | `{ "answer": string, "revision": number, "reuse"?: AnswerMeaningConfirmation }` | updated `ApplicationInputRequest`. Saves through the existing review confirmation path (atomic, revision checked). If Live, the waiting application resumes; if deferred, state becomes `answered` and the job is ready for an explicit retry. |
 | POST | `/api/application-input/requests/{id}/later` | `{ "revision": number }` | updated request (state `deferred`, Live false; browser slot released) |
 | POST | `/api/application-input/requests/{id}/skip` | `{ "revision": number }` | updated request (state `skipped`; application released as skipped by the candidate) |
-| POST | `/api/application-input/requests/{id}/retry` | `{ "revision": number }` | `202 {"message"}`; only for answered/deferred requests whose information is now saved; re-queues each linked job through the normal apply path |
+| POST | `/api/application-input/requests/{id}/retry` | `{ "revision": number }` | `202 {"message"}`; queues each released linked job once only after all of that job's questions are answered, then closes all its question cards. A repeated click on an already queued closed card returns 202 without queueing again. |
 | GET | `/api/settings/application-input` | | `ApplicationInputSettings` |
 | PUT | `/api/settings/application-input` | `ApplicationInputSettings` | `ApplicationInputSettings` (400 out of range) |
 
@@ -81,4 +81,10 @@ The existing AI Apply result gains `input_request_id` (string, optional) when th
 
 ## Defaults
 
-Response window 3 minutes; at most 3 live waiting applications, further limited by browser capacity. At the ceiling, new applications are not started (intake paused) and resume automatically when an answer or timeout frees a slot.
+Response window 3 minutes; at most 3 live waiting applications, further limited by browser capacity. The window starts when the questions are persisted and the tab is held, not when the bot run starts. At the ceiling, new applications are not started (intake paused) and resume automatically when an answer or timeout frees a slot.
+
+## Retry queue and running bot
+
+The Automation Bot reads its approved retry queue at the start of a run. Retry while that bot is already searching adds the released job to the queue for the next run; it does not interrupt the current job or immediately reopen the released tab. Generate AI Apply is a separate direct run. The UI must say the job is queued, not imply a submission or an immediate attempt.
+
+The 2026-12-15 Care GP attempt exposed a mismatch: three questions shared one job, but the old Retry endpoint marked only the clicked question as retried. The first click queued the job; the remaining cards still offered Retry and a later click returned 409, which the UI incorrectly called a changed question. The retry transaction now checks all linked questions, queues the job once, closes all its cards together, and treats an already queued closed card as an idempotent success. A pending answer has a distinct 409 message.

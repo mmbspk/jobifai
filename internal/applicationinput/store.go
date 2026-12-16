@@ -499,6 +499,10 @@ type RetryFunc func(ctx context.Context, tx *sql.Tx, userID, jobID string) error
 // ErrNotQueued reports a linked job that the normal path did not accept.
 var ErrNotQueued = errors.New("job could not be queued")
 
+// ErrAnswersPending means another question for the same application still
+// needs an answer before its released tab can be retried.
+var ErrAnswersPending = errors.New("application has unanswered questions")
+
 // retry queues every released job once the answer is saved.
 func (s *Store) retry(ctx context.Context, userID, id string, revision int64, enqueue RetryFunc) (int, error) {
 	queued := 0
@@ -506,17 +510,19 @@ func (s *Store) retry(ctx context.Context, userID, id string, revision int64, en
 		queued = 0
 		state, lifecycle, err := lockRequest(ctx, tx, userID, id, revision)
 		if err != nil {
+			if errors.Is(err, ErrConflict) {
+				var alreadyQueued int
+				if queryErr := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM application_input_requests r JOIN application_input_jobs j ON j.request_id=r.id AND j.user_id=r.user_id JOIN jobs_approved_queue q ON q.job_id=j.job_id AND q.user_id=j.user_id WHERE r.id=? AND r.user_id=? AND r.closed_at IS NOT NULL AND j.state='retried'`, id, userID).Scan(&alreadyQueued); queryErr != nil {
+					return queryErr
+				}
+				if alreadyQueued > 0 {
+					return nil
+				}
+			}
 			return err
 		}
 		saved := state == string(domain.ApplicationInputAnswered) || state == string(domain.ApplicationInputDeferred) && (lifecycle == "resolved" || lifecycle == "outdated")
 		if !saved {
-			return ErrConflict
-		}
-		var live int
-		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM application_input_jobs WHERE request_id=? AND user_id=? AND live=1`, id, userID).Scan(&live); err != nil {
-			return err
-		}
-		if live > 0 {
 			return ErrConflict
 		}
 		rows, err := tx.QueryContext(ctx, `SELECT job_id FROM application_input_jobs WHERE request_id=? AND user_id=? AND state IN ('deferred','answered') ORDER BY created_at LIMIT 50`, id, userID)
@@ -539,15 +545,34 @@ func (s *Store) retry(ctx context.Context, userID, id string, revision int64, en
 		}
 		now := stamp(s.now())
 		for _, job := range jobs {
+			// Retry belongs to an application, not to one question card. Do not
+			// queue a form while any linked question is unanswered or its tab is
+			// still held by the running bot.
+			var pending int
+			if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM application_input_jobs j JOIN application_input_requests q ON q.id=j.request_id AND q.user_id=j.user_id LEFT JOIN application_answer_reviews r ON r.id=q.review_id AND r.user_id=q.user_id WHERE j.user_id=? AND j.job_id=? AND j.state IN ('waiting','deferred','answered') AND (j.live=1 OR q.state NOT IN ('answered') AND COALESCE(r.lifecycle,'') NOT IN ('resolved','outdated'))`, userID, job).Scan(&pending); err != nil {
+				return err
+			}
+			if pending > 0 {
+				return ErrAnswersPending
+			}
 			if enqueue != nil {
 				if err := enqueue(ctx, tx, userID, job); err != nil {
 					if errors.Is(err, ErrNotQueued) {
-						continue
+						// Another question for this job may already have queued it.
+						// Reconcile all of its cards without enqueueing twice.
+						var existing int
+						if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM jobs_approved_queue WHERE user_id=? AND job_id=?`, userID, job).Scan(&existing); err != nil {
+							return err
+						}
+						if existing == 0 {
+							continue
+						}
+					} else {
+						return err
 					}
-					return err
 				}
 			}
-			if _, err := tx.ExecContext(ctx, `UPDATE application_input_jobs SET state='retried',updated_at=? WHERE request_id=? AND user_id=? AND job_id=?`, now, id, userID, job); err != nil {
+			if _, err := tx.ExecContext(ctx, `UPDATE application_input_jobs SET state='retried',updated_at=? WHERE user_id=? AND job_id=? AND state IN ('deferred','answered') AND live=0`, now, userID, job); err != nil {
 				return err
 			}
 			queued++
@@ -555,11 +580,9 @@ func (s *Store) retry(ctx context.Context, userID, id string, revision int64, en
 		if queued == 0 {
 			return ErrNotQueued
 		}
-		finalState := state
-		if state == string(domain.ApplicationInputDeferred) {
-			finalState = string(domain.ApplicationInputAnswered)
-		}
-		_, err = tx.ExecContext(ctx, `UPDATE application_input_requests SET state=?,revision=revision+1,closed_at=CASE WHEN EXISTS (SELECT 1 FROM application_input_jobs j WHERE j.request_id=application_input_requests.id AND j.state IN ('waiting','deferred','answered')) THEN NULL ELSE ? END,updated_at=? WHERE id=? AND user_id=?`, finalState, now, now, id, userID)
+		// Close every card whose linked jobs were queued, while keeping shared
+		// questions open if another application still needs them.
+		_, err = tx.ExecContext(ctx, `UPDATE application_input_requests SET state=CASE WHEN state='deferred' THEN 'answered' ELSE state END,revision=revision+1,closed_at=CASE WHEN EXISTS (SELECT 1 FROM application_input_jobs j WHERE j.request_id=application_input_requests.id AND j.user_id=application_input_requests.user_id AND j.state IN ('waiting','deferred','answered')) THEN NULL ELSE ? END,updated_at=? WHERE user_id=? AND id IN (SELECT request_id FROM application_input_jobs WHERE user_id=? AND job_id IN (SELECT job_id FROM application_input_jobs WHERE user_id=? AND request_id=? AND state='retried'))`, now, now, userID, userID, userID, id)
 		return err
 	})
 	return queued, err
