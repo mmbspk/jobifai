@@ -33,7 +33,9 @@ function countdownAnnouncement(seconds: number) {
 
 function errorMessage(error: unknown, action: string) {
   if (error instanceof ApiError) {
-    if (error.status === 409) return 'This question changed while you were answering. Refresh it to see the latest version. Your draft is kept.'
+    if (error.status === 409) return action === 'retry this application'
+      ? (error.message || 'This application cannot be queued yet. Refresh its status in Jobs.')
+      : 'This question changed while you were answering. Refresh it to see the latest version. Your draft is kept.'
     if (error.status === 404) return 'This question is no longer open. It may have been answered somewhere else.'
     if (error.status === 400) return (error.message ? error.message + '. ' : '') + 'Check your answer and try again. Your draft is kept.'
   }
@@ -56,7 +58,7 @@ function JobLinks({ item }: { item: ApplicationInputRequest }) {
 const OUTCOME_TEXT: Record<Exclude<ApplicationInputOutcome['kind'], 'saved'>, string> = {
   continuing: 'Answer saved. The application is continuing.',
   skipped: 'Application skipped. It is recorded as skipped by you.',
-  retried: 'Application queued again. You can follow it in Jobs.',
+  retried: 'Application queued for the next bot run. You can follow it in Jobs.',
 }
 
 export function ApplicationInputItem({ item, outcome, receivedAt = 0, headingLevel = 3 }: { item: ApplicationInputRequest; outcome?: ApplicationInputOutcome; receivedAt?: number; headingLevel?: 3 | 4 }) {
@@ -170,7 +172,7 @@ export function ApplicationInputItem({ item, outcome, receivedAt = 0, headingLev
     return <article className={card} aria-labelledby={id + '-title'}>
       <JobLinks item={item} />
       <Heading id={id + '-title'} className="text-base font-semibold break-words text-[var(--color-text)]">{item.question}</Heading>
-      <p role="status" className="text-sm text-[var(--color-text-muted)]">Your answer is saved. Retry the application when you are ready.</p>
+      <p role="status" className="text-sm text-[var(--color-text-muted)]">Your answer is saved. Retry queues the application with all its saved answers for the next bot run. Answer any other questions for this application first.</p>
       {evidence}
       {!online && <p role="status" className="text-sm text-[var(--color-warn)]">You are offline. Actions are available again when you reconnect.</p>}
       <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap">

@@ -1,10 +1,13 @@
 package bot
 
 import (
+	"context"
+	"fmt"
 	"strings"
 	"time"
 
 	"github.com/go-rod/rod"
+	"github.com/user/jobifai/internal/recovery"
 )
 
 // jsFindApplyPrimary locates the LinkedIn Easy Apply CTA without clicking it.
@@ -79,9 +82,9 @@ const jsFindApplyPrimary = `() => {
 	function actionKind(btn) {
 		const t = btnLabel(btn).toLowerCase();
 		if (btn.hasAttribute('data-live-test-easy-apply-submit-button') || btn.hasAttribute('data-easy-apply-submit-button')) return 'submit';
+		if (t.includes('submit application') || t === 'submit' || t.startsWith('submit ')) return 'submit';
 		if (btn.hasAttribute('data-live-test-easy-apply-review-button') || btn.hasAttribute('data-easy-apply-review-btn')) return 'review';
 		if (btn.hasAttribute('data-live-test-easy-apply-next-button') || btn.hasAttribute('data-easy-apply-next-button')) return 'next';
-		if (t.includes('submit application') || t === 'submit' || t.startsWith('submit ')) return 'submit';
 		if (t.includes('review your application') || t === 'review' || t.startsWith('review ')) return 'review';
 		if (t.includes('continue to next step') || t === 'continue' || t.startsWith('continue ')) return 'continue';
 		if (t === 'next' || t.startsWith('next ') || t === 'done' || t.startsWith('done ')) return 'next';
@@ -106,7 +109,9 @@ const jsFindApplyPrimary = `() => {
 	return { found: false, enabled: false, label: '', kind: '' };
 }`
 
-const jsClickApplyNavigation = `() => {
+// Select one current Next/Continue/Review control. Selection is read-only;
+// browser input is sent by Go only after a fresh identity and hit-test check.
+const jsLinkedInNavigationControl = `(expectedKind, target) => {
 ` + jsLinkedInApplyContainerFn + `
 	function allInDOM(root, sel) {
 		const r = [];
@@ -119,12 +124,6 @@ const jsClickApplyNavigation = `() => {
 			try { kids = node.querySelectorAll ? [...node.querySelectorAll('*')] : []; } catch (e) {}
 			for (const el of kids) {
 				if (el.shadowRoot) walk(el.shadowRoot);
-				if (el.tagName === 'IFRAME' || el.tagName === 'FRAME') {
-					try {
-						const d = el.contentDocument;
-						if (d) walk(d);
-					} catch (e) {}
-				}
 			}
 		};
 		walk(root);
@@ -134,6 +133,10 @@ const jsClickApplyNavigation = `() => {
 		try {
 			const rect = el.getBoundingClientRect();
 			if (rect.width < 2 && rect.height < 2) return false;
+			for (let node = el; node; node = node.parentElement || (node.getRootNode && node.getRootNode().host)) {
+				const s = getComputedStyle(node);
+				if (node.hidden || node.inert || node.getAttribute('aria-hidden') === 'true' || s.display === 'none' || s.visibility === 'hidden') return false;
+			}
 			return true;
 		} catch (e) { return false; }
 	}
@@ -149,43 +152,25 @@ const jsClickApplyNavigation = `() => {
 	function actionKind(btn) {
 		const t = btnLabel(btn).toLowerCase();
 		if (btn.hasAttribute('data-live-test-easy-apply-submit-button') || btn.hasAttribute('data-easy-apply-submit-button')) return 'submit';
+		if (t.includes('submit application') || t === 'submit' || t.startsWith('submit ')) return 'submit';
 		if (btn.hasAttribute('data-live-test-easy-apply-review-button') || btn.hasAttribute('data-easy-apply-review-btn')) return 'review';
 		if (btn.hasAttribute('data-live-test-easy-apply-next-button') || btn.hasAttribute('data-easy-apply-next-button')) return 'next';
-		if (t.includes('submit application') || t === 'submit' || t.startsWith('submit ')) return 'submit';
 		if (t.includes('review your application') || t === 'review' || t.startsWith('review ')) return 'review';
 		if (t.includes('continue to next step') || t === 'continue' || t.startsWith('continue ')) return 'continue';
 		if (t === 'next' || t.startsWith('next ') || t === 'done' || t.startsWith('done ')) return 'next';
 		return '';
 	}
-	function trustClick(btn) {
-		const label = btnLabel(btn);
-		try { btn.scrollIntoView({ block: 'nearest', inline: 'nearest' }); } catch (e) {}
-		try { btn.focus(); } catch (e) {}
-		const view = (btn.ownerDocument && btn.ownerDocument.defaultView) || window;
-		const opts = { bubbles: true, cancelable: true, view: view };
-		for (const type of ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click']) {
-			try {
-				if (type.startsWith('pointer')) {
-					btn.dispatchEvent(new PointerEvent(type, Object.assign({ pointerId: 1, pointerType: 'mouse' }, opts)));
-				} else {
-					btn.dispatchEvent(new MouseEvent(type, opts));
-				}
-			} catch (e) {
-				try { btn.dispatchEvent(new MouseEvent(type.replace('pointer', 'mouse'), opts)); } catch (e2) {}
-			}
-		}
-		return { ok: true, label: label };
-	}
 	const container = resolveApplyContainer();
-	if (!container) return { ok: false, label: 'apply container not found' };
+	if (!container) return target ? null : { found: false, label: 'apply container not found', kind: '' };
 	const navKinds = ['review', 'continue', 'next'];
 	const candidates = allInDOM(container, 'button, [role="button"], a[role="button"]')
-		.filter(b => navKinds.includes(actionKind(b)));
-	for (const kind of navKinds) {
-		const btn = candidates.find(b => actionKind(b) === kind && isVisible(b) && isEnabled(b));
-		if (btn) return trustClick(btn);
+		.filter(b => navKinds.includes(actionKind(b)) && isVisible(b) && isEnabled(b));
+	for (const kind of (expectedKind ? [expectedKind] : navKinds)) {
+		const matching = candidates.filter(b => actionKind(b) === kind);
+		if (matching.length > 1) return target ? null : { found: false, label: 'ambiguous navigation CTA', kind: '' };
+		if (matching.length === 1) return target ? matching[0] : { found: true, label: btnLabel(matching[0]), kind };
 	}
-	return { ok: false, label: 'no navigation CTA' };
+	return target ? null : { found: false, label: 'no navigation CTA', kind: '' };
 }`
 
 // jsLinkedInAtFinalReviewFunction is shared by prepare completion, jsScanFields, and the visible-input probe.
@@ -265,7 +250,7 @@ func (b *Bot) linkedInPrepareAtFinalReview(page *rod.Page) bool {
 
 func (b *Bot) peekEasyApplyPrimary(page *rod.Page) (label, kind string, found, enabled bool, err error) {
 	tryEval := func(p *rod.Page) (string, string, bool, bool, error) {
-		res, evalErr := p.Timeout(10*time.Second).Eval(jsFindApplyPrimary)
+		res, evalErr := p.Timeout(10 * time.Second).Eval(jsFindApplyPrimary)
 		if evalErr != nil {
 			return "", "", false, false, evalErr
 		}
@@ -296,30 +281,86 @@ func (b *Bot) peekEasyApplyPrimary(page *rod.Page) (label, kind string, found, e
 	return label, kind, false, false, nil
 }
 
-func (b *Bot) clickEasyApplyNavigation(page *rod.Page) (label string, ok bool, err error) {
-	tryEval := func(p *rod.Page) (string, bool, error) {
-		res, evalErr := p.Timeout(10 * time.Second).Eval(jsClickApplyNavigation)
-		if evalErr != nil {
-			return "", false, evalErr
-		}
-		return res.Value.Get("label").String(), res.Value.Get("ok").Bool(), nil
-	}
-	label, ok, err = tryEval(page)
-	if err != nil || ok {
-		return label, ok, err
-	}
-	frames, _ := page.Elements("iframe, frame")
-	for _, fr := range frames {
-		fp, ferr := fr.Frame()
-		if ferr != nil || fp == nil {
-			continue
-		}
-		fl, fok, ferr := tryEval(fp)
-		if ferr == nil && fok {
-			return fl, true, nil
+func (b *Bot) clickEasyApplyNavigation(ctx context.Context, page *rod.Page, verify func(context.Context) error) (label string, ok bool, err error) {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	pages := []*rod.Page{page.Context(ctx)}
+	if frames, err := page.Elements("iframe, frame"); err == nil {
+		for _, frame := range frames {
+			if fp, err := frame.Frame(); err == nil && fp != nil {
+				pages = append(pages, fp.Context(ctx))
+			}
 		}
 	}
-	return label, false, nil
+	for _, p := range pages {
+		for refresh := 0; refresh < 3; refresh++ {
+			read, err := p.Eval(jsLinkedInNavigationControl, "", false)
+			if err != nil {
+				return "", false, err
+			}
+			if read != nil && read.Value.Get("label").String() == "ambiguous navigation CTA" {
+				return "", false, recovery.Fail(recovery.Stale, fmt.Errorf("multiple current navigation controls have the same action"))
+			}
+			if read == nil || !read.Value.Get("found").Bool() {
+				break
+			}
+			label, kind := read.Value.Get("label").String(), read.Value.Get("kind").String()
+			button, err := p.ElementByJS(rod.Eval(jsLinkedInNavigationControl, kind, true))
+			if err != nil {
+				return label, false, err
+			}
+			if _, err := button.Eval(`()=>this.scrollIntoView({block:'center',behavior:'instant'})`); err != nil {
+				return label, false, err
+			}
+			point, err := linkedInNativeClickPoint(ctx, button)
+			if p.IsIframe() {
+				point, err = button.Context(ctx).Interactable()
+			}
+			if err != nil {
+				return label, false, err
+			}
+			if err := moveBoundedMouse(ctx, p, *point); err != nil {
+				return label, false, err
+			}
+			if verify != nil {
+				if err := verify(ctx); err != nil {
+					return label, false, err
+				}
+			}
+			fresh, err := button.Eval(`(kind,label)=>this===(`+jsLinkedInNavigationControl+`)(kind,true)&&((this.getAttribute('aria-label')||'')+' '+(this.innerText||this.textContent||'')).trim().replace(/\s+/g,' ')===label`, kind, label)
+			if err != nil {
+				return label, false, err
+			}
+			if fresh == nil || !fresh.Value.Bool() {
+				continue
+			}
+			if verify != nil {
+				if err := verify(ctx); err != nil {
+					return label, false, err
+				}
+			}
+			fresh, err = button.Eval(`(kind,label)=>this===(`+jsLinkedInNavigationControl+`)(kind,true)&&((this.getAttribute('aria-label')||'')+' '+(this.innerText||this.textContent||'')).trim().replace(/\s+/g,' ')===label`, kind, label)
+			if err != nil {
+				return label, false, err
+			}
+			if fresh == nil || !fresh.Value.Bool() {
+				continue
+			}
+			if !p.IsIframe() {
+				point, err = probeLinkedInNativeClickPoint(ctx, button)
+			} else {
+				point, err = button.Context(ctx).Interactable()
+			}
+			if err != nil {
+				return label, false, err
+			}
+			if err := clickBoundedMouse(ctx, p, *point); err != nil {
+				return label, false, err
+			}
+			return label, true, nil
+		}
+	}
+	return "no navigation CTA", false, recovery.Fail(recovery.Stale, fmt.Errorf("navigation control is missing, ambiguous or changed before click"))
 }
 
 func applyPrimaryIsSubmit(kind string) bool {

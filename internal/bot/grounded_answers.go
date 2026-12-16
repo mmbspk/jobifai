@@ -202,6 +202,12 @@ func supportedProfileEvidence(profile *domain.ResumeProfile, evidence []ProfileE
 // field of study list), not a declaration.
 const maxDeclarationOptions = 6
 
+// Policy and terms need an exact confirmed decision for the same listing and
+// control shape. A broad employer preference cannot authorize a new question.
+func policyAgreement(field SnapField) bool {
+	return matchesAny(strings.ToLower(field.Label+" "+field.Group+" "+field.HelpText), "terms and conditions", "terms of service", "privacy policy")
+}
+
 func manualDeclaration(field SnapField) bool {
 	options := ""
 	if len(field.Options) <= maxDeclarationOptions {

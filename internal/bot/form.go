@@ -609,7 +609,25 @@ const jsScanFieldsInner = `
 		}
 		if (all.length === 0 || (!includeAllCurrentValues && all.every(x => x.checked))) return;
 
-		let question = '';
+		// A native checkbox question may be in a paragraph immediately
+		// before an unnamed fieldset, while its option has a separate caption.
+		let sectionQuestion = '', sectionError = '';
+		if (groupEl && groupEl.tagName === 'FIELDSET' && groupEl.parentElement) {
+			const owner = groupEl.parentElement;
+			const owned = allInDOM(owner, 'input:not([type="hidden"]),select,textarea');
+			if (owned.length === all.length && owned.every(x => all.includes(x))) {
+				const siblings = [...owner.children], at = siblings.indexOf(groupEl);
+				const before = siblings.slice(0, at).filter(x => x.matches('p,label,legend,[role="heading"]') && isVisible(x) && !x.querySelector('input,select,textarea'));
+				if (before.length === 1) sectionQuestion = before[0].textContent.trim().replace(/\s+/g, ' ');
+				const after = siblings.slice(at + 1).filter(x => x.matches('p,[role="alert"]') && isVisible(x) && !x.querySelector('input,select,textarea'));
+				if (after.length === 1) {
+					const message = after[0].textContent.trim().replace(/\s+/g, ' ');
+					if (/^(this field is required|please (?:select|check|confirm)|you must (?:select|check|confirm)|invalid input)\b/i.test(message)) sectionError = message.slice(0, 512);
+				}
+			}
+		}
+
+		let question = sectionQuestion;
 		{
 			let node = cb.parentElement;
 			for (let i = 0; i < 8 && node && node !== document.body; i++, node = node.parentElement) {
@@ -625,8 +643,8 @@ const jsScanFieldsInner = `
 
 		const options = all.map(x => {
 			const explicitlyNamed = x.hasAttribute('aria-label') || x.hasAttribute('aria-labelledby');
-			return { id: x.id, value: x.value || x.id,
-			         label: nativeCheckboxCaption(x) || (explicitlyNamed ? '' : (x.parentElement && x.parentElement.textContent || x.value || x.id).replace(/\s+/g, ' ').trim()) };
+		return { id: x.id, value: x.value || x.id,
+		         label: checkboxOptionCaption(x) || (explicitlyNamed ? '' : (x.parentElement && x.parentElement.textContent || x.value || x.id).replace(/\s+/g, ' ').trim()) };
 		});
 		if(options.length===1&&(!question||question===cb.id||question===cb.name))question=options[0].label;
 		if(options.length===1&&/^i currently attend this institution$/i.test(options[0].label.trim()))question=options[0].label;
@@ -634,7 +652,8 @@ const jsScanFieldsInner = `
 		// holds every option; an option's own name never names the question.
 		const cbOwner = all.length > 1 ? cb.closest('[role="group"], fieldset') : null;
 		const namedOwner = cbOwner && all.every(x => cbOwner.contains(x)) ? cbOwner : null;
-		fields.push({ type: 'checkbox', name: cb.name || groupKey, question, options, group: sectionGroupFor(cb), helpText: helpTextFor(cb), required: all.some(x => x.required || x.getAttribute('aria-required') === 'true'),
+		fields.push({ type: 'checkbox', name: cb.name || groupKey, question, options, group: sectionGroupFor(cb), helpText: helpTextFor(cb), validationErr: sectionError,
+		              required: all.some(x => x.required || x.getAttribute('aria-required') === 'true') || groupEl?.getAttribute('aria-required') === 'true' || /\*\s*$/.test(sectionQuestion) || !!sectionError,
 		              a11yName: accessibleName(namedOwner), a11yRole: namedOwner ? (namedOwner.getAttribute('role') || '') : '' });
 	});
 
@@ -812,6 +831,20 @@ function nativeCheckboxCaption(el) {
  if(labels.length===1)return clean(labels[0].textContent);
  if(labels.length>1)return '';
  const enclosing=el.closest('label');return enclosing?clean(enclosing.textContent):'';
+}
+function checkboxOptionCaption(el) {
+ const named=nativeCheckboxCaption(el);if(named)return named;
+ // A native checkbox can have an empty associated label for the square and
+ // a sibling paragraph for its visible option. Stop at its fieldset so a
+ // neighbouring question or another checkbox cannot supply the caption.
+ for(let block=el.parentElement;block&&block.tagName!=='FIELDSET';block=block.parentElement){
+  const controls=[...block.querySelectorAll('input[type="checkbox"]')];
+  if(controls.length!==1||controls[0]!==el)continue;
+  const captions=[...block.children].filter(node=>node.matches('p,span,label')&&!node.contains(el)&&!node.querySelector('input,select,textarea')&&String(node.textContent||'').trim());
+  if(captions.length===1)return String(captions[0].textContent||'').replace(/\s+/g,' ').trim();
+  if(captions.length>1)return '';
+ }
+ return '';
 }
 function isOptionalLinkedInTopChoiceControl(el) {
  if(location.protocol!=='https:'||!['linkedin.com','www.linkedin.com'].includes(location.hostname)||el.type!=='checkbox'||el.checked||el.required||el.getAttribute('aria-required')==='true')return false;

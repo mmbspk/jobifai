@@ -219,6 +219,134 @@ func TestRetryNeedsSavedInformationAndAQueuedJob(t *testing.T) {
 	require.Equal(t, out.Revision, f.only(t, "candidate").Revision)
 }
 
+func TestRetryQueuesOneApplicationAfterAllQuestionsAreAnswered(t *testing.T) {
+	f := newFixture(t)
+	items := []Item{
+		f.review(t, "How many years with JavaScript?", "Acme"),
+		f.review(t, "How many years with Node.js?", "Acme"),
+		f.review(t, "How many years with Python?", "Acme"),
+	}
+	_, err := f.coord.Await(context.Background(), WaitRequest{UserID: "candidate", Job: job("j1"), Items: items})
+	require.NoError(t, err)
+	requests, err := f.coord.List(context.Background(), "candidate")
+	require.NoError(t, err)
+	require.Len(t, requests, 3)
+	first, err := f.coord.Answer(context.Background(), "candidate", requests[0].ID, AnswerRequest{Answer: "Yes", Revision: requests[0].Revision})
+	require.NoError(t, err)
+	_, err = f.coord.Retry(context.Background(), "candidate", first.ID, first.Revision, nil)
+	require.ErrorIs(t, err, ErrAnswersPending)
+
+	for _, req := range requests[1:] {
+		_, err = f.coord.Answer(context.Background(), "candidate", req.ID, AnswerRequest{Answer: "Yes", Revision: req.Revision})
+		require.NoError(t, err)
+	}
+	queued := 0
+	enqueue := func(_ context.Context, tx *sql.Tx, _ string, jobID string) error {
+		require.Equal(t, "j1", jobID)
+		queued++
+		_, err := tx.Exec(`INSERT INTO jobs_approved_queue(job_id,user_id,company,role,platform,link) VALUES('j1','candidate','Acme','Role','linkedin','https://example.test/j1')`)
+		return err
+	}
+	n, err := f.coord.Retry(context.Background(), "candidate", first.ID, first.Revision, enqueue)
+	require.NoError(t, err)
+	require.Equal(t, 1, n)
+	require.Equal(t, 1, queued)
+	open, err := f.coord.List(context.Background(), "candidate")
+	require.NoError(t, err)
+	require.Empty(t, open, "one queued job closes all three question cards")
+	var retried int
+	require.NoError(t, f.db.QueryRow(`SELECT COUNT(*) FROM application_input_jobs WHERE user_id='candidate' AND job_id='j1' AND state='retried'`).Scan(&retried))
+	require.Equal(t, 3, retried)
+	// A second click from a stale card acknowledges the existing queue entry.
+	n, err = f.coord.Retry(context.Background(), "candidate", requests[1].ID, requests[1].Revision+1, enqueue)
+	require.NoError(t, err)
+	require.Zero(t, n)
+	require.Equal(t, 1, queued)
+}
+
+func TestRetryQueuesOneInternalJobForDuplicateListingIDs(t *testing.T) {
+	f := newFixture(t)
+	items := []Item{
+		f.review(t, "How many years of experience do you have?", "Acme"),
+		f.review(t, "Do you accept the role requirements?", "Acme"),
+	}
+	listing := "https://www.linkedin.com/jobs/view/4492110714/"
+	oldJob := JobRef{JobID: "old-internal-id", Title: "Role", Employer: "Acme", Link: listing + "?trk=old", Source: "bot", Platform: "linkedin"}
+	newJob := JobRef{JobID: "new-internal-id", Title: "Role", Employer: "Acme", Link: listing + "?trk=new", Source: "bot", Platform: "linkedin"}
+
+	oldIDs, err := f.coord.Store.Open(context.Background(), "candidate", items, oldJob, false, time.Time{})
+	require.NoError(t, err)
+	newIDs, err := f.coord.Store.Open(context.Background(), "candidate", items, newJob, false, time.Time{})
+	require.NoError(t, err)
+	require.Equal(t, oldIDs, newIDs)
+
+	requests, err := f.coord.List(context.Background(), "candidate")
+	require.NoError(t, err)
+	require.Len(t, requests, 2)
+	answered, err := f.coord.Answer(context.Background(), "candidate", requests[0].ID, AnswerRequest{Answer: "Yes", Revision: requests[0].Revision})
+	require.NoError(t, err)
+	for _, request := range requests[1:] {
+		_, err = f.coord.Answer(context.Background(), "candidate", request.ID, AnswerRequest{Answer: "Yes", Revision: request.Revision})
+		require.NoError(t, err)
+	}
+
+	var queuedIDs []string
+	enqueue := func(_ context.Context, tx *sql.Tx, userID, jobID string) error {
+		queuedIDs = append(queuedIDs, jobID)
+		_, err := tx.Exec(`INSERT INTO jobs_approved_queue(job_id,user_id,company,role,platform,link) VALUES(?,?,?,?,?,?)`,
+			jobID, userID, "Acme", "Role", "linkedin", listing)
+		return err
+	}
+	n, err := f.coord.Retry(context.Background(), "candidate", answered.ID, answered.Revision, enqueue)
+	require.NoError(t, err)
+	require.Equal(t, 1, n)
+	require.Len(t, queuedIDs, 1, "one internal ID should represent this verified listing")
+
+	open, err := f.coord.List(context.Background(), "candidate")
+	require.NoError(t, err)
+	require.Empty(t, open, "all question cards for both internal IDs should close")
+
+	var retried int
+	require.NoError(t, f.db.QueryRow(`SELECT COUNT(*) FROM application_input_jobs WHERE user_id='candidate' AND job_id IN ('old-internal-id','new-internal-id') AND state='retried'`).Scan(&retried))
+	require.Equal(t, 4, retried, "both listing IDs should be reconciled across both questions")
+}
+
+func TestRetryReusesQueueEntryForDuplicateListingID(t *testing.T) {
+	f := newFixture(t)
+	item := f.review(t, "Do you accept the role requirements?", "Acme")
+	listing := "https://www.linkedin.com/jobs/view/4492110714/"
+	oldJob := JobRef{JobID: "old-internal-id", Title: "Role", Employer: "Acme", Link: listing + "?trk=old", Source: "bot", Platform: "linkedin"}
+	newJob := JobRef{JobID: "new-internal-id", Title: "Role", Employer: "Acme", Link: listing + "?trk=new", Source: "bot", Platform: "linkedin"}
+
+	oldIDs, err := f.coord.Store.Open(context.Background(), "candidate", []Item{item}, oldJob, false, time.Time{})
+	require.NoError(t, err)
+	newIDs, err := f.coord.Store.Open(context.Background(), "candidate", []Item{item}, newJob, false, time.Time{})
+	require.NoError(t, err)
+	require.Equal(t, oldIDs, newIDs)
+	request := f.only(t, "candidate")
+	answered, err := f.coord.Answer(context.Background(), "candidate", request.ID, AnswerRequest{Answer: "Yes", Revision: request.Revision})
+	require.NoError(t, err)
+
+	_, err = f.db.Exec(`INSERT INTO jobs_approved_queue(job_id,user_id,company,role,platform,link) VALUES(?,?,?,?,?,?)`,
+		oldJob.JobID, "candidate", "Acme", "Role", "linkedin", oldJob.Link)
+	require.NoError(t, err)
+	enqueueCalls := 0
+	n, err := f.coord.Retry(context.Background(), "candidate", answered.ID, answered.Revision, func(context.Context, *sql.Tx, string, string) error {
+		enqueueCalls++
+		return nil
+	})
+	require.NoError(t, err)
+	require.Equal(t, 1, n)
+	require.Zero(t, enqueueCalls, "the matching listing is already queued under its previous internal ID")
+
+	open, err := f.coord.List(context.Background(), "candidate")
+	require.NoError(t, err)
+	require.Empty(t, open)
+	var queueCount int
+	require.NoError(t, f.db.QueryRow(`SELECT COUNT(*) FROM jobs_approved_queue WHERE user_id='candidate'`).Scan(&queueCount))
+	require.Equal(t, 1, queueCount)
+}
+
 func TestLaterAndSkip(t *testing.T) {
 	f := newFixture(t)
 	item := f.review(t, "Will you consent to a background check?", "Acme")

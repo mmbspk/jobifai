@@ -116,7 +116,12 @@ func (b *Bot) scanApplyStepsForPrepare(ctx context.Context, page *rod.Page, lazy
 		if err := b.ensureAnswerFactsCurrent(lazy); err != nil {
 			return err
 		}
-		navLabel, clicked, clickErr := b.clickEasyApplyNavigation(page)
+		navLabel, clicked, clickErr := b.clickEasyApplyNavigation(ctx, page, func(ctx context.Context) error {
+			if err := verifyJobIdentity(page, expectedPath); err != nil {
+				return err
+			}
+			return b.ensureAnswerFactsCurrent(lazy)
+		})
 		if clickErr != nil {
 			return fmt.Errorf("prepare: scan incomplete — navigation click failed: %w", clickErr)
 		}

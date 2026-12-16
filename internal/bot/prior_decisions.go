@@ -165,6 +165,9 @@ func currentAnswerLabel(f SnapField, answer string) (string, bool) {
 	if answer == "" {
 		return "", false
 	}
+	if f.Type == SnapTypeCheckbox {
+		return canonicalCheckboxAnswer(f, answer)
+	}
 	if f.Type != SnapTypeRadio && f.Type != SnapTypeSelect {
 		return answer, len(f.Options) == 0
 	}

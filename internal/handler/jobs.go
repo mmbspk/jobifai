@@ -13,6 +13,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/rs/zerolog/log"
+	"github.com/user/jobifai/internal/applicationinput"
 	"github.com/user/jobifai/internal/auth"
 	"github.com/user/jobifai/internal/documents"
 	"github.com/user/jobifai/internal/domain"
@@ -439,7 +440,13 @@ func (h *JobHandlers) markAppliedAndReconcile(ctx context.Context, userID, jobID
 	 AND (skip_reason LIKE 'easy apply:%' OR skip_reason LIKE 'seek apply:%' OR skip_reason LIKE 'quick apply:%')`, jobID, userID, job.platform); err != nil {
 		return err
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	if _, err := (&applicationinput.Store{DB: h.svc.DB}).ReconcileSubmitted(ctx, userID, job.platform, job.link); err != nil {
+		log.Warn().Err(err).Str("job_id", jobID).Msg("jobs: could not reconcile submitted application input")
+	}
+	return nil
 }
 
 func writeMarkedAppliedResponse(w http.ResponseWriter, err error, notFoundMessage string) {

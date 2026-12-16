@@ -302,7 +302,7 @@ func (b *Bot) adaptiveEasyApply(ctx context.Context, page *rod.Page, lazy *lazyD
 			}
 			if scanErr == nil && freshPage != nil {
 				progress := linkedInStepProgress(freshPage)
-				if (filler.previousProgress >= 0 && progress > filler.previousProgress) || b.linkedInPrepareAtFinalReview(freshPage) {
+				if (filler.previousProgress >= 0 && progress > filler.previousProgress) || b.linkedInPrepareAtFinalReview(freshPage) || b.linkedInReviewSubmitVisible(freshPage) {
 					result.Outcome, result.Err, err = StepOutcomeAdvanced, nil, nil
 					filler.page = freshPage
 				} else if changed {
@@ -567,6 +567,14 @@ func (b *Bot) scanAdaptiveStep(ctx context.Context, page *rod.Page) ([]formField
 func linkedInStepProgress(page *rod.Page) int { return adaptiveStepProgress(page) }
 func seekStepProgress(page *rod.Page) int     { return adaptiveStepProgress(page) }
 
+// A newly visible Submit action is positive evidence that Review navigation
+// completed even when LinkedIn omits the expected heading or progress value.
+// This only observes the action; the separate submit guard owns the click.
+func (b *Bot) linkedInReviewSubmitVisible(page *rod.Page) bool {
+	_, kind, found, _, err := b.peekEasyApplyPrimary(page)
+	return err == nil && found && applyPrimaryIsSubmit(kind)
+}
+
 func adaptiveStepProgress(page *rod.Page) int {
 	result, err := page.Eval(`() => {` + jsLinkedInApplyContainerFn + `
   const scope=resolveApplyContainer();if(!scope)return -1;
@@ -650,21 +658,23 @@ func (f *linkedInRodFiller) NavigateNext(ctx context.Context) (bool, error) {
 	// Capture pre-click progress bar step index as the advancement baseline.
 	prevProgress := linkedInStepProgress(page)
 	f.previousProgress = prevProgress
-	_, ok, err := f.bot.clickEasyApplyNavigation(page)
+	_, ok, err := f.bot.clickEasyApplyNavigation(ctx, page, f.beforeClick)
 	if err != nil || !ok {
 		return ok, err
 	}
-	// Poll up to 2 s for positive evidence of a different active step.
+	// Poll for positive evidence of a different active step.
 	// Two independent signals are accepted:
 	//   1. linkedInPrepareAtFinalReview — unambiguous transition to the review page.
 	//   2. Progress bar aria-valuenow increased — confirmed intermediate step advance.
+	// A visible Submit action also proves that Review has become the active step,
+	// including layouts with a shorter heading or no readable progress bar.
 	// A missing or unreadable progress bar never counts as evidence.
-	deadline := time.Now().Add(2 * time.Second)
+	deadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
 		if err := ctx.Err(); err != nil {
 			return false, err
 		}
-		if f.bot.linkedInPrepareAtFinalReview(page) {
+		if f.bot.linkedInPrepareAtFinalReview(page) || f.bot.linkedInReviewSubmitVisible(page) {
 			return true, nil
 		}
 		if newProgress := linkedInStepProgress(page); newProgress >= 0 && prevProgress >= 0 && newProgress > prevProgress {
@@ -672,7 +682,16 @@ func (f *linkedInRodFiller) NavigateNext(ctx context.Context) (bool, error) {
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
-	return false, fmt.Errorf("%w — no progress-bar or review-page signal within 2s (prev=%d)", errAdaptiveStepUnchanged, prevProgress)
+	currentProgress := linkedInStepProgress(page)
+	_, primaryKind, primaryFound, _, _ := f.bot.peekEasyApplyPrimary(page)
+	invalidMarkers := -1
+	if state, err := page.Eval(`() => {` + jsLinkedInApplyContainerFn + `
+		const scope = resolveApplyContainer();
+		return scope ? scope.querySelectorAll('[aria-invalid="true"]').length : -1;
+	}`); err == nil && state != nil {
+		invalidMarkers = state.Value.Int()
+	}
+	return false, fmt.Errorf("%w — no progress or review signal within 5s (prev=%d current=%d primary=%s found=%t invalid_markers=%d)", errAdaptiveStepUnchanged, prevProgress, currentProgress, primaryKind, primaryFound, invalidMarkers)
 }
 
 func (f *linkedInRodFiller) IsSubmitReady(ctx context.Context) (bool, error) {
