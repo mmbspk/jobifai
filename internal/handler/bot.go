@@ -150,9 +150,15 @@ func (h *BotHandlers) RunLogs(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	userID := auth.UserIDFromCtx(r.Context())
-	result, err := h.svc.BotRunLogs.LatestRun(r.Context(), userID)
+	var result domain.BotRunLogs
+	var err error
+	if r.URL.Query().Get("all") == "true" {
+		result, err = h.svc.BotRunLogs.AllRun(r.Context(), userID, r.URL.Query().Get("after_id"))
+	} else {
+		result, err = h.svc.BotRunLogs.LatestRun(r.Context(), userID)
+	}
 	if err != nil {
-		log.Error().Err(err).Str("user_id", userID).Msg("run-logs: LatestRun")
+		log.Error().Err(err).Str("user_id", userID).Msg("run-logs: fetch")
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"message": "failed to fetch run logs"})
 		return
 	}

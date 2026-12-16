@@ -19,6 +19,26 @@ import (
 
 // Bot field is nil in these tests; the handlers gracefully degrade.
 
+type recordingRunLogger struct {
+	latestCalls int
+	allCalls    int
+	userID      string
+	afterID     string
+}
+
+func (l *recordingRunLogger) LatestRun(_ context.Context, userID string) (domain.BotRunLogs, error) {
+	l.latestCalls++
+	l.userID = userID
+	return domain.BotRunLogs{RunID: "latest"}, nil
+}
+
+func (l *recordingRunLogger) AllRun(_ context.Context, userID, afterID string) (domain.BotRunLogs, error) {
+	l.allCalls++
+	l.userID = userID
+	l.afterID = afterID
+	return domain.BotRunLogs{RunID: "all"}, nil
+}
+
 func TestBot_Status_NilBot_ReturnsIdle(t *testing.T) {
 	svc, _ := newTestServices(t)
 	router := handler.NewRouter(svc)
@@ -39,6 +59,25 @@ func TestBot_Start_NilBot_Returns503(t *testing.T) {
 
 	w := authPost(t, router, "/api/bot/start", token, map[string]string{"platform": "linkedin"})
 	assert.Equal(t, 503, w.Code)
+}
+
+func TestBot_RunLogs_AllQueryPassesCursor(t *testing.T) {
+	svc, _ := newTestServices(t)
+	runLogger := &recordingRunLogger{}
+	svc.BotRunLogs = runLogger
+	router := handler.NewRouter(svc)
+	token := registerAndLogin(t, router, "bot-logs@example.com", "password123")
+
+	w := authGet(t, router, "/api/bot/run-logs?all=true&after_id=cursor-id", token)
+	require.Equal(t, http.StatusOK, w.Code)
+	assert.Equal(t, 0, runLogger.latestCalls)
+	assert.Equal(t, 1, runLogger.allCalls)
+	assert.Equal(t, "cursor-id", runLogger.afterID)
+	assert.NotEmpty(t, runLogger.userID)
+
+	var result domain.BotRunLogs
+	require.NoError(t, json.NewDecoder(w.Body).Decode(&result))
+	assert.Equal(t, "all", result.RunID)
 }
 
 func TestBot_Stop_NilBot_Returns503(t *testing.T) {

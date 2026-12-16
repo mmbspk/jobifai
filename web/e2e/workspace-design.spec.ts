@@ -95,8 +95,9 @@ test('the real workspace retains the approved preview geometry with review on an
   await page.keyboard.press('Escape')
   await page.locator('.app-bottom-nav').getByRole('link', { name: 'Dashboard', exact: true }).click()
   await page.getByRole('button', { name: 'View logs', exact: true }).click()
+  await expect(page).toHaveURL('/logs')
   await expect(page.getByRole('region', { name: 'Automation logs', exact: true })).toBeInViewport()
-  await expect(page.locator('.app-bottom-nav').getByRole('link', { name: 'Dashboard', exact: true })).toHaveAttribute('aria-current', 'page')
+  await expect(page.getByRole('link', { name: 'Back to dashboard' })).toBeVisible()
 })
 
 test('welcome entry points open the app and account plans for signed-in users', async ({ page, request }) => {

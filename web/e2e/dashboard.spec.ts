@@ -29,17 +29,17 @@ test.describe('Dashboard', () => {
     await expect(statusCard.getByRole('button', { name: 'Seek' })).toBeVisible()
   })
 
-  test('Logs remains a single panel across responsive layouts and its shortcut focuses it', async ({ page }) => {
+  test('View logs opens a full-page panel across responsive layouts', async ({ page }) => {
     const logsLink = page.locator('aside').getByRole('link', { name: 'Logs', exact: true })
     await expect(logsLink).toHaveCount(0)
-    await page.goto('/#logs')
-    await expect(page.locator('aside').getByRole('link', { name: 'Dashboard', exact: true })).toHaveAttribute('aria-current', 'page')
     for (const width of [1280, 390, 320]) {
       await page.setViewportSize({ width, height: 900 })
-      await expect(page.getByRole('region', { name: 'Automation logs' })).toHaveCount(1)
+      await page.goto('/')
       await page.getByRole('button', { name: 'View logs', exact: true }).click()
-      await expect(page).toHaveURL('/#logs')
-      await expect(page.getByRole('region', { name: 'Automation logs' })).toBeFocused()
+      await expect(page).toHaveURL('/logs')
+      await expect(page.getByRole('region', { name: 'Automation logs' })).toHaveCount(1)
+      await expect(page.getByRole('heading', { name: 'Run logs' })).toBeVisible()
+      await page.getByRole('region', { name: 'Automation logs' }).focus()
       await page.keyboard.press('Control+f')
       await expect(page.getByRole('textbox', { name: 'Filter logs' })).toBeFocused()
       await page.keyboard.press('Escape')

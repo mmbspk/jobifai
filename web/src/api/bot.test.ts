@@ -41,6 +41,17 @@ describe('botApi.status', () => {
   })
 })
 
+describe('botApi.allRunLogs', () => {
+  test('requests only lines after the given cursor', async () => {
+    mockOk({ run_id: 'run-1', lines: [] })
+    const spy = vi.spyOn(globalThis, 'fetch')
+
+    await botApi.allRunLogs('line/1')
+
+    expect(spy.mock.calls[0][0]).toBe('/api/bot/run-logs?all=true&after_id=line%2F1')
+  })
+})
+
 describe('botApi.start', () => {
   test('POSTs to /api/bot/start with platform', async () => {
     const spy = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce({

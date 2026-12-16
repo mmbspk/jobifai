@@ -5,7 +5,7 @@ import { seedJobFixtures } from './helpers/fixtures'
 
 const publicRoutes = ['/', '/welcome', '/pricing', '/login', '/register', '/forgot-password', '/reset-password', '/verify-email', '/verify-email-change']
 const appRoutes = [
-  ['/', 'Automation is ready'], ['/review', 'Review'], ['/jobs/applied', 'Applied'],
+  ['/', 'Automation is ready'], ['/logs', 'Run logs'], ['/review', 'Review'], ['/jobs/applied', 'Applied'],
   ['/jobs/skipped', 'Skipped'], ['/jobs/cannot-apply', 'Cannot Apply'], ['/jobs/top-matches', 'Top Matches'],
   ['/documents', 'Documents'], ['/generate', 'Generate'],
   ['/settings/account', 'Account'], ['/settings/application', 'Application'],

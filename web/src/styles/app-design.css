@@ -194,6 +194,8 @@ html[data-theme='light'] {
 
 /* Desktop logs end at Top matches, including after content or viewport changes. */
 .dashboard-logs { height: var(--dashboard-log-height, 580px); min-height: 0; scroll-margin-top: calc(var(--app-topbar-height) + 20px); }
+.run-logs-page { display: flex; flex-direction: column; gap: 18px; height: calc(100dvh - var(--app-topbar-height) - 48px); min-height: 400px; }
+.run-logs-panel { flex: 1; min-height: 0; }
 .log-panel:focus { outline: 2px solid var(--color-accent); outline-offset: 3px; }
 .log-heading { padding: 16px 14px 12px; flex-shrink: 0; align-items: flex-start; }
 .log-connection { display: inline-flex; align-items: center; gap: 5px; font-size: 10px; line-height: 16px; color: var(--color-text-dim); text-transform: capitalize; }
@@ -257,6 +259,7 @@ html[data-theme='light'] {
 @media (max-width: 767px) {
   .app-content { padding-left: 0; padding-bottom: calc(5rem + env(safe-area-inset-bottom)); }
   .app-content-inner { padding: 24px 16px; }
+  .run-logs-page { height: calc(100dvh - var(--app-topbar-height) - 48px - 5rem - env(safe-area-inset-bottom)); min-height: 300px; }
   .app-topbar { padding-inline: 16px; }
   .app-topbar-actions { gap: 8px; }
   .ui-button, .workspace-control, .workspace-segmented button, .workspace-section-nav a { min-height: 44px; }
