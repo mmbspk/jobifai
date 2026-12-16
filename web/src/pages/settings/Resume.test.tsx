@@ -8,7 +8,7 @@ import { Resume } from './Resume'
 import type { ResumeProfile } from '../../types'
 
 vi.mock('../../api/settings', () => ({ settingsApi: {
-  resume: { get: vi.fn(), set: vi.fn(), upload: vi.fn(), downloadUrl: () => '/export.yaml' },
+  resume: { get: vi.fn(), set: vi.fn(), upload: vi.fn(), linkedIn: vi.fn(), downloadUrl: () => '/export.yaml' },
   applicationAnswers: { get: vi.fn(), set: vi.fn(), reviews: vi.fn(), markRead: vi.fn(), confirm: vi.fn() },
 } }))
 const profile: ResumeProfile = {
@@ -30,6 +30,17 @@ function renderProfile() {
 }
 
 describe('Profile drafts', () => {
+  it('imports LinkedIn into a reviewable draft without saving or uploading a file', async () => {
+    const user = userEvent.setup()
+    vi.mocked(settingsApi.resume.linkedIn).mockResolvedValue({ personal_information: { name: 'Alex Example' } })
+    renderProfile()
+    await user.type(await screen.findByLabelText('Or import your LinkedIn profile'), 'linkedin.com/in/alex')
+    await user.click(screen.getByRole('button', { name: 'Import from LinkedIn' }))
+    expect(await screen.findByDisplayValue('Alex Example')).toBeInTheDocument()
+    expect(settingsApi.resume.linkedIn).toHaveBeenCalledWith('linkedin.com/in/alex', '')
+    expect(settingsApi.resume.set).not.toHaveBeenCalled()
+    expect(settingsApi.resume.upload).not.toHaveBeenCalled()
+  })
   it('waits for saved profile hydration before exposing editable fields', async () => {
     let finish!: (value: ResumeProfile) => void
     vi.mocked(settingsApi.resume.get).mockImplementation(() => new Promise(resolve => { finish = resolve }))

@@ -161,6 +161,7 @@ export const settingsApi = {
   resume: {
     get: () => apiGet<ResumeSettingsProfile>('/settings/resume'),
     set: (body: ResumeSettingsProfile & { import_id?: string }) => apiPost<void>('/settings/resume', body),
+    linkedIn: (url: string, text: string) => apiPost<ResumeUploadResponse>('/settings/resume/linkedin', { url, text }),
     upload: (file: File) => {
       const form = new FormData()
       form.set('resume_file', file)

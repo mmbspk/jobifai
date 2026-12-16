@@ -153,6 +153,11 @@ func (h *SettingsHandlers) ResumeUpload(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
+	h.extractProfile(w, r, userID, extractor, text, "")
+}
+
+func (h *SettingsHandlers) extractProfile(w http.ResponseWriter, r *http.Request, userID string, extractor ResumeExtractor, text, link string) {
+	var err error
 	var profile *domain.ResumeProfile
 	var prefill []domain.CVAnswerPrefill
 	if evidenceExtractor, ok := extractor.(ResumeEvidenceExtractor); ok {
@@ -163,6 +168,9 @@ func (h *SettingsHandlers) ResumeUpload(w http.ResponseWriter, r *http.Request) 
 	if err != nil {
 		unprocessable(w, "LLM extraction failed: "+err.Error())
 		return
+	}
+	if link != "" {
+		profile.PersonalInformation.LinkedIn = link
 	}
 	h.writeProfileUpload(w, r, userID, profile, prefill)
 }

@@ -238,3 +238,21 @@ func TestSettings_ResumeUpload_NonYAML_NoLLMConfigured_Returns422(t *testing.T) 
 	w := postResumeFile(t, router, token, "resume.pdf", []byte("%PDF-1.4 fake content"))
 	assert.Equal(t, http.StatusUnprocessableEntity, w.Code)
 }
+
+func TestLinkedInDraft(t *testing.T) {
+	svc, _ := newTestServices(t)
+	svc.LLMFactory = func(string) (handler.ResumeExtractor, handler.ResumeTailor) { return stubExtractor{}, nil }
+	router := handler.NewRouter(svc)
+	token := registerAndLogin(t, router, "member@example.com", "password123")
+	path := "/api/settings/resume/linkedin"
+	input := map[string]string{"url": "https://example.com/in/alex", "text": "Alex Example, software engineer with ten years of experience."}
+	require.Equal(t, 422, authPost(t, router, path, token, input).Code)
+	input["url"] = "https://www.linkedin.com/in/alex/?trk=share"
+	w := authPost(t, router, path, token, input)
+	require.Equal(t, 200, w.Code, w.Body.String())
+	var draft domain.ResumeProfile
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &draft))
+	require.Equal(t, "extracted", draft.Summary)
+	require.Equal(t, "https://www.linkedin.com/in/alex/", draft.PersonalInformation.LinkedIn)
+	require.NotContains(t, authGet(t, router, "/api/settings/resume", token).Body.String(), "extracted")
+}
