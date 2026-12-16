@@ -160,15 +160,15 @@ func (s *RunLogSink) Write(p []byte) (int, error) {
 // transaction to avoid the race where a new registration between two separate
 // queries would return the new run ID paired with stale log rows.
 func (s *RunLogSink) LatestRun(ctx context.Context, userID string) (domain.BotRunLogs, error) {
-	return s.readRun(ctx, userID, false)
+	return s.readRun(ctx, userID, false, "")
 }
 
-// AllRun returns every persisted line for the current run in insertion order.
-func (s *RunLogSink) AllRun(ctx context.Context, userID string) (domain.BotRunLogs, error) {
-	return s.readRun(ctx, userID, true)
+// AllRun returns persisted lines for the current run after afterID, in insertion order.
+func (s *RunLogSink) AllRun(ctx context.Context, userID, afterID string) (domain.BotRunLogs, error) {
+	return s.readRun(ctx, userID, true, afterID)
 }
 
-func (s *RunLogSink) readRun(ctx context.Context, userID string, all bool) (domain.BotRunLogs, error) {
+func (s *RunLogSink) readRun(ctx context.Context, userID string, all bool, afterID string) (domain.BotRunLogs, error) {
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return domain.BotRunLogs{}, err
@@ -187,14 +187,25 @@ func (s *RunLogSink) readRun(ctx context.Context, userID string, all bool) (doma
 
 	query := `SELECT id, level, message, raw_json, created_at
 		 FROM bot_run_logs WHERE user_id = ? AND run_id = ? ORDER BY seq ASC`
+	args := []any{userID, runID}
 	if !all {
 		query = `SELECT id, level, message, raw_json, created_at FROM (
 			SELECT seq, id, level, message, raw_json, created_at
 			FROM bot_run_logs WHERE user_id = ? AND run_id = ?
 			ORDER BY seq DESC LIMIT 500
 		) ORDER BY seq ASC`
+	} else if afterID != "" {
+		query = `SELECT id, level, message, raw_json, created_at
+			FROM bot_run_logs
+			WHERE user_id = ? AND run_id = ?
+			  AND seq > COALESCE((
+			    SELECT seq FROM bot_run_logs
+			    WHERE user_id = ? AND run_id = ? AND id = ?
+			  ), 0)
+			ORDER BY seq ASC`
+		args = append(args, userID, runID, afterID)
 	}
-	rows, err := tx.QueryContext(ctx, query, userID, runID)
+	rows, err := tx.QueryContext(ctx, query, args...)
 	if err != nil {
 		return domain.BotRunLogs{}, err
 	}

@@ -144,14 +144,29 @@ func TestRunLogSink_ConcurrentWrites_RetainsFullRun(t *testing.T) {
 	require.NoError(t, db.QueryRowContext(context.Background(),
 		`SELECT COUNT(*) FROM bot_run_logs WHERE user_id = ?`, userID).Scan(&count))
 	assert.Equal(t, 600, count)
-	all, err := sink.AllRun(context.Background(), userID)
+	all, err := sink.AllRun(context.Background(), userID, "")
 	require.NoError(t, err)
 	assert.Len(t, all.Lines, 600)
+	incremental, err := sink.AllRun(context.Background(), userID, all.Lines[299].ID)
+	require.NoError(t, err)
+	assert.Len(t, incremental.Lines, 300)
+	assert.Equal(t, all.Lines[300].ID, incremental.Lines[0].ID)
 	latest, err := sink.LatestRun(context.Background(), userID)
 	require.NoError(t, err)
 	assert.Len(t, latest.Lines, 500)
 	assert.Equal(t, all.Lines[100].ID, latest.Lines[0].ID)
 	assert.Equal(t, all.Lines[599].ID, latest.Lines[499].ID)
+
+	require.NoError(t, sink.Register(context.Background(), userID, "run-next"))
+	nextRunLines := makeLinesN(userID, "run-next", 2)
+	for _, line := range nextRunLines {
+		_, err := sink.Write(line)
+		require.NoError(t, err)
+	}
+	afterRunChange, err := sink.AllRun(context.Background(), userID, all.Lines[599].ID)
+	require.NoError(t, err)
+	require.Len(t, afterRunChange.Lines, 2)
+	assert.Equal(t, "run-next", afterRunChange.RunID)
 }
 
 // TestRunLogSink_WriteOverlapsRegistration_NoStaleRows verifies that a write racing
