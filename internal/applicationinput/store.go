@@ -621,7 +621,7 @@ var ErrNotQueued = errors.New("job could not be queued")
 // needs an answer before its released tab can be retried.
 var ErrAnswersPending = errors.New("application has unanswered questions")
 
-// retry queues every released job once the answer is saved.
+// retry queues each released listing once the answer is saved.
 func (s *Store) retry(ctx context.Context, userID, id string, revision int64, enqueue RetryFunc) (int, error) {
 	queued := 0
 	err := s.tx(ctx, func(tx *sql.Tx) error {
@@ -643,55 +643,119 @@ func (s *Store) retry(ctx context.Context, userID, id string, revision int64, en
 		if !saved {
 			return ErrConflict
 		}
-		rows, err := tx.QueryContext(ctx, `SELECT job_id FROM application_input_jobs WHERE request_id=? AND user_id=? AND state IN ('deferred','answered') ORDER BY created_at LIMIT 50`, id, userID)
+		rows, err := tx.QueryContext(ctx, `SELECT job_id,platform,link FROM application_input_jobs WHERE request_id=? AND user_id=? AND state IN ('deferred','answered') ORDER BY created_at,job_id LIMIT 50`, id, userID)
 		if err != nil {
 			return err
 		}
-		var jobs []string
+		type retryJob struct {
+			id, platform, link string
+		}
+		type retryGroup struct {
+			key  string
+			jobs []retryJob
+		}
+		var groups []retryGroup
+		groupByKey := make(map[string]int)
 		for rows.Next() {
-			var job string
-			if err := rows.Scan(&job); err != nil {
+			var job retryJob
+			if err := rows.Scan(&job.id, &job.platform, &job.link); err != nil {
 				_ = rows.Close()
 				return err
 			}
-			jobs = append(jobs, job)
+			key := listingKey(job.platform, job.link)
+			if key == "" {
+				key = "job_id:" + job.id
+			}
+			groupIndex, ok := groupByKey[key]
+			if !ok {
+				groupIndex = len(groups)
+				groupByKey[key] = groupIndex
+				groups = append(groups, retryGroup{key: key})
+			}
+			groups[groupIndex].jobs = append(groups[groupIndex].jobs, job)
 		}
 		err = rows.Err()
 		_ = rows.Close()
 		if err != nil {
 			return err
 		}
+		queuedListings := make(map[string][]string)
+		queuedRows, err := tx.QueryContext(ctx, `SELECT job_id,platform,link FROM jobs_approved_queue WHERE user_id=?`, userID)
+		if err != nil {
+			return err
+		}
+		for queuedRows.Next() {
+			var jobID, platform, link string
+			if err := queuedRows.Scan(&jobID, &platform, &link); err != nil {
+				_ = queuedRows.Close()
+				return err
+			}
+			if key := listingKey(platform, link); key != "" {
+				queuedListings[key] = append(queuedListings[key], jobID)
+			}
+		}
+		err = queuedRows.Err()
+		_ = queuedRows.Close()
+		if err != nil {
+			return err
+		}
 		now := stamp(s.now())
-		for _, job := range jobs {
+		for _, group := range groups {
 			// Retry belongs to an application, not to one question card. Do not
 			// queue a form while any linked question is unanswered or its tab is
 			// still held by the running bot.
-			var pending int
-			if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM application_input_jobs j JOIN application_input_requests q ON q.id=j.request_id AND q.user_id=j.user_id LEFT JOIN application_answer_reviews r ON r.id=q.review_id AND r.user_id=q.user_id WHERE j.user_id=? AND j.job_id=? AND j.state IN ('waiting','deferred','answered') AND (j.live=1 OR q.state NOT IN ('answered') AND COALESCE(r.lifecycle,'') NOT IN ('resolved','outdated'))`, userID, job).Scan(&pending); err != nil {
-				return err
-			}
-			if pending > 0 {
-				return ErrAnswersPending
-			}
-			if enqueue != nil {
-				if err := enqueue(ctx, tx, userID, job); err != nil {
-					if errors.Is(err, ErrNotQueued) {
-						// Another question for this job may already have queued it.
-						// Reconcile all of its cards without enqueueing twice.
-						var existing int
-						if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM jobs_approved_queue WHERE user_id=? AND job_id=?`, userID, job).Scan(&existing); err != nil {
-							return err
-						}
-						if existing == 0 {
-							continue
-						}
-					} else {
-						return err
-					}
+			for _, job := range group.jobs {
+				var pending int
+				if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM application_input_jobs j JOIN application_input_requests q ON q.id=j.request_id AND q.user_id=j.user_id LEFT JOIN application_answer_reviews r ON r.id=q.review_id AND r.user_id=q.user_id WHERE j.user_id=? AND j.job_id=? AND j.state IN ('waiting','deferred','answered') AND (j.live=1 OR q.state NOT IN ('answered') AND COALESCE(r.lifecycle,'') NOT IN ('resolved','outdated'))`, userID, job.id).Scan(&pending); err != nil {
+					return err
+				}
+				if pending > 0 {
+					return ErrAnswersPending
 				}
 			}
-			if _, err := tx.ExecContext(ctx, `UPDATE application_input_jobs SET state='retried',updated_at=? WHERE user_id=? AND job_id=? AND state IN ('deferred','answered') AND live=0`, now, userID, job); err != nil {
-				return err
+
+			queueIDs := queuedListings[group.key]
+			queuedListing := len(queueIDs) > 0
+			if !queuedListing {
+				for _, job := range group.jobs {
+					if enqueue != nil {
+						if err := enqueue(ctx, tx, userID, job.id); err != nil {
+							if !errors.Is(err, ErrNotQueued) {
+								return err
+							}
+							var existing int
+							if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM jobs_approved_queue WHERE user_id=? AND job_id=?`, userID, job.id).Scan(&existing); err != nil {
+								return err
+							}
+							if existing == 0 {
+								continue
+							}
+							queueIDs = append(queueIDs, job.id)
+						} else {
+							queueIDs = append(queueIDs, job.id)
+						}
+					} else {
+						queueIDs = append(queueIDs, job.id)
+					}
+					queuedListing = true
+					break
+				}
+			}
+			if !queuedListing {
+				continue
+			}
+			for _, jobID := range queueIDs {
+				if _, err := tx.ExecContext(ctx, `UPDATE jobs_approved_queue SET needs_evaluation=1 WHERE user_id=? AND job_id=?`, userID, jobID); err != nil {
+					return err
+				}
+			}
+
+			// Different attempts can assign different internal IDs to the same
+			// verified listing. One queue entry represents that application.
+			for _, job := range group.jobs {
+				if _, err := tx.ExecContext(ctx, `UPDATE application_input_jobs SET state='retried',updated_at=? WHERE user_id=? AND job_id=? AND state IN ('deferred','answered') AND live=0`, now, userID, job.id); err != nil {
+					return err
+				}
 			}
 			queued++
 		}

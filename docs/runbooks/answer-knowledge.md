@@ -530,11 +530,12 @@ contract is in `docs/design/pending-application-input.md`.
   into deferrals at startup.
 - **Skip:** the application is released as skipped by the candidate and is
   listed with skipped jobs.
-- **Retry:** after all questions for a released job are answered, Retry queues
-  that job once through the normal evaluation and apply queue and closes its
-  related question cards. If the Automation Bot is already running, it reads
-  this queue on its next run. Retry does not reopen the released tab or submit
-  an application immediately.
+- **Retry:** after all questions for a released listing are answered, Retry
+  queues that verified listing once through the normal evaluation and apply
+  queue, even when separate attempts have different internal job IDs, and
+  closes its related question cards. If the Automation Bot is already running,
+  it reads this queue on its next run. Retry does not reopen the released tab
+  or submit an application immediately.
 - **Confirmed completion:** a submitted or already-applied outcome closes
   retry cards for the same user and verified platform listing, even if a new
   attempt generated a different internal job ID. Manual Mark Applied does the
