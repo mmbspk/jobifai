@@ -153,10 +153,10 @@ func (h *SettingsHandlers) ResumeUpload(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	h.extractProfile(w, r, userID, extractor, text, "")
+	h.extractProfile(w, r, userID, extractor, text, memberImport{})
 }
 
-func (h *SettingsHandlers) extractProfile(w http.ResponseWriter, r *http.Request, userID string, extractor ResumeExtractor, text, link string) {
+func (h *SettingsHandlers) extractProfile(w http.ResponseWriter, r *http.Request, userID string, extractor ResumeExtractor, text string, member memberImport) {
 	var err error
 	var profile *domain.ResumeProfile
 	var prefill []domain.CVAnswerPrefill
@@ -170,9 +170,9 @@ func (h *SettingsHandlers) extractProfile(w http.ResponseWriter, r *http.Request
 		return
 	}
 	source := "cv"
-	if link != "" {
+	if member.Link != "" {
 		source = "linkedin"
-		profile.PersonalInformation.LinkedIn = link
+		member.apply(profile)
 		for i := range prefill {
 			if prefill[i].Source == "cv_evidence" {
 				prefill[i].Source = "linkedin_evidence"

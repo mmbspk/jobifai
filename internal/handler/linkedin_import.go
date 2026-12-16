@@ -57,9 +57,18 @@ func (h *SettingsHandlers) LinkedInImport(w http.ResponseWriter, r *http.Request
 		unprocessable(w, "LLM not configured. Ask an admin to set the default API key under Admin → Defaults")
 		return
 	}
+	member := memberImport{Link: link}
 	text := strings.TrimSpace(input.Text)
 	if text == "" {
-		text = h.connectedMemberText(r.Context(), userID, link)
+		loaded, err := h.connectedMember(r.Context(), userID, link)
+		if err != nil {
+			unprocessable(w, err.Error())
+			return
+		}
+		if loaded.Text != "" {
+			member = loaded
+			text = loaded.Text
+		}
 		if text == "" {
 			text = publicMemberText(r.Context(), link)
 		}
@@ -68,7 +77,7 @@ func (h *SettingsHandlers) LinkedInImport(w http.ResponseWriter, r *http.Request
 		unprocessable(w, "Couldn’t read enough public profile information. Paste 40–50,000 characters from your LinkedIn profile below the link or upload a résumé.")
 		return
 	}
-	h.extractProfile(w, r, userID, extractor, text, link)
+	h.extractProfile(w, r, userID, extractor, text, member)
 }
 
 func publicMemberText(ctx context.Context, link string) string {

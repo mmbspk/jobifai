@@ -43,11 +43,18 @@ func TestConnectedMemberSections(t *testing.T) {
 	require.NoError(t, b.Connect())
 	defer func() { _ = b.Close() }()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "text/html")
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		if r.URL.Path == "/in/alex/details/skills/" {
+			_, _ = io.WriteString(w, `<main><section><div>Go<a href="/in/alex/details/skills/edit/forms/1/"></a></div>
+            <script>setTimeout(()=>document.querySelector("section").insertAdjacentHTML("beforeend",'<div>SQL<a href="/in/alex/details/skills/edit/forms/2/"></a></div>'),650)</script>
+            <a href="/in/alex/details/skills/edit/forms/new/">Add</a>
+            <a href="/in/bob/details/skills/edit/forms/3/">Other</a></section></main>`)
+			return
+		}
 		_, _ = io.WriteString(w, `<main><section><h2>Alex</h2><a href="/in/alex/edit/intro/">Edit</a></section>
  <section><h2>Dashboard</h2>Private</section>
- <section><h2>Experience</h2>Engineer</section>
- <section><h2>Skills (2)</h2>Go and SQL</section>
+ <section><h2>Experience</h2>Engineer<button onclick="this.replaceWith('Expanded responsibilities')">… more</button></section>
+ <section><h2>Skills (2)</h2>Go<a href="/in/alex/details/skills/">Show all</a></section>
  <aside><section><h2>Experience</h2>Other person</section></aside>
  <section><h2>Following</h2>Unrelated</section><footer>Footer</footer></main>`)
 	}))
@@ -57,12 +64,18 @@ func TestConnectedMemberSections(t *testing.T) {
 	require.NoError(t, page.WaitLoad())
 	mismatch, err := page.Eval(memberScript, srv.URL+"/in/other/")
 	require.NoError(t, err)
-	require.Empty(t, mismatch.Value.Str())
-	result, err := page.Eval(memberScript, srv.URL+"/in/alex/")
+	require.Empty(t, mismatch.Value.Arr())
+	member, err := readMemberSections(page, srv.URL+"/in/alex/")
 	require.NoError(t, err)
-	require.Contains(t, result.Value.Str(), "Engineer")
-	require.Contains(t, result.Value.Str(), "Go and SQL")
-	for _, skip := range []string{"Private", "Other person", "Unrelated", "Footer"} {
-		require.NotContains(t, result.Value.Str(), skip)
+	require.Contains(t, member.Text, "Expanded responsibilities")
+	require.Equal(t, []string{"Go", "SQL"}, member.Skills)
+	require.NoError(t, page.Navigate(srv.URL+"/in/alex/"))
+	require.NoError(t, page.WaitLoad())
+	_, err = page.Eval(`()=>{[...document.querySelectorAll('h2')].find(h=>h.innerText.startsWith('Skills')).innerText='Skills (3)'}`)
+	require.NoError(t, err)
+	_, err = readMemberSections(page, srv.URL+"/in/alex/")
+	require.ErrorIs(t, err, errPartialMember)
+	for _, skip := range []string{"Private", "Other person", "Unrelated", "Footer", "Show all"} {
+		require.NotContains(t, member.Text, skip)
 	}
 }
