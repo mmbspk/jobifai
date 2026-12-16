@@ -142,7 +142,8 @@ func (r Requirement) Key() string {
 }
 
 type Evidence struct {
-	Source   string `json:"source"` // profile|preferences|confirmation
+	Origin   string `json:"origin,omitempty"` // cv|linkedin|candidate for profile evidence
+	Source   string `json:"source"`           // profile|preferences|confirmation
 	Path     string `json:"path"`
 	Revision string `json:"revision"`
 	Quote    string `json:"quote,omitempty"`

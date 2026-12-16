@@ -495,9 +495,9 @@ func (s *Service) RecordSources(ctx context.Context, userID string, sources map[
 
 // CaptureImport stores minimized validated draft evidence separately. It never
 // changes saved facts or claims that automatic extraction is user confirmation.
-func (s *Service) CaptureImport(ctx context.Context, userID string, p *domain.ResumeProfile, prefill []domain.CVAnswerPrefill) (string, error) {
-	if len(prefill) == 0 {
-		return "", nil
+func (s *Service) CaptureImport(ctx context.Context, userID string, p *domain.ResumeProfile, prefill []domain.CVAnswerPrefill, source string) (string, error) {
+	if source != "linkedin" && source != "cv" {
+		return "", ErrConflict
 	}
 	importID := ""
 	err := s.transaction(ctx, userID, func(tx *sql.Tx) error {
@@ -506,30 +506,24 @@ func (s *Service) CaptureImport(ctx context.Context, userID string, p *domain.Re
 			return err
 		}
 		grouped := map[string][]string{}
-		sources := map[string]string{}
 		for _, item := range prefill {
 			if item.NeedsConfirmation || len(item.Evidence) == 0 {
 				continue
 			}
-			switch item.Source {
-			case "cv_evidence":
-				sources[item.TopicID] = "cv"
-			case "linkedin_evidence":
-				sources[item.TopicID] = "linkedin"
-			default:
+			if item.Source != source+"_evidence" {
 				continue
 			}
 			for _, e := range item.Evidence {
 				grouped[item.TopicID] = append(grouped[item.TopicID], cleanText(e.Quote, 2000))
 			}
 		}
-		if len(grouped) == 0 {
-			return nil
-		}
 		importID = uuid.NewString()
+		if err := facts.CaptureOrigins(ctx, tx, userID, importID, source, p); err != nil {
+			return err
+		}
 		for id, evidence := range grouped {
 			raw, _ := json.Marshal(evidence)
-			_, err := tx.ExecContext(ctx, `INSERT INTO application_answer_imports(user_id,import_id,topic_id,source,fact_digest,evidence_json,created_at) VALUES(?,?,?,?,?,?,?)`, userID, importID, id, sources[id], digest(topicValue(p, prefs, id)), string(raw), time.Now().UTC().Format(time.RFC3339Nano))
+			_, err := tx.ExecContext(ctx, `INSERT INTO application_answer_imports(user_id,import_id,topic_id,source,fact_digest,evidence_json,created_at) VALUES(?,?,?,?,?,?,?)`, userID, importID, id, source, digest(topicValue(p, prefs, id)), string(raw), time.Now().UTC().Format(time.RFC3339Nano))
 			if err != nil {
 				return err
 			}
@@ -541,8 +535,13 @@ func (s *Service) CaptureImport(ctx context.Context, userID string, p *domain.Re
 }
 
 func (s *Service) attachImportTx(ctx context.Context, tx *sql.Tx, userID, importID string, p *domain.ResumeProfile, prefs domain.WorkPreferences, topics map[string]json.RawMessage) error {
-	if importID == "" {
-		return nil
+	draftID := importID
+	if topics != nil {
+		draftID = ""
+	}
+	found, err := facts.SaveOrigins(ctx, tx, userID, draftID, p)
+	if err != nil || importID == "" {
+		return err
 	}
 	rows, err := tx.QueryContext(ctx, `SELECT topic_id,fact_digest,evidence_json,source FROM application_answer_imports WHERE user_id=? AND import_id=?`, userID, importID)
 	if err != nil {
@@ -563,7 +562,7 @@ func (s *Service) attachImportTx(ctx context.Context, tx *sql.Tx, userID, import
 	if err != nil {
 		return err
 	}
-	if len(origins) == 0 {
+	if len(origins) == 0 && !found {
 		return ErrConflict
 	}
 	for _, o := range origins {

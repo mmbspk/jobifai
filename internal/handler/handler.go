@@ -213,7 +213,7 @@ type ApplicationAnswersService interface {
 	MarkRead(context.Context, string) error
 	SaveProfile(context.Context, string, *domain.ResumeProfile, string) error
 	SaveProfileWithImport(context.Context, string, *domain.ResumeProfile, string, string) error
-	CaptureImport(context.Context, string, *domain.ResumeProfile, []domain.CVAnswerPrefill) (string, error)
+	CaptureImport(context.Context, string, *domain.ResumeProfile, []domain.CVAnswerPrefill, string) (string, error)
 }
 
 // ApplicationInputService asks the candidate for required answers while an

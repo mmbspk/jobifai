@@ -413,7 +413,7 @@ export function Resume() {
                 value={linkedIn} onChange={e => { setLinkedIn(e.target.value); setExtractError(null); setExtractSuccess(false) }} />
               <Button disabled={!linkedIn.trim()} onClick={handleExtract}>Import from LinkedIn</Button>
             </div>
-            <p className="text-xs text-[var(--color-text-dim)]">AI reads your public profile. Review the imported fields before saving.</p>
+            <p className="text-xs text-[var(--color-text-dim)]">AI reads your own profile using your connected LinkedIn account or public profile. Review the imported fields before saving.</p>
             {linkedIn.trim() && <textarea aria-label="LinkedIn profile text" rows={3} maxLength={50000}
               placeholder="If LinkedIn requires sign-in, paste your name, experience, education and skills here instead."
               className="w-full rounded-lg border border-[var(--color-border)] bg-transparent p-3 text-sm"

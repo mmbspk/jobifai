@@ -15,6 +15,7 @@ import (
 	"github.com/user/jobifai/internal/config"
 	appdb "github.com/user/jobifai/internal/db"
 	"github.com/user/jobifai/internal/domain"
+	"github.com/user/jobifai/internal/facts"
 )
 
 func setup(t *testing.T) (*applicationanswers.Service, *config.Store, *sql.DB) {
@@ -193,7 +194,7 @@ func TestApplicationAnswerCVOriginRequiresExplicitMatchingSave(t *testing.T) {
 	svc, cfg, _ := setup(t)
 	draft := domain.ResumeProfile{ApplicationDefaults: domain.ApplicationDefaults{NoticePeriod: "Two weeks"}}
 	prefill := []domain.CVAnswerPrefill{{TopicID: "notice_period", Binding: "application_defaults.notice_period", Source: "cv_evidence", ReviewState: "suggested", Evidence: []domain.CVAnswerEvidence{{Quote: "Notice period: two weeks", Start: 0, End: 24}}}, {TopicID: "travel", Source: "model_suggestion", NeedsConfirmation: true, Evidence: []domain.CVAnswerEvidence{{Quote: "Travelled for previous role"}}}}
-	importID, err := svc.CaptureImport(context.Background(), "candidate", &draft, prefill)
+	importID, err := svc.CaptureImport(context.Background(), "candidate", &draft, prefill, "cv")
 	require.NoError(t, err)
 	require.NotEmpty(t, importID)
 	var saved domain.ResumeProfile
@@ -380,7 +381,7 @@ func TestLinkedInSourceFollowsOnlyMatchingProfileFacts(t *testing.T) {
 	svc, _, _ := setup(t)
 	ctx := context.Background()
 	draft := domain.ResumeProfile{ApplicationDefaults: domain.ApplicationDefaults{NoticePeriod: "Two weeks"}}
-	id, err := svc.CaptureImport(ctx, "candidate", &draft, []domain.CVAnswerPrefill{{TopicID: "notice_period", Source: "linkedin_evidence", Evidence: []domain.CVAnswerEvidence{{Quote: "Two weeks"}}}})
+	id, err := svc.CaptureImport(ctx, "candidate", &draft, []domain.CVAnswerPrefill{{TopicID: "notice_period", Source: "linkedin_evidence", Evidence: []domain.CVAnswerEvidence{{Quote: "Two weeks"}}}}, "linkedin")
 	require.NoError(t, err)
 	require.NotEmpty(t, id)
 	require.NoError(t, svc.SaveProfileWithImport(ctx, "candidate", &draft, "", id))
@@ -395,4 +396,46 @@ func TestLinkedInSourceFollowsOnlyMatchingProfileFacts(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "candidate", view.Sources["notice_period"].Source)
 	require.Empty(t, view.Sources["notice_period"].Evidence)
+}
+
+func TestImportedProfileEvidenceWithoutAnswerSuggestions(t *testing.T) {
+	svc, _, database := setup(t)
+	ctx := t.Context()
+	store := facts.Store{DB: database}
+	p := domain.ResumeProfile{Summary: "Distributed systems", Skills: []string{"Go"}}
+	p.PersonalInformation.Name = "Alex"
+	id, err := svc.CaptureImport(ctx, "candidate", &p, nil, "linkedin")
+	require.NoError(t, err)
+	require.NotEmpty(t, id)
+	require.ErrorIs(t, svc.SaveProfileWithImport(ctx, "other", &p, "", id), applicationanswers.ErrConflict)
+	p.PersonalInformation.Name = "Edited"
+	require.NoError(t, svc.SaveProfileWithImport(ctx, "candidate", &p, "", id))
+	check := func(summary, skill string) {
+		t.Helper()
+		view, err := store.Refresh(ctx, "candidate")
+		require.NoError(t, err)
+		got := map[string]string{}
+		for _, f := range view.Facts {
+			for _, e := range f.Evidence {
+				if e.Source == "profile" {
+					got[e.Path] = e.Origin
+				}
+			}
+		}
+		require.Equal(t, "candidate", got["/personal_information/name"])
+		require.Equal(t, summary, got["/summary"])
+		require.Equal(t, skill, got["/skills/0"])
+	}
+	check("linkedin", "linkedin")
+	cv := domain.ResumeProfile{Skills: []string{"Python"}}
+	id, err = svc.CaptureImport(ctx, "candidate", &cv, nil, "cv")
+	require.NoError(t, err)
+	p.Skills = cv.Skills
+	require.NoError(t, svc.SaveProfileWithImport(ctx, "candidate", &p, "", id))
+	check("linkedin", "cv")
+	p.Summary = "Manual"
+	require.NoError(t, svc.SaveProfile(ctx, "candidate", &p, ""))
+	p.Summary = "Distributed systems"
+	require.NoError(t, svc.SaveProfile(ctx, "candidate", &p, ""))
+	check("candidate", "cv")
 }

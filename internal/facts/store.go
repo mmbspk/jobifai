@@ -95,6 +95,11 @@ func (s *Store) Refresh(ctx context.Context, user string) (Projection, error) {
 	if err != nil {
 		return Projection{}, err
 	}
+	o, err := readOrigins(ctx, tx, user, "")
+	if err != nil {
+		return Projection{}, err
+	}
+	projection.applyOrigins(o)
 	if err = replaceTx(ctx, tx, projection, s.today()); err != nil {
 		return Projection{}, err
 	}

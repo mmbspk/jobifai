@@ -59,7 +59,10 @@ func (h *SettingsHandlers) LinkedInImport(w http.ResponseWriter, r *http.Request
 	}
 	text := strings.TrimSpace(input.Text)
 	if text == "" {
-		text = publicMemberText(r.Context(), link)
+		text = h.connectedMemberText(r.Context(), userID, link)
+		if text == "" {
+			text = publicMemberText(r.Context(), link)
+		}
 	}
 	if len([]rune(text)) < 40 || len([]rune(text)) > 50000 {
 		unprocessable(w, "Couldn’t read enough public profile information. Paste 40–50,000 characters from your LinkedIn profile below the link or upload a résumé.")
