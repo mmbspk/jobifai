@@ -2,6 +2,7 @@ package bot
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"testing"
 
@@ -141,4 +142,69 @@ func TestNativeNavigation_RebindsAfterHoverRerenderBeforeOneClick(t *testing.T) 
 	clicks, err := page.Eval(`()=>window.clicks`)
 	require.NoError(t, err)
 	assert.Equal(t, 1, clicks.Value.Int())
+}
+
+func TestNativeNavigation_OverlaySettlingPreservesDispatchGuards(t *testing.T) {
+	for _, mode := range []string{"initial overlay", "overlay after hover", "persistent overlay", "facts change while covered", "action changes while covered"} {
+		t.Run(mode, func(t *testing.T) {
+			page := rodTestPage(t, `<html><body><div role="dialog" class="jobs-easy-apply-modal">
+				<button id="next">Next</button></div><script>
+				window.clicks=[];window.factsValid=true;
+				document.getElementById('next').onclick=e=>window.clicks.push(e.isTrusted);
+				window.coverAction=(persistent,invalidate,changeAction)=>{
+					const cover=document.createElement('div');
+					cover.id='cover';cover.setAttribute('role','status');
+					cover.style='position:fixed;inset:0;z-index:100;background:white';
+					document.body.appendChild(cover);
+					if(!persistent)setTimeout(()=>{
+						if(invalidate)window.factsValid=false;
+						if(changeAction)document.getElementById('next').textContent='Submit application';
+						cover.remove();
+					},150);
+				};</script></body></html>`)
+			if mode == "initial overlay" || mode == "persistent overlay" {
+				_, err := page.Eval(`persistent=>window.coverAction(persistent,false)`, mode == "persistent overlay")
+				require.NoError(t, err)
+			}
+			checks := 0
+			verify := func(context.Context) error {
+				checks++
+				if checks == 1 && (mode == "overlay after hover" || mode == "facts change while covered" || mode == "action changes while covered") {
+					_, err := page.Eval(`(invalidate,changeAction)=>window.coverAction(false,invalidate,changeAction)`, mode == "facts change while covered", mode == "action changes while covered")
+					return err
+				}
+				facts, err := page.Eval(`()=>window.factsValid`)
+				if err != nil {
+					return err
+				}
+				if !facts.Value.Bool() {
+					return errors.New("application facts changed")
+				}
+				return nil
+			}
+			_, clicked, err := newTestBot(t).clickEasyApplyNavigation(t.Context(), page, verify)
+			clicks, readErr := page.Eval(`()=>window.clicks`)
+			require.NoError(t, readErr)
+			switch mode {
+			case "persistent overlay":
+				require.ErrorContains(t, err, "unrelated_overlay")
+				require.ErrorContains(t, err, "blocker=DIV, blocker_role=status")
+				require.False(t, clicked)
+				require.Empty(t, clicks.Value.Arr())
+			case "facts change while covered":
+				require.ErrorContains(t, err, "application facts changed")
+				require.False(t, clicked)
+				require.Empty(t, clicks.Value.Arr())
+			case "action changes while covered":
+				require.Error(t, err)
+				require.False(t, clicked)
+				require.Empty(t, clicks.Value.Arr())
+			default:
+				require.NoError(t, err)
+				require.True(t, clicked)
+				require.Len(t, clicks.Value.Arr(), 1)
+				require.True(t, clicks.Value.Get("0").Bool())
+			}
+		})
+	}
 }

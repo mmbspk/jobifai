@@ -334,6 +334,11 @@ func (b *Bot) clickEasyApplyNavigation(ctx context.Context, page *rod.Page, veri
 			if fresh == nil || !fresh.Value.Bool() {
 				continue
 			}
+			if !p.IsIframe() {
+				if _, err := linkedInNativeClickPoint(ctx, button); err != nil {
+					return label, false, err
+				}
+			}
 			if verify != nil {
 				if err := verify(ctx); err != nil {
 					return label, false, err
