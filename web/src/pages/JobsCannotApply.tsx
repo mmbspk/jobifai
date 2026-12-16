@@ -13,10 +13,13 @@ import {
   JobSearchBar,
   ListFooter,
   LoadMoreButton,
+  ScoreFilter,
+  SortFilter,
 } from '../components/jobs/job-list-shared'
 import { Button } from '../components/Button'
 import { jobsApi } from '../api/jobs'
 import { useGeneralSettings } from '../hooks/useGeneralSettings'
+import { useDebouncedValue } from '../hooks/useDebouncedValue'
 
 const PAGE_SIZE = 50
 
@@ -31,17 +34,20 @@ export function JobsCannotApply() {
   const navigate = useNavigate()
   const [search, setSearch] = useState('')
   const [platform, setPlatform] = useState('')
+  const [score, setScore] = useState('')
+  const [sort, setSort] = useState('latest')
+  const debouncedSearch = useDebouncedValue(search)
 
   const { data: generalSettings } = useGeneralSettings()
   const halalEnabled = generalSettings?.halal_job_filter === true
 
   const { data, fetchNextPage, hasNextPage, isFetchingNextPage, isLoading } = useInfiniteQuery({
-    queryKey: ['jobs-cannot-apply', platform],
+    queryKey: ['jobs-cannot-apply', platform, debouncedSearch, score, sort],
     queryFn: ({ pageParam = 0 }) =>
-      jobsApi.cannotApply({ platform: platform || undefined, limit: PAGE_SIZE, offset: pageParam }),
+      jobsApi.cannotApplyPage({ platform: platform || undefined, search: debouncedSearch, score, sort, limit: PAGE_SIZE, offset: pageParam }),
     initialPageParam: 0,
     getNextPageParam: (last, all) =>
-      last.length === PAGE_SIZE ? all.flat().length : undefined,
+      all.reduce((count, page) => count + page.items.length, 0) < last.total ? all.reduce((count, page) => count + page.items.length, 0) : undefined,
   })
 
   const retryAll = useMutation({
@@ -60,13 +66,8 @@ export function JobsCannotApply() {
     onSuccess: () => qc.invalidateQueries({ queryKey: ['jobs-cannot-apply'] }),
   })
 
-  const all = data?.pages.flat() ?? []
-  const filtered = search
-    ? all.filter(j =>
-        j.company.toLowerCase().includes(search.toLowerCase()) ||
-        j.role.toLowerCase().includes(search.toLowerCase()),
-      )
-    : all
+  const all = data?.pages.flatMap(page => page.items) ?? []
+  const total = data?.pages[0]?.total ?? 0
 
   const actionPending = markApplied.isPending || deleteMutation.isPending
 
@@ -89,7 +90,8 @@ export function JobsCannotApply() {
           variant="secondary"
           size="sm"
           leftIcon={<Play size={14} />}
-          disabled={retryAll.isPending || filtered.length === 0}
+          disabled={retryAll.isPending}
+          title="Queues all Cannot Apply jobs on the selected platform, including jobs hidden by filters"
           onClick={() => retryAll.mutate()}
           className="shrink-0"
         >
@@ -100,15 +102,18 @@ export function JobsCannotApply() {
           <FilterSelect value={platform} onChange={setPlatform} aria-label="Platform">
             {PLATFORMS.map(p => <option key={p.value} value={p.value}>{p.label}</option>)}
           </FilterSelect>
+          <ScoreFilter value={score} onChange={setScore} includeUnknown />
+          <SortFilter value={sort} onChange={setSort} />
         </div>
       </div>
 
+      {!isLoading && <ListFooter shown={all.length} total={total} />}
       <JobListPanel>
         {isLoading && <JobListSkeleton />}
-        {!isLoading && filtered.length === 0 && (
+        {!isLoading && all.length === 0 && (
           <JobListEmpty message="No manual-step jobs right now." action={{ label: 'View top matches', to: '/jobs/top-matches' }} />
         )}
-        {filtered.map(job => (
+        {all.map(job => (
           <CannotApplyJobItem
             key={job.id}
             job={job}
@@ -122,7 +127,6 @@ export function JobsCannotApply() {
       </JobListPanel>
 
       {hasNextPage && <LoadMoreButton loading={isFetchingNextPage} onClick={() => fetchNextPage()} />}
-      <ListFooter shown={filtered.length} />
     </JobListPage>
   )
 }

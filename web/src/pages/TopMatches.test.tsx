@@ -6,15 +6,15 @@ vi.mock('../contexts/AuthContext', () => ({ useAuth: () => ({ user: { id: 'test-
 import { jobsApi } from '../api/jobs'
 import { settingsApi } from '../api/settings'
 
-vi.mock('../api/jobs', () => ({ jobsApi: { topMatches: vi.fn(), deletePendingReview: vi.fn(), markApplied: vi.fn(), blacklistCompany: vi.fn() } }))
+vi.mock('../api/jobs', () => ({ jobsApi: { topMatchesPage: vi.fn(), deletePendingReview: vi.fn(), markApplied: vi.fn(), blacklistCompany: vi.fn() } }))
 vi.mock('../api/settings', () => ({ settingsApi: { general: { get: vi.fn().mockResolvedValue({}) } } }))
 
-beforeEach(() => { vi.clearAllMocks(); vi.mocked(jobsApi.topMatches).mockResolvedValue([]); vi.mocked(settingsApi.general.get).mockResolvedValue({}) })
+beforeEach(() => { vi.clearAllMocks(); vi.mocked(jobsApi.topMatchesPage).mockResolvedValue({ items: [], total: 0 }); vi.mocked(settingsApi.general.get).mockResolvedValue({}) })
 
 it('requests scored matches without a verification bypass', async () => {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   render(<QueryClientProvider client={client}><TopMatches /></QueryClientProvider>)
-  await waitFor(() => expect(jobsApi.topMatches).toHaveBeenCalledWith({ limit: 50, offset: 0 }))
+  await waitFor(() => expect(jobsApi.topMatchesPage).toHaveBeenCalledWith({ platform: undefined, search: '', score: '', sort: 'score_desc', limit: 50, offset: 0 }))
   expect(screen.getByRole('heading', { name: 'Top Matches' })).toBeInTheDocument()
   expect(screen.queryByRole('button', { name: 'Needs verification' })).not.toBeInTheDocument()
   expect(screen.queryByText('Why it matches')).not.toBeInTheDocument()
@@ -23,7 +23,7 @@ it('requests scored matches without a verification bypass', async () => {
 
 it('keeps ethics warnings and job actions visible when manual review is off', async () => {
   vi.mocked(settingsApi.general.get).mockResolvedValue({ require_review_before_submit: false, halal_job_filter: true })
-  vi.mocked(jobsApi.topMatches).mockResolvedValue([{ job_id: 'manual-match', company: 'Company', role: 'Engineer', platform: 'seek', easy_apply: false, created_at: '', halal_verdict: { verdict: 'DOUBTFUL', confidence: 'MEDIUM', summary: 'Check employer activities', reasons: ['Potential concern'], caveats: null, scholar_note: null } }])
+  vi.mocked(jobsApi.topMatchesPage).mockResolvedValue({ items: [{ job_id: 'manual-match', company: 'Company', role: 'Engineer', platform: 'seek', easy_apply: false, created_at: '', halal_verdict: { verdict: 'DOUBTFUL', confidence: 'MEDIUM', summary: 'Check employer activities', reasons: ['Potential concern'], caveats: null, scholar_note: null } }], total: 1 })
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   render(<QueryClientProvider client={client}><TopMatches /></QueryClientProvider>)
   fireEvent.click(await screen.findByRole('button', { name: 'Why it matches' }))

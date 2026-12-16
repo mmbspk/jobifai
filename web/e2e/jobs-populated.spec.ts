@@ -13,10 +13,12 @@ test.describe('Jobs pages — seeded data', () => {
     await page.goto('/jobs/applied')
     await expect(page.getByText('Northwind Traders')).toBeVisible()
     await expect(page.getByText('Contoso Ltd')).toBeVisible()
+    await expect(page.getByRole('status')).toHaveText('Showing 2 of 2 jobs')
 
     await page.getByPlaceholder('Search company or role…').fill('Northwind')
     await expect(page.getByText('Northwind Traders')).toBeVisible()
     await expect(page.getByText('Contoso Ltd')).not.toBeVisible()
+    await expect(page.getByRole('status')).toHaveText('Showing 1 of 1 jobs')
   })
 
   test('/jobs/skipped lists seeded skip reason', async ({ page }) => {

@@ -12,8 +12,11 @@ import {
   JobSearchBar,
   ListFooter,
   LoadMoreButton,
+  ScoreFilter,
+  SortFilter,
 } from '../components/jobs/job-list-shared'
 import { jobsApi } from '../api/jobs'
+import { useDebouncedValue } from '../hooks/useDebouncedValue'
 
 const PAGE_SIZE = 50
 
@@ -29,14 +32,17 @@ export function JobsApplied() {
   const todayFilter = searchParams.get('today') === 'true'
   const [search, setSearch] = useState('')
   const [platform, setPlatform] = useState('')
+  const [score, setScore] = useState('')
+  const [sort, setSort] = useState('latest')
+  const debouncedSearch = useDebouncedValue(search)
 
   const { data, fetchNextPage, hasNextPage, isFetchingNextPage, isLoading } = useInfiniteQuery({
-    queryKey: ['jobs-applied', platform, todayFilter],
+    queryKey: ['jobs-applied', platform, todayFilter, debouncedSearch, score, sort],
     queryFn: ({ pageParam = 0 }) =>
-      jobsApi.applied({ platform: platform || undefined, today: todayFilter || undefined, limit: PAGE_SIZE, offset: pageParam }),
+      jobsApi.appliedPage({ platform: platform || undefined, today: todayFilter || undefined, search: debouncedSearch, score, sort, limit: PAGE_SIZE, offset: pageParam }),
     initialPageParam: 0,
     getNextPageParam: (last, all) =>
-      last.length === PAGE_SIZE ? all.flat().length : undefined,
+      all.reduce((count, page) => count + page.items.length, 0) < last.total ? all.reduce((count, page) => count + page.items.length, 0) : undefined,
     staleTime: 60_000,
   })
 
@@ -45,10 +51,8 @@ export function JobsApplied() {
     onSuccess: () => qc.invalidateQueries({ queryKey: ['jobs-applied'] }),
   })
 
-  const all = data?.pages.flat() ?? []
-  const filtered = search
-    ? all.filter(j => j.company.toLowerCase().includes(search.toLowerCase()) || j.role.toLowerCase().includes(search.toLowerCase()))
-    : all
+  const all = data?.pages.flatMap(page => page.items) ?? []
+  const total = data?.pages[0]?.total ?? 0
 
   return (
     <JobListPage
@@ -59,21 +63,24 @@ export function JobsApplied() {
         <FilterSelect value={platform} onChange={setPlatform} aria-label="Platform filter">
           {PLATFORMS.map(p => <option key={p.value} value={p.value}>{p.label}</option>)}
         </FilterSelect>
+        <ScoreFilter value={score} onChange={setScore} />
+        <SortFilter value={sort} onChange={setSort} />
       </JobSearchBar>
 
       {todayFilter && (
         <ActiveFilterChip label="Today only" onClear={() => setSearchParams({})} />
       )}
 
+      {!isLoading && <ListFooter shown={all.length} total={total} />}
       <JobListPanel>
         {isLoading && <JobListSkeleton />}
-        {!isLoading && filtered.length === 0 && (
+        {!isLoading && all.length === 0 && (
           <JobListEmpty
             message="No applications yet. Start automation or prepare an application manually."
             action={{ label: 'Go to dashboard', to: '/' }}
           />
         )}
-        {filtered.map(job => (
+        {all.map(job => (
           <AppliedJobItem
             key={job.id}
             job={job}
@@ -84,7 +91,6 @@ export function JobsApplied() {
       </JobListPanel>
 
       {hasNextPage && <LoadMoreButton loading={isFetchingNextPage} onClick={() => fetchNextPage()} />}
-      <ListFooter shown={filtered.length} total={all.length} />
     </JobListPage>
   )
 }

@@ -9,7 +9,7 @@ import { jobsApi } from '../api/jobs'
 
 vi.mock('../api/settings', () => ({ settingsApi: { general: { get: vi.fn(async () => ({})) } } }))
 vi.mock('../api/jobs', () => ({ jobsApi: {
-  cannotApply: vi.fn(), retryCannotApply: vi.fn(), retryAllCannotApply: vi.fn(),
+  cannotApplyPage: vi.fn(), retryCannotApply: vi.fn(), retryAllCannotApply: vi.fn(),
   markAppliedFromCannotApply: vi.fn(), deleteSkipped: vi.fn(),
 } }))
 
@@ -21,10 +21,10 @@ function Destination() {
 beforeEach(() => vi.clearAllMocks())
 
 it.each(['https://au.seek.com/job/95969588', 'https://www.linkedin.com/jobs/view/4494759546/'])('opens Re-evaluate without removing or queuing %s', async link => {
-  vi.mocked(jobsApi.cannotApply).mockResolvedValue([{
+  vi.mocked(jobsApi.cannotApplyPage).mockResolvedValue({ items: [{
     id: 'job-1', company: 'Company', role: 'Engineer', platform: link.includes('seek') ? 'seek' : 'linkedin',
     link, skip_reason: 'easy apply: description unavailable', viewed_at: new Date().toISOString(),
-  }])
+  }], total: 1 })
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   render(<QueryClientProvider client={qc}><MemoryRouter initialEntries={['/jobs/cannot-apply']}>
     <Routes><Route path="/jobs/cannot-apply" element={<JobsCannotApply />} /><Route path="/generate" element={<Destination />} /></Routes>

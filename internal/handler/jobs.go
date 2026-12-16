@@ -55,20 +55,18 @@ func limitOffset(r *http.Request) (limit, offset int) {
 func (h *JobHandlers) Applied(w http.ResponseWriter, r *http.Request) {
 	userID := auth.UserIDFromCtx(r.Context())
 	limit, offset := limitOffset(r)
-	platform := r.URL.Query().Get("platform")
-	todayOnly := r.URL.Query().Get("today") == "true"
 
 	// LEFT JOIN artifact tables so we can report whether the stored artifact is
 	// evicted — the frontend uses this to determine the "(rebuilt)" badge without
 	// waiting for an actual download.
-	q := `SELECT ja.id, ja.platform, ja.company, ja.role, COALESCE(ja.location,''), ja.link,
+	selectClause := `SELECT ja.id, ja.platform, ja.company, ja.role, COALESCE(ja.location,''), ja.link,
 	             COALESCE(ja.resume_path,''), COALESCE(ja.cover_letter_path,''),
 	             COALESCE(ja.resume_content_version_id,''), COALESCE(ja.cover_letter_content_version_id,''),
 	             COALESCE(ja.suitability_score,0), ja.applied_at,
 	             CASE WHEN ra.evicted_at IS NOT NULL AND ra.evicted_at != '' THEN 1 ELSE 0 END,
 	             CASE WHEN ca.evicted_at IS NOT NULL AND ca.evicted_at != '' THEN 1 ELSE 0 END,
-             COALESCE(role_ref.role_id,''), COALESCE(role_ref.role_title,'')
-	      FROM jobs_applied ja
+             COALESCE(role_ref.role_id,''), COALESCE(role_ref.role_title,'') `
+	fromWhere := `FROM jobs_applied ja
 	      LEFT JOIN document_version_artifact_refs rvr ON rvr.content_version_id = ja.resume_content_version_id
 	      LEFT JOIN document_render_artifacts ra ON ra.id = rvr.artifact_id
 	      LEFT JOIN document_version_artifact_refs cvr ON cvr.content_version_id = ja.cover_letter_content_version_id
@@ -76,14 +74,13 @@ func (h *JobHandlers) Applied(w http.ResponseWriter, r *http.Request) {
 	      LEFT JOIN application_target_roles role_ref ON role_ref.user_id = ja.user_id AND role_ref.job_id = ja.id
       WHERE ja.user_id = ?`
 	args := []any{userID}
-	if platform != "" {
-		q += " AND ja.platform = ?"
-		args = append(args, platform)
+	filters, filterArgs := jobListFilters(r, "ja", "ja.applied_at", "ja.suitability_score")
+	fromWhere += filters
+	args = append(args, filterArgs...)
+	if !h.writeJobListTotal(w, r, fromWhere, args) {
+		return
 	}
-	if todayOnly {
-		q += " AND date(ja.applied_at) = date('now')"
-	}
-	q += " ORDER BY ja.applied_at DESC LIMIT ? OFFSET ?"
+	q := selectClause + fromWhere + jobListOrder(r, "ja.applied_at", "ja.suitability_score", "ja.id") + " LIMIT ? OFFSET ?"
 	args = append(args, limit, offset)
 
 	rows, err := h.svc.DB.QueryContext(r.Context(), q, args...)
@@ -233,22 +230,26 @@ func (h *JobHandlers) Skipped(w http.ResponseWriter, r *http.Request) {
 	userID := auth.UserIDFromCtx(r.Context())
 	limit, offset := limitOffset(r)
 	reason := r.URL.Query().Get("skip_reason")
-	todayOnly := r.URL.Query().Get("today") == "true"
 
-	q := `SELECT id,platform,company,role,COALESCE(location,''),link,skip_reason,
+	selectClause := `SELECT id,platform,company,role,COALESCE(location,''),link,skip_reason,
 	             CASE WHEN suitability_score = 0 AND skip_reason NOT LIKE 'score 0 < %' THEN NULL ELSE suitability_score END,COALESCE(suitability_reasoning,''),halal_verdict,viewed_at,COALESCE(role_ref.role_id,''),COALESCE(role_ref.role_title,'')
-	      FROM jobs_skipped
+	      `
+	fromWhere := `FROM jobs_skipped
 	      LEFT JOIN application_target_roles role_ref ON role_ref.user_id = jobs_skipped.user_id AND role_ref.job_id = jobs_skipped.id
 	      WHERE jobs_skipped.user_id = ? AND ((skip_reason NOT LIKE 'easy apply:%' AND skip_reason NOT LIKE 'seek apply:%' AND skip_reason NOT LIKE 'quick apply:%') OR ` + sqlCandidateSkippedInput + `)`
 	args := []any{userID}
 	if reason != "" {
-		q += " AND skip_reason LIKE ?"
+		fromWhere += " AND skip_reason LIKE ?"
 		args = append(args, "%"+reason+"%")
 	}
-	if todayOnly {
-		q += " AND date(viewed_at) = date('now')"
+	const scoreExpr = "CASE WHEN jobs_skipped.suitability_score = 0 AND jobs_skipped.skip_reason NOT LIKE 'score 0 < %' THEN NULL ELSE jobs_skipped.suitability_score END"
+	filters, filterArgs := jobListFilters(r, "jobs_skipped", "jobs_skipped.viewed_at", "("+scoreExpr+")")
+	fromWhere += filters
+	args = append(args, filterArgs...)
+	if !h.writeJobListTotal(w, r, fromWhere, args) {
+		return
 	}
-	q += " ORDER BY viewed_at DESC LIMIT ? OFFSET ?"
+	q := selectClause + fromWhere + jobListOrder(r, "jobs_skipped.viewed_at", "("+scoreExpr+")", "jobs_skipped.id") + " LIMIT ? OFFSET ?"
 	args = append(args, limit, offset)
 
 	rows, err := h.svc.DB.QueryContext(r.Context(), q, args...)
@@ -290,19 +291,22 @@ func (h *JobHandlers) Skipped(w http.ResponseWriter, r *http.Request) {
 func (h *JobHandlers) CannotApply(w http.ResponseWriter, r *http.Request) {
 	userID := auth.UserIDFromCtx(r.Context())
 	limit, offset := limitOffset(r)
-	platform := r.URL.Query().Get("platform")
 
-	q := `SELECT id,platform,company,role,COALESCE(location,''),link,skip_reason,
+	selectClause := `SELECT id,platform,company,role,COALESCE(location,''),link,skip_reason,
 	             CASE WHEN suitability_score = 0 AND skip_reason NOT LIKE 'score 0 < %' THEN NULL ELSE suitability_score END,COALESCE(suitability_reasoning,''),halal_verdict,viewed_at,COALESCE(role_ref.role_id,''),COALESCE(role_ref.role_title,'')
-	      FROM jobs_skipped
+	      `
+	fromWhere := `FROM jobs_skipped
 	      LEFT JOIN application_target_roles role_ref ON role_ref.user_id = jobs_skipped.user_id AND role_ref.job_id = jobs_skipped.id
 	      WHERE jobs_skipped.user_id = ? AND (skip_reason LIKE 'easy apply:%' OR skip_reason LIKE 'seek apply:%' OR skip_reason LIKE 'quick apply:%') AND ` + sqlNotHeldForInput
 	args := []any{userID}
-	if platform != "" {
-		q += " AND platform = ?"
-		args = append(args, platform)
+	const scoreExpr = "CASE WHEN jobs_skipped.suitability_score = 0 AND jobs_skipped.skip_reason NOT LIKE 'score 0 < %' THEN NULL ELSE jobs_skipped.suitability_score END"
+	filters, filterArgs := jobListFilters(r, "jobs_skipped", "jobs_skipped.viewed_at", "("+scoreExpr+")")
+	fromWhere += filters
+	args = append(args, filterArgs...)
+	if !h.writeJobListTotal(w, r, fromWhere, args) {
+		return
 	}
-	q += " ORDER BY viewed_at DESC LIMIT ? OFFSET ?"
+	q := selectClause + fromWhere + jobListOrder(r, "jobs_skipped.viewed_at", "("+scoreExpr+")", "jobs_skipped.id") + " LIMIT ? OFFSET ?"
 	args = append(args, limit, offset)
 
 	rows, err := h.svc.DB.QueryContext(r.Context(), q, args...)
@@ -621,18 +625,30 @@ func (h *JobHandlers) TopMatches(w http.ResponseWriter, r *http.Request) {
 	}
 	filter := `suitability_score >= ? AND ` + sqlVerifiedManualListing
 
-	q := `SELECT jobs_pending_review.job_id,company,role,COALESCE(location,''),platform,COALESCE(link,''),
+	selectClause := `SELECT jobs_pending_review.job_id,company,role,COALESCE(location,''),platform,COALESCE(link,''),
 	             COALESCE(resume_path,''),COALESCE(cover_letter_path,''),
 	             suitability_score,COALESCE(suitability_reasoning,''),COALESCE(due_date,''),COALESCE(posted_date,''),
 	             easy_apply,COALESCE(halal_verdict,''),created_at,COALESCE(document_refs_json,''),COALESCE(role_ref.role_id,''),COALESCE(role_ref.role_title,'')
-	      FROM jobs_pending_review
+	      `
+	fromWhere := `FROM jobs_pending_review
 	      LEFT JOIN application_target_roles role_ref ON role_ref.user_id = jobs_pending_review.user_id AND role_ref.job_id = jobs_pending_review.job_id
 	      WHERE jobs_pending_review.user_id = ? AND (` + filter + `) AND easy_apply = 0
-	      AND NOT EXISTS (SELECT 1 FROM jobs_skipped s WHERE s.user_id=jobs_pending_review.user_id AND s.id=jobs_pending_review.job_id)
-	      ORDER BY suitability_score DESC, created_at DESC
-	      LIMIT ? OFFSET ?`
+	      AND NOT EXISTS (SELECT 1 FROM jobs_skipped s WHERE s.user_id=jobs_pending_review.user_id AND s.id=jobs_pending_review.job_id)`
+	args := []any{userID, threshold}
+	filters, filterArgs := jobListFilters(r, "jobs_pending_review", "jobs_pending_review.created_at", "jobs_pending_review.suitability_score")
+	fromWhere += filters
+	args = append(args, filterArgs...)
+	if !h.writeJobListTotal(w, r, fromWhere, args) {
+		return
+	}
+	order := jobListOrder(r, "jobs_pending_review.created_at", "jobs_pending_review.suitability_score", "jobs_pending_review.job_id")
+	if r.URL.Query().Get("sort") == "" {
+		order = " ORDER BY jobs_pending_review.suitability_score DESC, jobs_pending_review.created_at DESC, jobs_pending_review.job_id DESC"
+	}
+	q := selectClause + fromWhere + order + " LIMIT ? OFFSET ?"
+	args = append(args, limit, offset)
 
-	rows, err := h.svc.DB.QueryContext(r.Context(), q, userID, threshold, limit, offset)
+	rows, err := h.svc.DB.QueryContext(r.Context(), q, args...)
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"message": err.Error()})
 		return
