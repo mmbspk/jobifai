@@ -535,6 +535,12 @@ contract is in `docs/design/pending-application-input.md`.
   related question cards. If the Automation Bot is already running, it reads
   this queue on its next run. Retry does not reopen the released tab or submit
   an application immediately.
+- **Confirmed completion:** a submitted or already-applied outcome closes
+  retry cards for the same user and verified platform listing, even if a new
+  attempt generated a different internal job ID. Manual Mark Applied does the
+  same. A shared question remains open for other listings. Applied history is
+  reconciled on startup to repair older cards. An uncertain submission keeps
+  its hold and must be resolved before another attempt.
 - **Ceiling:** at most 3 live waiting applications per user (`max_waiting`,
   1 to 5), further bounded by browser workers (`bot.BrowserWorkersPerUser`:
   one bot run and one AI Apply). At the ceiling, new applications are not

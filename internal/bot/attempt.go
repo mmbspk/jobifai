@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/rs/zerolog/log"
+	"github.com/user/jobifai/internal/applicationinput"
 	"github.com/user/jobifai/internal/domain"
 	"github.com/user/jobifai/internal/recovery"
 )
@@ -273,6 +274,7 @@ func finishAttempt(db *sql.DB, ac *AttemptContext, outcome AttemptOutcome, stage
 				log.Warn().Err(markErr).Str("attempt_id", ac.AttemptID).Msg("attempt: could not mark answer deferral")
 			}
 		}
+		reconcileSubmittedInput(db, ac, outcome)
 		return
 	}
 	log.Warn().Str("attempt_id", ac.AttemptID).Str("outcome", string(outcome)).
@@ -290,5 +292,18 @@ func finishAttempt(db *sql.DB, ac *AttemptContext, outcome AttemptOutcome, stage
 	)
 	if err != nil {
 		log.Warn().Err(err).Str("attempt_id", ac.AttemptID).Msg("attempt: fallback INSERT also failed — outcome not persisted")
+	} else {
+		reconcileSubmittedInput(db, ac, outcome)
+	}
+}
+
+func reconcileSubmittedInput(db *sql.DB, ac *AttemptContext, outcome AttemptOutcome) {
+	if outcome != OutcomeSubmittedConfirmed && outcome != OutcomeAlreadyApplied {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if _, err := (&applicationinput.Store{DB: db}).ReconcileSubmitted(ctx, ac.UserID, ac.Platform, ac.URL); err != nil {
+		log.Warn().Err(err).Str("attempt_id", ac.AttemptID).Msg("attempt: could not reconcile submitted application input")
 	}
 }

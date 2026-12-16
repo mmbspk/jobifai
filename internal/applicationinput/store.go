@@ -16,6 +16,7 @@ import (
 	"github.com/google/uuid"
 	appdb "github.com/user/jobifai/internal/db"
 	"github.com/user/jobifai/internal/domain"
+	"github.com/user/jobifai/internal/jobpage"
 )
 
 var (
@@ -27,12 +28,13 @@ var (
 
 // Link states for one application blocked by a request.
 const (
-	linkWaiting  = "waiting"  // live: this application's tab is held
-	linkDeferred = "deferred" // released, still unanswered
-	linkAnswered = "answered" // released, answer saved, ready for retry
-	linkResumed  = "resumed"  // the held application continued with the answer
-	linkSkipped  = "skipped"
-	linkRetried  = "retried"
+	linkWaiting   = "waiting"  // live: this application's tab is held
+	linkDeferred  = "deferred" // released, still unanswered
+	linkAnswered  = "answered" // released, answer saved, ready for retry
+	linkResumed   = "resumed"  // the held application continued with the answer
+	linkSkipped   = "skipped"
+	linkRetried   = "retried"
+	linkSubmitted = "submitted" // the listing reached a confirmed terminal outcome
 )
 
 // Item is one required question an application is blocked by.
@@ -255,6 +257,122 @@ func (s *Store) Resumed(ctx context.Context, userID, jobID string, ids []string)
 	})
 }
 
+// listingKey identifies a platform listing across separately generated job IDs.
+// Only verified listing URLs participate; titles, employers and raw URL text
+// are not reliable identities for submission reconciliation.
+func listingKey(platform, link string) string {
+	target, _, err := jobpage.NormalizeTarget(jobpage.Target{Platform: platform, URL: link})
+	if err != nil {
+		return ""
+	}
+	return target.Platform + ":" + target.JobID
+}
+
+type submittedListing struct {
+	userID string
+	key    string
+}
+
+type submittedRequest struct {
+	userID    string
+	requestID string
+}
+
+// reconcileSubmittedTx closes actionable links for confirmed listings. A
+// shared question remains open while another listing still needs it.
+func (s *Store) reconcileSubmittedTx(ctx context.Context, tx *sql.Tx, listings map[submittedListing]bool) (int, error) {
+	if len(listings) == 0 {
+		return 0, nil
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT j.request_id,j.user_id,j.job_id,j.platform,j.link FROM application_input_jobs j JOIN application_input_requests q ON q.id=j.request_id AND q.user_id=j.user_id WHERE q.closed_at IS NULL AND j.state IN ('waiting','deferred','answered')`)
+	if err != nil {
+		return 0, err
+	}
+	type linkRef struct{ requestID, userID, jobID string }
+	var matches []linkRef
+	for rows.Next() {
+		var ref linkRef
+		var platform, link string
+		if err := rows.Scan(&ref.requestID, &ref.userID, &ref.jobID, &platform, &link); err != nil {
+			_ = rows.Close()
+			return 0, err
+		}
+		if key := listingKey(platform, link); key != "" && listings[submittedListing{ref.userID, key}] {
+			matches = append(matches, ref)
+		}
+	}
+	err = rows.Err()
+	_ = rows.Close()
+	if err != nil {
+		return 0, err
+	}
+	now := stamp(s.now())
+	affected := map[submittedRequest]bool{}
+	for _, ref := range matches {
+		if _, err := tx.ExecContext(ctx, `UPDATE application_input_jobs SET state=?,live=0,deadline=NULL,updated_at=? WHERE request_id=? AND user_id=? AND job_id=? AND state IN ('waiting','deferred','answered')`, linkSubmitted, now, ref.requestID, ref.userID, ref.jobID); err != nil {
+			return 0, err
+		}
+		affected[submittedRequest{ref.userID, ref.requestID}] = true
+	}
+	for ref := range affected {
+		if _, err := tx.ExecContext(ctx, `UPDATE application_input_requests SET closed_at=?,revision=revision+1,updated_at=? WHERE id=? AND user_id=? AND closed_at IS NULL AND NOT EXISTS (SELECT 1 FROM application_input_jobs j WHERE j.request_id=application_input_requests.id AND j.user_id=application_input_requests.user_id AND j.state IN ('waiting','deferred','answered'))`, now, now, ref.requestID, ref.userID); err != nil {
+			return 0, err
+		}
+		if err := refreshState(ctx, tx, ref.userID, ref.requestID, now); err != nil {
+			return 0, err
+		}
+	}
+	return len(matches), nil
+}
+
+// ReconcileSubmitted removes retry offers after a confirmed submission or
+// already-applied outcome, including cards from an earlier internal job ID.
+func (s *Store) ReconcileSubmitted(ctx context.Context, userID, platform, link string) (int, error) {
+	key := listingKey(platform, link)
+	if userID == "" || key == "" {
+		return 0, nil
+	}
+	var n int
+	err := s.tx(ctx, func(tx *sql.Tx) error {
+		var err error
+		n, err = s.reconcileSubmittedTx(ctx, tx, map[submittedListing]bool{{userID, key}: true})
+		return err
+	})
+	return n, err
+}
+
+// ReconcileRecordedSubmissions repairs cards left open by older server builds.
+// It runs after live holds are released during startup.
+func (s *Store) ReconcileRecordedSubmissions(ctx context.Context) (int, error) {
+	var n int
+	err := s.tx(ctx, func(tx *sql.Tx) error {
+		rows, err := tx.QueryContext(ctx, `SELECT user_id,platform,link FROM jobs_applied
+		 UNION ALL SELECT user_id,platform,url FROM apply_attempts WHERE outcome IN ('submitted_confirmed','already_applied')`)
+		if err != nil {
+			return err
+		}
+		listings := map[submittedListing]bool{}
+		for rows.Next() {
+			var userID, platform, link string
+			if err := rows.Scan(&userID, &platform, &link); err != nil {
+				_ = rows.Close()
+				return err
+			}
+			if key := listingKey(platform, link); key != "" {
+				listings[submittedListing{userID, key}] = true
+			}
+		}
+		err = rows.Err()
+		_ = rows.Close()
+		if err != nil {
+			return err
+		}
+		n, err = s.reconcileSubmittedTx(ctx, tx, listings)
+		return err
+	})
+	return n, err
+}
+
 // ReleaseAllLive turns every live hold into a deferral. The server calls it
 // at startup: no browser tab survives a restart.
 func (s *Store) ReleaseAllLive(ctx context.Context) (int64, error) {
@@ -331,7 +449,7 @@ type queryer interface {
 
 func (s *Store) attachJobs(ctx context.Context, q queryer, userID string, items []domain.ApplicationInputRequest) error {
 	for i := range items {
-		rows, err := q.QueryContext(ctx, `SELECT job_id,title,employer,link,source FROM application_input_jobs WHERE request_id=? AND user_id=? AND state NOT IN ('resumed','retried') ORDER BY created_at,job_id LIMIT 50`, items[i].ID, userID)
+		rows, err := q.QueryContext(ctx, `SELECT job_id,title,employer,link,source FROM application_input_jobs WHERE request_id=? AND user_id=? AND state NOT IN ('resumed','retried','submitted') ORDER BY created_at,job_id LIMIT 50`, items[i].ID, userID)
 		if err != nil {
 			return err
 		}

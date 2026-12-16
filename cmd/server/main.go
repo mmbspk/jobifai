@@ -215,6 +215,11 @@ func main() {
 	} else if n > 0 {
 		log.Info().Int64("released", n).Msg("application input: live waits from the previous run are now deferred")
 	}
+	if n, err := inputStore.ReconcileRecordedSubmissions(shutdownCtx); err != nil {
+		log.Error().Err(err).Msg("application input: could not reconcile submitted applications")
+	} else if n > 0 {
+		log.Info().Int("closed_links", n).Msg("application input: reconciled submitted applications")
+	}
 	inputCoord := applicationinput.NewCoordinator(inputStore, answerSvc, cfgStore)
 	inputCoord.Capacity = bot.BrowserWorkersPerUser
 	botMgr.SetApplicationInput(inputCoord)
