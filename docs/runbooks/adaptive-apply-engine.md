@@ -13,6 +13,11 @@ one dispatch path for batch, approved queue and direct submissions. Discovery,
 scoring and the requirement to review a listing retain their existing contracts.
 Unsupported destinations continue to require manual application.
 
+LinkedIn listing titles may be truncated and include preserved trailing spaces.
+Title comparison normalizes that presentation without bypassing listing identity
+checks. Verified external listings are scored before routing: qualifying manual
+applications go to Top Matches; below-threshold listings remain skipped.
+
 The resolver reads the active application, resolves simple candidate fields
 locally, then looks up verified question mappings. It sends unresolved controls
 to the configured form-answer model in one batch. The model can select a supported

@@ -79,6 +79,7 @@ func TestLinkedInSemanticDescriptionRejectsAmbiguousForeignAndHiddenRegions(t *t
 			return strings.Replace(s, "<div><div><h2>About the job", "<section><h3><a href='https://www.linkedin.com/jobs/view/999/'>Another job</a></h3><div><h2>About the job", 1)
 		}},
 		{"wrong employer", func(s string) string { return strings.Replace(s, "Company, Acme.", "Company, Other.", 1) }},
+		{"wrong title", func(s string) string { return strings.Replace(s, "<p>Engineer</p>", "<p>Other role... \n</p>", 1) }},
 		{"two local headers", func(s string) string {
 			return strings.Replace(s, `<div id="JobDetails_AboutTheCompany_123">`, `<div><a aria-label='Company, Acme.'>Acme</a><p>Engineer</p><button>Easy Apply</button></div><div id="JobDetails_AboutTheCompany_123">`, 1)
 		}},
@@ -93,6 +94,29 @@ func TestLinkedInSemanticDescriptionRejectsAmbiguousForeignAndHiddenRegions(t *t
 			clicked, err := page.Eval("()=>window.unexpectedApply===true")
 			require.NoError(t, err)
 			require.False(t, clicked.Value.Bool())
+		})
+	}
+}
+
+func TestLinkedInSemanticDescriptionTruncatedTitleWhitespace(t *testing.T) {
+	for _, renderedTitle := range []string{"Senior Consultant... \n", "Senior Consultant\u2026 \t"} {
+		t.Run(renderedTitle, func(t *testing.T) {
+			html := strings.ReplaceAll(semanticLinkedInDescriptionFixture(""), "Engineer", renderedTitle)
+			html = strings.Replace(html, "<p>"+renderedTitle+"</p>", `<p style="white-space:pre-wrap">`+renderedTitle+"</p>", 1)
+			br := workerFixtureBrowser(t, func(string) string { return html })
+			url := "https://www.linkedin.com/jobs/view/123/"
+			page := navigateAndWait(t, br, url)
+			for _, job := range []linkedInJob{
+				{URL: url, Title: "Senior Consultant...", Company: "Acme"},
+				{URL: url},
+			} {
+				r, err := readLinkedInDescription(t.Context(), page, job)
+				require.NoError(t, err)
+				require.True(t, r.IdentityVerified)
+				require.Equal(t, "native", r.Kind)
+				require.Contains(t, r.Title, "Senior Consultant")
+				require.Contains(t, r.Description, "Current employer responsibilities")
+			}
 		})
 	}
 }

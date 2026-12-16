@@ -163,6 +163,44 @@ func TestProcessJob_CapturedSDUIExternal_IsScored(t *testing.T) {
 	require.Zero(t, count)
 }
 
+func TestProcessJob_TruncatedExternalTitleIsScoredAndRouted(t *testing.T) {
+	for _, score := range []int{8, 6} {
+		t.Run(fmt.Sprint(score), func(t *testing.T) {
+			html := strings.ReplaceAll(semanticLinkedInDescriptionFixture(""), "Engineer", "Senior Consultant... \n")
+			html = strings.Replace(html, "<p>Senior Consultant... \n</p>", "<p style=\"white-space:pre-wrap\">Senior Consultant... \n</p>", 1)
+			html = strings.Replace(html, `<button aria-label="Easy Apply to this job" onclick="window.unexpectedApply=true">Easy Apply</button>`,
+				`<a href="https://employer.example/apply" aria-label="Apply on company website">Apply</a>`, 1)
+			br := workerFixtureBrowser(t, func(string) string { return html })
+			db := testDB(t)
+			scorer := &capturingScorer{score: score}
+			b := New(Config{DB: db, UserID: "u1", Platform: domain.PlatformLinkedIn, Scorer: scorer})
+			job := linkedInJob{ID: "123", URL: "https://www.linkedin.com/jobs/view/123/", Title: "Senior Consultant...", Company: "Acme"}
+			require.False(t, b.processJob(t.Context(), br, job))
+			require.Contains(t, scorer.gotDesc, "Current employer responsibilities")
+			var pending, skipped int
+			require.NoError(t, db.QueryRow(`SELECT COUNT(*) FROM jobs_pending_review WHERE user_id='u1' AND job_id='123'`).Scan(&pending))
+			require.NoError(t, db.QueryRow(`SELECT COUNT(*) FROM jobs_skipped WHERE user_id='u1' AND id='123'`).Scan(&skipped))
+			if score < 7 {
+				require.Zero(t, pending)
+				require.Equal(t, 1, skipped)
+				var reason string
+				require.NoError(t, db.QueryRow(`SELECT skip_reason FROM jobs_skipped WHERE user_id='u1' AND id='123'`).Scan(&reason))
+				require.Equal(t, "score 6 < 7", reason)
+				return
+			}
+			require.Equal(t, 1, pending)
+			require.Zero(t, skipped)
+			var savedScore int
+			var reasoning string
+			var easyApply bool
+			require.NoError(t, db.QueryRow(`SELECT suitability_score,suitability_reasoning,easy_apply FROM jobs_pending_review WHERE user_id='u1' AND job_id='123'`).Scan(&savedScore, &reasoning, &easyApply))
+			require.Equal(t, score, savedScore)
+			require.Equal(t, "Evaluated verified listing", reasoning)
+			require.False(t, easyApply)
+		})
+	}
+}
+
 func TestEvaluationRetry_CapturedExternalRechecksAndScores(t *testing.T) {
 	br := launchTestBrowser(t)
 	html, err := os.ReadFile(filepath.Join("testdata", "linkedin", "sdui-external.html"))

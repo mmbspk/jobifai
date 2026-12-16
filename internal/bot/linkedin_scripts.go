@@ -178,7 +178,7 @@ const jsLinkedInResolve = `(expectedID, click = false, expandDescription = false
        const marker=(el.id || '').match(/^JobDetails_[A-Za-z]+_(\d+)$/);
        return value.replace(/^urn:li:(?:fsd_)?jobPosting:/,'') || (urn&&urn[1]) || (marker&&marker[1]) || '';
      };
-     const norm=s=>(s||'').toLowerCase().replace(/(?:\.{3}|…)$/,'').replace(/\s+/g,' ').trim();
+     const norm=s=>(s||'').toLowerCase().replace(/\s+/g,' ').trim().replace(/(?:\.{3}|…)$/,'').trim();
      if(owner && owner!==document.body && owner!==document.documentElement && !excluded(owner) && visible(owner)) {
        const owned=[owner,...all(owner,'[id], [data-job-id], [data-job-detail-id], [data-entity-urn], a[href]')].filter(el=>!excluded(el));
        const conflict=owned.some(el=>{const id=explicitID(el);return (id && id!==expectedID) || (el.matches('a[href]') && jobLinkID(el) && jobLinkID(el)!==expectedID);});
@@ -300,7 +300,7 @@ const jsLinkedInResolve = `(expectedID, click = false, expandDescription = false
  headerCopy.querySelectorAll('aside, [class*="similar-job"], [class*="jobs-similar"], [id^="JobDetailsSimilarJobsSlot_"], .jobs-description, .jobs-description-content__text, [data-job-description], [id^="JobDetails_AboutTheJob_"]').forEach(el=>el.remove());
  headerCopy.querySelectorAll('[data-job-id], [data-job-detail-id]').forEach(el=>{const id=(el.getAttribute('data-job-id') || el.getAttribute('data-job-detail-id') || '').replace(/^urn:li:(?:fsd_)?jobPosting:/,'');if(id && id!==expectedID) el.remove();});
  out.header_text=(headerCopy.textContent || '').replace(/\s+/g,' ').trim().slice(0,4000);
- const normalized=s=>(s||'').toLowerCase().replace(/(?:\.{3}|…)$/,'').replace(/\s+/g,' ').trim();
+ const normalized=s=>(s||'').toLowerCase().replace(/\s+/g,' ').trim().replace(/(?:\.{3}|…)$/,'').trim();
  const companyName=s=>normalized(s).replace(/\b(pty|ltd|limited|inc|llc)\b\.?/g,'').replace(/\s+/g,' ').trim();
  const companyNames=[...new Set(all(root,'[aria-label^="Company,"], .job-details-jobs-unified-top-card__company-name, .jobs-unified-top-card__company-name, [data-testid="job-detail-company-name"]').filter(el=>headerElement(el)&&visible(el)&&belongs(el)).map(el=>{
    const label=el.getAttribute('aria-label')||'';
