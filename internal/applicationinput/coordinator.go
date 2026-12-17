@@ -459,18 +459,24 @@ func (c *Coordinator) Answer(ctx context.Context, userID, id string, body Answer
 		if body.Reuse.Scope == "equivalent" {
 			return current, fmt.Errorf("%w: a permission applies to this employer or this question only", ErrInvalidInput)
 		}
+		m := body.Reuse.Meaning
+		decision := map[string]string{"Yes": "allow", "No": "decline"}[body.Answer]
+		if current.VerificationMethod == "" || len(m.Methods) != 1 || m.Methods[0] != current.VerificationMethod || decision == "" || decision != m.Decision {
+			return current, fmt.Errorf("%w: this decision cannot be remembered for that verification method", ErrInvalidInput)
+		}
 	}
 	if c.Answers == nil {
 		return current, errors.New("application answers unavailable")
 	}
 	var reviewRevision int64
-	if err := c.Store.DB.QueryRowContext(ctx, `SELECT revision FROM application_answer_reviews WHERE id=? AND user_id=?`, current.ReviewID, userID).Scan(&reviewRevision); err != nil {
+	if err := c.Store.DB.QueryRowContext(ctx, `SELECT review_revision FROM application_input_requests WHERE id=? AND user_id=?`, id, userID).Scan(&reviewRevision); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return current, domain.ErrNotFound
 		}
 		return current, err
 	}
-	_, err = c.Answers.ConfirmWithin(ctx, userID, current.ReviewID, domain.ApplicationAnswerConfirmation{Answer: body.Answer, Revision: reviewRevision, Reuse: body.Reuse}, func(tx *sql.Tx) error {
+	confirmation := domain.ApplicationAnswerConfirmation{Answer: body.Answer, Revision: reviewRevision, Reuse: body.Reuse, AnswerOnly: body.Reuse == nil}
+	_, err = c.Answers.ConfirmWithin(ctx, userID, current.ReviewID, confirmation, func(tx *sql.Tx) error {
 		return c.Store.markAnswered(ctx, tx, userID, id, body.Revision)
 	})
 	if err != nil {

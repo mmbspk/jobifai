@@ -155,6 +155,8 @@ type ApplicationAnswerReviewPage struct {
 }
 
 type ApplicationAnswerConfirmation struct {
+	// Server-only signal from the input coordinator. Job IDs come from the owned request.
+	AnswerOnly      bool                       `json:"-"`
 	Reuse           *AnswerMeaningConfirmation `json:"reuse,omitempty"`
 	Answer          string                     `json:"answer"`
 	Revision        int64                      `json:"revision"`

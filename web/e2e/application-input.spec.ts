@@ -7,7 +7,7 @@ async function stub(page: Page) {
     answers: [] as unknown[],
   }
   const request = () => ({
-    id: 'req-1', review_id: 'rev-1', kind: 'permission', state: 'waiting', question: 'Do you consent to a reference check?', reason: 'This employer asks for your permission.',
+    id: 'req-1', review_id: 'rev-1', kind: 'permission', verification_method: 'reference_check', state: 'waiting', question: 'Do you consent to a reference check?', reason: 'This employer asks for your permission.',
     field: { version: 1, type: 'radio', options: ['Yes', 'No'] }, jobs: [{ job_id: 'j1', title: 'Store Manager', employer: 'Acme Foods', link: 'https://jobs.example.com/1', source: 'bot' }],
     live: true, deadline: new Date(Date.now() + 170_000).toISOString(), seconds_left: 170, revision: 3, created_at: '', updated_at: '',
   })
@@ -36,12 +36,13 @@ test('desktop: answer a waiting question from the header without leaving the pag
   await header.click()
   const panel = page.getByRole('dialog', { name: 'Questions for your applications' })
   await expect(panel.getByText('Permission needed')).toBeVisible()
-  await expect(panel.getByText(/only for the same kind of question from Acme Foods/)).toBeVisible()
+  await expect(panel.getByText(/only for this question in this application/)).toBeVisible()
   await panel.getByRole('radio', { name: 'Yes' }).check()
   await panel.getByRole('button', { name: 'Close questions' }).click()
   await expect(header).toBeFocused()
   await header.click()
   await expect(panel.getByRole('radio', { name: 'Yes' })).toBeChecked()
+  await panel.getByRole('checkbox', { name: /Remember this decision for Acme Foods/ }).check()
   await panel.getByRole('button', { name: 'Answer and continue' }).click()
   await expect(panel.getByText('Answer saved. The application is continuing.')).toBeVisible()
   expect(state.answers).toEqual([expect.objectContaining({ answer: 'Yes', revision: 3, reuse: expect.objectContaining({ scope: 'employer', meaning: expect.objectContaining({ kind: 'verification_consent', decision: 'allow', methods: ['reference_check'] }) }) })])

@@ -138,7 +138,8 @@ func (s *Store) link(ctx context.Context, tx *sql.Tx, userID string, item Item, 
 		return "", err
 	}
 	var id, oldField string
-	err := tx.QueryRowContext(ctx, `SELECT id,field_json FROM application_input_requests WHERE user_id=? AND review_id=? AND closed_at IS NULL AND state IN ('waiting','deferred')`, userID, item.ReviewID).Scan(&id, &oldField)
+	var alreadyLinked bool
+	err := tx.QueryRowContext(ctx, `SELECT id,field_json,EXISTS(SELECT 1 FROM application_input_jobs j WHERE j.request_id=q.id AND j.user_id=q.user_id AND j.job_id=?) FROM application_input_requests q WHERE user_id=? AND review_id=? AND closed_at IS NULL AND state IN ('waiting','deferred')`, job.JobID, userID, item.ReviewID).Scan(&id, &oldField, &alreadyLinked)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		id = uuid.NewString()
@@ -153,7 +154,8 @@ func (s *Store) link(ctx context.Context, tx *sql.Tx, userID string, item Item, 
 		// The current control's choices replace the saved ones. A changed
 		// control is a new question for anyone holding the old revision.
 		bump := 0
-		if oldField != fieldJSON {
+		// A new linked job changes the set the candidate is answering for.
+		if !alreadyLinked || oldField != fieldJSON {
 			bump = 1
 		}
 		if _, err := tx.ExecContext(ctx, `UPDATE application_input_requests SET question=?,reason=?,field_json=?,review_revision=?,profile_revision=?,revision=revision+?,updated_at=? WHERE id=? AND user_id=?`,
@@ -403,6 +405,34 @@ const requestColumns = `q.id,q.review_id,q.kind,` + effectiveState + `,q.questio
 // maxEvidence bounds the saved-information quotes shown with a question.
 const maxEvidence = 5
 
+// Offer employer reuse only for an unqualified affirmative question with
+// two literal choices. Other wording (including negation) remains answerable.
+func verificationShortcut(r domain.ApplicationInputRequest) string {
+	f := r.Field
+	if r.Kind != domain.ApplicationInputPermission || f == nil || f.Truncated || f.HelpText != "" || f.Group != "" || (f.Type != "radio" && f.Type != "select") {
+		return ""
+	}
+	if len(f.Options) != 2 || !(f.Options[0] == "Yes" && f.Options[1] == "No" || f.Options[0] == "No" && f.Options[1] == "Yes") {
+		return ""
+	}
+	question := strings.TrimSuffix(strings.ToLower(strings.TrimSpace(r.Question)), "?")
+	for _, prefix := range []string{"do you consent to ", "do you agree to ", "do you authorize ", "do you authorise "} {
+		if method, ok := strings.CutPrefix(question, prefix); ok {
+			switch method {
+			case "a reference check", "reference checks":
+				return "reference_check"
+			case "a background check", "background checks", "background screening":
+				return "background_check"
+			case "biometric verification", "facial verification":
+				return "facial_biometrics"
+			case "a government-issued id check", "government-issued id verification":
+				return "identity_document"
+			}
+		}
+	}
+	return ""
+}
+
 func scanRequest(row interface{ Scan(...any) error }) (domain.ApplicationInputRequest, error) {
 	var r domain.ApplicationInputRequest
 	var kind, state, field, evidence string
@@ -420,6 +450,7 @@ func scanRequest(row interface{ Scan(...any) error }) (domain.ApplicationInputRe
 			r.Field = &f
 		}
 	}
+	r.VerificationMethod = verificationShortcut(r)
 	var quotes []string
 	if json.Unmarshal([]byte(evidence), &quotes) == nil {
 		for _, quote := range quotes {

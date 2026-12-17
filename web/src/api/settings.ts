@@ -92,8 +92,8 @@ export interface ConfirmedApplicationAnswer {
   id: string
   revision: number
   status: 'active' | 'revoked'
-  meaning: AnswerMeaning
-  scope: { level: AnswerMeaningConfirmation['scope']; employer?: string; country?: string; job_id?: string }
+  meaning: AnswerMeaning | { kind: 'answer_only'; statement: '' }
+  scope: { level: AnswerMeaningConfirmation['scope']; exact_jobs?: string[]; employer?: string; country?: string; job_id?: string }
   original: { question: string; answer: string }
 }
 

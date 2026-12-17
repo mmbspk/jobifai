@@ -24,34 +24,13 @@ export function sharedEmployer(item: ApplicationInputRequest) {
   return names.size === 1 ? [...names][0] : undefined
 }
 
-// Decision implied by the chosen original option, when it says so plainly.
-export function permissionDecision(answer: string): 'allow' | 'decline' | undefined {
-  if (/\b(no|not|decline|refuse|don'?t|cannot|withhold)\b/i.test(answer)) return 'decline'
-  if (/\b(yes|consent|agree|allow|authori[sz]e|accept)\b/i.test(answer)) return 'allow'
-  return undefined
-}
-
-const METHOD_PATTERNS: [string, RegExp][] = [
-  ['identity_document', /\bidentity\b|\bID\b|passport|government[- ]issued|identification/],
-  ['facial_biometrics', /facial|\bface\b|biometric/i],
-  ['background_check', /background (check|screening)|criminal|police (check|clearance)|record check/i],
-  ['reference_check', /\breferences?\b/i],
-]
-
-// Verification methods named in the question or chosen option. Unnamed methods are never assumed.
-export function permissionMethods(question: string, answer: string): string[] {
-  const text = question + '\n' + answer
-  return METHOD_PATTERNS.filter(([, re]) => re.test(text)).map(([key]) => key)
-}
-
-export function defaultReuse(item: ApplicationInputRequest, answer: string): AnswerMeaningConfirmation {
-  const draft = answerMeaningDraft(item.question, answer)
-  if (item.kind !== 'permission') return draft
-  // Permissions stay with the employer that asked. Broader reuse is always the user's choice.
-  const methods = permissionMethods(item.question, answer)
+// Only offer employer reuse for a server-recognized, positive Yes/No question.
+export function verificationReuse(item: ApplicationInputRequest, answer: string): AnswerMeaningConfirmation | undefined {
+  const method = item.verification_method
+  if (item.kind !== 'permission' || !method || !sharedEmployer(item) || (answer !== 'Yes' && answer !== 'No')) return
   return {
-    scope: sharedEmployer(item) ? 'employer' : 'question',
-    meaning: { ...draft.meaning, kind: 'verification_consent', decision: answer ? permissionDecision(answer) : undefined, ...(methods.length && { methods }) },
+    scope: 'employer',
+    meaning: { ...answerMeaningDraft(item.question, answer).meaning, kind: 'verification_consent', decision: answer === 'Yes' ? 'allow' : 'decline', methods: [method] },
   }
 }
 

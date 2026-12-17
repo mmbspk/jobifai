@@ -30,7 +30,7 @@ const deferred: ApplicationInputRequest = {
   field: { version: 1, type: 'text' }, jobs: [job('Northside Library', 'job-2'), job('Northside Library', 'job-3')], live: false, revision: 7, created_at: '', updated_at: '',
 }
 const permission: ApplicationInputRequest = {
-  id: 'req-perm', review_id: 'rev-3', kind: 'permission', state: 'waiting', question: 'Do you consent to a reference check?', reason: 'This employer asks for your permission.',
+  id: 'req-perm', review_id: 'rev-3', kind: 'permission', verification_method: 'reference_check', state: 'waiting', question: 'Do you consent to a reference check?', reason: 'This employer asks for your permission.',
   field: { version: 1, type: 'radio', options: ['Yes', 'No'] }, jobs: [job('Acme Foods', 'job-4')], live: true, revision: 1, created_at: '', updated_at: '',
 }
 
@@ -228,7 +228,7 @@ describe('actions', () => {
     const spy = vi.spyOn(qc, 'invalidateQueries')
     await user.selectOptions(await screen.findByRole('combobox', { name: 'Your answer' }), 'One month')
     await user.click(screen.getByRole('button', { name: 'Answer and continue' }))
-    await waitFor(() => expect(api.answer).toHaveBeenCalledWith('req-wait', { answer: 'One month', revision: 4, reuse: { scope: 'question', meaning: { kind: 'fact', statement: 'Question: What is your notice period?\nConfirmed answer: One month' } } }))
+    await waitFor(() => expect(api.answer).toHaveBeenCalledWith('req-wait', { answer: 'One month', revision: 4 }))
     expect(await screen.findByText('Answer saved. The application is continuing.')).toBeInTheDocument()
     const keys = spy.mock.calls.map(c => JSON.stringify(c[0]?.queryKey))
     expect(keys).toEqual(expect.arrayContaining(['["application-input-summary"]', '["application-input-requests"]', '["application-answer-reviews"]']))
@@ -336,72 +336,51 @@ describe('actions', () => {
   })
 })
 
-describe('reuse scope', () => {
-  it('defaults permissions to this employer and never offers blanket reuse', async () => {
+describe('application-only decisions', () => {
+  it.each([
+    'Do you agree to our privacy policy?',
+    'I certify that these answers are accurate.',
+    'Do you agree to pre-employment verification?',
+    'Do you decline a reference check?',
+    'Can you work weekends?',
+  ])('accepts %s without asking for verification details', async question => {
+    const user = userEvent.setup()
+    items = [{ ...permission, verification_method: undefined, question }]
+    api.answer.mockResolvedValue({ ...items[0], state: 'answered', revision: 2 })
+    act(() => applicationInputStore.open())
+    mount(<ApplicationInputPanel />)
+    await user.click(await screen.findByRole('radio', { name: 'Yes' }))
+    expect(screen.queryByRole('checkbox')).not.toBeInTheDocument()
+    expect(screen.queryByLabelText('Information type')).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Answer and continue' }))
+    await waitFor(() => expect(api.answer).toHaveBeenCalledWith('req-perm', { answer: 'Yes', revision: 1 }))
+  })
+
+  it.each(['Yes', 'No'])('keeps reference check %s application-only by default', async answer => {
     const user = userEvent.setup()
     items = [permission]
     api.answer.mockResolvedValue({ ...permission, state: 'answered', revision: 2 })
     act(() => applicationInputStore.open())
     mount(<ApplicationInputPanel />)
-    expect(await screen.findByText('Permission needed')).toBeInTheDocument()
-    expect(screen.getByText(/only for the same kind of question from Acme Foods\. Other employers will still ask you\./)).toBeInTheDocument()
-    await user.click(screen.getByRole('button', { name: 'Change where to reuse it' }))
-    expect(screen.getByLabelText('Where to reuse it')).toHaveValue('employer')
-    expect(screen.getByRole('option', { name: 'Equivalent questions across applications' })).toBeDisabled()
-    await user.click(screen.getByRole('radio', { name: 'Yes' }))
+    await user.click(await screen.findByRole('radio', { name: answer }))
+    expect(screen.getByRole('checkbox')).not.toBeChecked()
     await user.click(screen.getByRole('button', { name: 'Answer and continue' }))
-    await waitFor(() => expect(api.answer).toHaveBeenCalledWith('req-perm', expect.objectContaining({ answer: 'Yes', revision: 1, reuse: expect.objectContaining({ scope: 'employer' }) })))
+    await waitFor(() => expect(api.answer).toHaveBeenCalledWith('req-perm', { answer, revision: 1 }))
   })
-})
 
-describe('permission meaning', () => {
-  it('saves permissions as verification consent prefilled from the chosen option', async () => {
+  it('requires fresh employer opt-in when the decision changes', async () => {
     const user = userEvent.setup()
     items = [permission]
     api.answer.mockResolvedValue({ ...permission, state: 'answered', revision: 2 })
     act(() => applicationInputStore.open())
     mount(<ApplicationInputPanel />)
     await user.click(await screen.findByRole('radio', { name: 'Yes' }))
-    expect(screen.getByText('You allow reference checks.')).toBeInTheDocument()
+    await user.click(screen.getByRole('checkbox', { name: /Remember this decision for Acme Foods/ }))
     await user.click(screen.getByRole('radio', { name: 'No' }))
-    expect(screen.getByText('You decline reference checks.')).toBeInTheDocument()
-    await user.click(screen.getByRole('button', { name: 'Change where to reuse it' }))
-    expect(screen.getByLabelText('Information type')).toHaveValue('verification_consent')
-    expect(screen.getByLabelText('Your verification decision')).toHaveValue('decline')
-    expect(screen.getByRole('checkbox', { name: 'Reference checks' })).toBeChecked()
-    expect(screen.getByRole('checkbox', { name: 'Background checks' })).not.toBeChecked()
+    expect(screen.getByRole('checkbox')).not.toBeChecked()
+    await user.click(screen.getByRole('checkbox', { name: /You decline reference checks/ }))
     await user.click(screen.getByRole('button', { name: 'Answer and continue' }))
     await waitFor(() => expect(api.answer).toHaveBeenCalledWith('req-perm', expect.objectContaining({ answer: 'No', reuse: expect.objectContaining({ scope: 'employer', meaning: expect.objectContaining({ kind: 'verification_consent', decision: 'decline', methods: ['reference_check'] }) }) })))
-  })
-
-  it('blocks saving a permission as a plain fact', async () => {
-    const user = userEvent.setup()
-    items = [permission]
-    act(() => applicationInputStore.open())
-    mount(<ApplicationInputPanel />)
-    await user.click(await screen.findByRole('radio', { name: 'Yes' }))
-    await user.click(screen.getByRole('button', { name: 'Change where to reuse it' }))
-    await user.selectOptions(screen.getByLabelText('Information type'), 'fact')
-    expect(screen.getByText('Save this as a permission, not as a fact or preference.')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Answer and continue' })).toBeDisabled()
-    await user.selectOptions(screen.getByLabelText('Information type'), 'verification_consent')
-    await user.selectOptions(screen.getByLabelText('Your verification decision'), 'allow')
-    await user.click(screen.getByRole('checkbox', { name: 'Reference checks' }))
-    expect(screen.getByRole('button', { name: 'Answer and continue' })).toBeEnabled()
-    expect(api.answer).not.toHaveBeenCalled()
-  })
-
-  it('asks for methods when the question does not name them', async () => {
-    const user = userEvent.setup()
-    items = [{ ...permission, question: 'Do you agree to pre-employment verification?' }]
-    act(() => applicationInputStore.open())
-    mount(<ApplicationInputPanel />)
-    await user.click(await screen.findByRole('radio', { name: 'Yes' }))
-    expect(screen.getByText('Choose which methods this permission covers.')).toBeInTheDocument()
-    expect(screen.getByLabelText('Your verification decision')).toHaveValue('allow')
-    expect(screen.getByRole('button', { name: 'Answer and continue' })).toBeDisabled()
-    await user.click(screen.getByRole('checkbox', { name: 'Background checks' }))
-    expect(screen.getByRole('button', { name: 'Answer and continue' })).toBeEnabled()
   })
 })
 

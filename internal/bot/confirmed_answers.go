@@ -20,6 +20,11 @@ func marshalGroundedProfile(p *domain.ResumeProfile) ([]byte, error) {
 	}
 	confirmed := append([]domain.ConfirmedApplicationAnswer(nil), p.ConfirmedAnswers...)
 	for i := range confirmed {
+		if len(confirmed[i].Scope.ExactJobs) > 0 {
+			// Preserve evidence indices without exposing literal decisions to the model.
+			confirmed[i] = domain.ConfirmedApplicationAnswer{}
+			continue
+		}
 		o := &confirmed[i].Original
 		o.FieldSignature = ""
 		if o.Field != nil {

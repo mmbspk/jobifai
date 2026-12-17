@@ -65,7 +65,7 @@ func scopeFor(level string, o domain.ConfirmedAnswerOriginal) domain.AnswerReuse
 	return scope
 }
 
-func (s *Service) confirmMeaningTx(ctx context.Context, tx *sql.Tx, userID, reviewID, answer string, field *domain.ApplicationAnswerField, reuse *domain.AnswerMeaningConfirmation) error {
+func (s *Service) confirmMeaningTx(ctx context.Context, tx *sql.Tx, userID, reviewID, answer string, field *domain.ApplicationAnswerField, reuse *domain.AnswerMeaningConfirmation, exactJobs []string) error {
 	var o domain.ConfirmedAnswerOriginal
 	o.Answer, o.Field = answer, field
 	err := tx.QueryRowContext(ctx, `SELECT r.question,r.country,r.employer,r.platform,r.context_key,e.job_id,e.field_signature FROM application_answer_reviews r JOIN application_answer_encounters e ON e.seq=(SELECT MAX(seq) FROM application_answer_encounters WHERE review_id=r.id AND user_id=r.user_id) WHERE r.id=? AND r.user_id=?`, reviewID, userID).Scan(&o.Question, &o.Country, &o.Employer, &o.Platform, &o.ContextKey, &o.JobID, &o.FieldSignature)
@@ -84,6 +84,16 @@ func (s *Service) confirmMeaningTx(ctx context.Context, tx *sql.Tx, userID, revi
 	if err := validateMeaning(m, level, o); err != nil {
 		return err
 	}
+	binding := scopeFor(level, o)
+	if len(exactJobs) > 0 {
+		if reuse != nil {
+			return invalidInput("an application-only answer cannot also be reusable")
+		}
+		// No semantic statement. Only the exact original control can consume it.
+		m = domain.AnswerMeaning{Kind: "answer_only"}
+		binding.JobID = exactJobs[0]
+		binding.ExactJobs = exactJobs
+	}
 	original, err := json.Marshal(o)
 	if err != nil {
 		return err
@@ -92,7 +102,7 @@ func (s *Service) confirmMeaningTx(ctx context.Context, tx *sql.Tx, userID, revi
 	if err != nil {
 		return err
 	}
-	scope, err := json.Marshal(scopeFor(level, o))
+	scope, err := json.Marshal(binding)
 	if err != nil {
 		return err
 	}
@@ -189,7 +199,7 @@ func (s *Service) AdoptLegacyMeaning(ctx context.Context, userID, reviewID strin
 		if err != nil {
 			return err
 		}
-		if err := s.confirmMeaningTx(ctx, tx, userID, reviewID, answer, field, &reuse); err != nil {
+		if err := s.confirmMeaningTx(ctx, tx, userID, reviewID, answer, field, &reuse, nil); err != nil {
 			return err
 		}
 		p, _, err := s.readFacts(ctx, tx, userID)
@@ -227,6 +237,9 @@ func (s *Service) UpdateConfirmedAnswer(ctx context.Context, userID, id string, 
 		if request.Revoke {
 			a.Status = "revoked"
 		} else {
+			if len(a.Scope.ExactJobs) > 0 {
+				return invalidInput("an application-only answer cannot be widened")
+			}
 			if request.Meaning == nil {
 				return invalidInput("provide corrected meaning")
 			}
@@ -240,50 +253,12 @@ func (s *Service) UpdateConfirmedAnswer(ctx context.Context, userID, id string, 
 		if err != nil {
 			return err
 		}
-		rows, err := tx.QueryContext(ctx, `SELECT DISTINCT mapping_id FROM application_answer_encounters WHERE user_id=? AND review_id=? AND mapping_id<>''`, userID, a.ReviewID)
-		if err != nil {
-			return err
-		}
-		var ids []string
-		for rows.Next() {
-			var mappingID string
-			if err := rows.Scan(&mappingID); err != nil {
-				_ = rows.Close()
+		// Literal answers never created profile aliases or learned mappings.
+		// Revoking one must not delete independently saved answers.
+		if len(a.Scope.ExactJobs) == 0 {
+			if err := s.invalidateAnswerMappingsTx(ctx, tx, userID, a, &p); err != nil {
 				return err
 			}
-			ids = append(ids, mappingID)
-		}
-		err = rows.Err()
-		_ = rows.Close()
-		if err != nil {
-			return err
-		}
-		for _, mappingID := range ids {
-			delete(p.ApplicationDefaults.FormAnswers, "mapping_"+mappingID)
-			if _, err := tx.ExecContext(ctx, `UPDATE form_field_mappings SET provenance='invalidated',resolved_value='',updated_at=CURRENT_TIMESTAMP WHERE user_id=? AND id=?`, userID, mappingID); err != nil {
-				return err
-			}
-		}
-		// Conservative owner-scoped invalidation: no stale derived answer survives.
-		if _, err := tx.ExecContext(ctx, `UPDATE form_field_mappings SET provenance='invalidated',resolved_value='',updated_at=CURRENT_TIMESTAMP WHERE user_id=? AND provenance='verified_by_model'`, userID); err != nil {
-			return err
-		}
-		filtered := p.ApplicationDefaults.CustomAnswers[:0]
-		for _, old := range p.ApplicationDefaults.CustomAnswers {
-			if old.Question == a.Original.Question && old.Answer == a.Original.Answer && old.Country == a.Original.Country && old.Employer == a.Original.Employer && (old.JobID == "" || old.JobID == a.Original.JobID) {
-				continue
-			}
-			filtered = append(filtered, old)
-		}
-		p.ApplicationDefaults.CustomAnswers = filtered
-		if err := s.Config.SetTx(ctx, tx, userID, "resume_profile", &p); err != nil {
-			return err
-		}
-		// Missing-fact reviews remain visible. Previous proposals need fresh
-		// interpretation after a confirmation changes; their encounter history
-		// retains the original evidence and exact filled values.
-		if _, err := tx.ExecContext(ctx, `UPDATE application_answer_reviews SET profile_revision=?,lifecycle=CASE WHEN COALESCE((SELECT proposed_answer FROM application_answer_encounters WHERE user_id=? AND review_id=application_answer_reviews.id ORDER BY seq DESC LIMIT 1),'')<>'' THEN 'outdated' ELSE lifecycle END,revision=revision+1,updated_at=CURRENT_TIMESTAMP WHERE user_id=? AND lifecycle='active' AND id<>?`, ProfileRevision(&p), userID, userID, a.ReviewID); err != nil {
-			return err
 		}
 		meaning, _ := json.Marshal(a.Meaning)
 		scope, _ := json.Marshal(a.Scope)
@@ -303,4 +278,93 @@ func (s *Service) UpdateConfirmedAnswer(ctx context.Context, userID, id string, 
 		return err
 	})
 	return out, err
+}
+
+// Resolve the scope in the same transaction that closes the review. A
+// historical Settings review may have an encounter but no live input request.
+func answerJobsTx(ctx context.Context, tx *sql.Tx, userID, reviewID string, fromSettings bool) ([]string, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT j.job_id FROM application_input_requests r
+ JOIN application_input_jobs j ON j.request_id=r.id AND j.user_id=r.user_id
+ WHERE r.user_id=? AND r.review_id=? AND r.closed_at IS NULL
+ AND r.state IN ('waiting','deferred') AND j.state IN ('waiting','deferred') ORDER BY j.job_id`, userID, reviewID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var jobs []string
+	for rows.Next() {
+		var job string
+		if err := rows.Scan(&job); err != nil {
+			return nil, err
+		}
+		if job == "" {
+			return nil, ErrConflict
+		}
+		jobs = append(jobs, job)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if len(jobs) == 0 && fromSettings {
+		var job string
+		if err := tx.QueryRowContext(ctx, "SELECT job_id FROM application_answer_encounters WHERE user_id=? AND review_id=? ORDER BY seq DESC LIMIT 1", userID, reviewID).Scan(&job); err != nil {
+			return nil, err
+		}
+		if job != "" {
+			jobs = append(jobs, job)
+		}
+	}
+	if len(jobs) == 0 {
+		return nil, ErrConflict
+	}
+	return jobs, nil
+}
+
+func (s *Service) invalidateAnswerMappingsTx(ctx context.Context, tx *sql.Tx, userID string, a domain.ConfirmedApplicationAnswer, p *domain.ResumeProfile) error {
+	rows, err := tx.QueryContext(ctx, `SELECT DISTINCT mapping_id FROM application_answer_encounters WHERE user_id=? AND review_id=? AND mapping_id<>''`, userID, a.ReviewID)
+	if err != nil {
+		return err
+	}
+	var ids []string
+	for rows.Next() {
+		var mappingID string
+		if err := rows.Scan(&mappingID); err != nil {
+			_ = rows.Close()
+			return err
+		}
+		ids = append(ids, mappingID)
+	}
+	err = rows.Err()
+	_ = rows.Close()
+	if err != nil {
+		return err
+	}
+	for _, mappingID := range ids {
+		delete(p.ApplicationDefaults.FormAnswers, "mapping_"+mappingID)
+		if _, err := tx.ExecContext(ctx, `UPDATE form_field_mappings SET provenance='invalidated',resolved_value='',updated_at=CURRENT_TIMESTAMP WHERE user_id=? AND id=?`, userID, mappingID); err != nil {
+			return err
+		}
+	}
+	// Conservative owner-scoped invalidation: no stale derived answer survives.
+	if _, err := tx.ExecContext(ctx, `UPDATE form_field_mappings SET provenance='invalidated',resolved_value='',updated_at=CURRENT_TIMESTAMP WHERE user_id=? AND provenance='verified_by_model'`, userID); err != nil {
+		return err
+	}
+	filtered := p.ApplicationDefaults.CustomAnswers[:0]
+	for _, old := range p.ApplicationDefaults.CustomAnswers {
+		if old.Question == a.Original.Question && old.Answer == a.Original.Answer && old.Country == a.Original.Country && old.Employer == a.Original.Employer && (old.JobID == "" || old.JobID == a.Original.JobID) {
+			continue
+		}
+		filtered = append(filtered, old)
+	}
+	p.ApplicationDefaults.CustomAnswers = filtered
+	if err := s.Config.SetTx(ctx, tx, userID, "resume_profile", p); err != nil {
+		return err
+	}
+	// Missing-fact reviews remain visible. Previous proposals need fresh
+	// interpretation after a confirmation changes; their encounter history
+	// retains the original evidence and exact filled values.
+	if _, err := tx.ExecContext(ctx, `UPDATE application_answer_reviews SET profile_revision=?,lifecycle=CASE WHEN COALESCE((SELECT proposed_answer FROM application_answer_encounters WHERE user_id=? AND review_id=application_answer_reviews.id ORDER BY seq DESC LIMIT 1),'')<>'' THEN 'outdated' ELSE lifecycle END,revision=revision+1,updated_at=CURRENT_TIMESTAMP WHERE user_id=? AND lifecycle='active' AND id<>?`, ProfileRevision(p), userID, userID, a.ReviewID); err != nil {
+		return err
+	}
+	return nil
 }

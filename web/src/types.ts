@@ -700,6 +700,7 @@ export interface ApplicationInputJob {
 export interface ApplicationInputRequest {
   id: string
   review_id: string
+  verification_method?: string
   kind: ApplicationInputKind
   state: ApplicationInputState
   question: string

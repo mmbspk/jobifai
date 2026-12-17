@@ -395,8 +395,8 @@ func (s *Service) ConfirmWithin(ctx context.Context, userID, id string, request 
 	}
 	err := s.transaction(ctx, userID, func(tx *sql.Tx) error {
 		var revision int64
-		var observed, lifecycle, question, country, employer, jobScope string
-		err := tx.QueryRowContext(ctx, `SELECT revision,profile_revision,lifecycle,question,country,employer,job_scope FROM application_answer_reviews WHERE id=? AND user_id=?`, id, userID).Scan(&revision, &observed, &lifecycle, &question, &country, &employer, &jobScope)
+		var observed, lifecycle, question, country, employer, jobScope, reason string
+		err := tx.QueryRowContext(ctx, `SELECT revision,profile_revision,lifecycle,question,country,employer,job_scope,COALESCE((SELECT reason FROM application_answer_encounters WHERE review_id=r.id AND user_id=r.user_id ORDER BY seq DESC LIMIT 1),'') FROM application_answer_reviews r WHERE id=? AND user_id=?`, id, userID).Scan(&revision, &observed, &lifecycle, &question, &country, &employer, &jobScope, &reason)
 		if errors.Is(err, sql.ErrNoRows) {
 			return domain.ErrNotFound
 		}
@@ -425,7 +425,25 @@ func (s *Service) ConfirmWithin(ctx context.Context, userID, id string, request 
 		if err != nil {
 			return err
 		}
-		if err := s.confirmMeaningTx(ctx, tx, userID, id, answer, field, request.Reuse); err != nil {
+		// Settings can also resolve a live permission review. Never let
+		// its legacy quick-confirm path teach a mapping or profile fact.
+		if reason == domain.ApplicationAnswerPermissionReason && within == nil {
+			if request.Reuse != nil || len(request.Topics) > 0 {
+				return invalidInput("answer this permission for the current application only")
+			}
+			request.AnswerOnly = true
+		}
+		var exactJobs []string
+		if request.AnswerOnly {
+			if len(request.Topics) > 0 {
+				return invalidInput("application-only answers cannot change the profile")
+			}
+			exactJobs, err = answerJobsTx(ctx, tx, userID, id, within == nil)
+			if err != nil {
+				return err
+			}
+		}
+		if err := s.confirmMeaningTx(ctx, tx, userID, id, answer, field, request.Reuse, exactJobs); err != nil {
 			return err
 		}
 		rebaseFrom := current
@@ -451,60 +469,62 @@ func (s *Service) ConfirmWithin(ctx context.Context, userID, id string, request 
 				}
 			}
 		}
-		rows, err := tx.QueryContext(ctx, `SELECT DISTINCT mapping_id FROM application_answer_encounters WHERE review_id=? AND user_id=? AND mapping_id<>''`, id, userID)
-		if err != nil {
-			return err
-		}
-		var mappingIDs []string
-		for rows.Next() {
-			var mappingID string
-			if err := rows.Scan(&mappingID); err != nil {
-				_ = rows.Close()
+		if !request.AnswerOnly {
+			rows, err := tx.QueryContext(ctx, `SELECT DISTINCT mapping_id FROM application_answer_encounters WHERE review_id=? AND user_id=? AND mapping_id<>''`, id, userID)
+			if err != nil {
 				return err
 			}
-			mappingIDs = append(mappingIDs, mappingID)
-		}
-		err = rows.Err()
-		_ = rows.Close()
-		if err != nil {
-			return err
-		}
-		if p.ApplicationDefaults.FormAnswers == nil {
-			p.ApplicationDefaults.FormAnswers = map[string]string{}
-		}
-		for _, mappingID := range mappingIDs {
-			if s.ConfirmMapping == nil {
-				return errors.New("mapping confirmation unavailable")
-			}
-			key := "mapping_" + mappingID
-			p.ApplicationDefaults.FormAnswers[key] = answer
-			if err := s.ConfirmMapping(ctx, tx, userID, mappingID, "application_defaults.form_answers."+key, &p); err != nil {
-				return err
-			}
-		}
-		if len(mappingIDs) == 0 && request.Reuse == nil {
-			jobID := ""
-			if jobScope != "" {
-				if err := tx.QueryRowContext(ctx, `SELECT job_id FROM application_answer_encounters WHERE user_id=? AND review_id=? ORDER BY seq DESC LIMIT 1`, userID, id).Scan(&jobID); err != nil {
+			var mappingIDs []string
+			for rows.Next() {
+				var mappingID string
+				if err := rows.Scan(&mappingID); err != nil {
+					_ = rows.Close()
 					return err
 				}
-				if jobID == "" {
-					return invalidInput("job-specific answer requires its application identity")
+				mappingIDs = append(mappingIDs, mappingID)
+			}
+			err = rows.Err()
+			_ = rows.Close()
+			if err != nil {
+				return err
+			}
+			if p.ApplicationDefaults.FormAnswers == nil {
+				p.ApplicationDefaults.FormAnswers = map[string]string{}
+			}
+			for _, mappingID := range mappingIDs {
+				if s.ConfirmMapping == nil {
+					return errors.New("mapping confirmation unavailable")
+				}
+				key := "mapping_" + mappingID
+				p.ApplicationDefaults.FormAnswers[key] = answer
+				if err := s.ConfirmMapping(ctx, tx, userID, mappingID, "application_defaults.form_answers."+key, &p); err != nil {
+					return err
 				}
 			}
-			// Candidate-authored answer remains scoped to its question and country. It
-			// supplies future model evidence but grants no browser or cache authority.
-			updated := false
-			for i := range p.ApplicationDefaults.CustomAnswers {
-				a := &p.ApplicationDefaults.CustomAnswers[i]
-				if a.Question == question && a.Country == country && a.Employer == employer && a.JobID == jobID {
-					a.Answer = answer
-					updated = true
-					break
+			if len(mappingIDs) == 0 && request.Reuse == nil {
+				jobID := ""
+				if jobScope != "" {
+					if err := tx.QueryRowContext(ctx, `SELECT job_id FROM application_answer_encounters WHERE user_id=? AND review_id=? ORDER BY seq DESC LIMIT 1`, userID, id).Scan(&jobID); err != nil {
+						return err
+					}
+					if jobID == "" {
+						return invalidInput("job-specific answer requires its application identity")
+					}
 				}
-			}
-			if !updated {
-				p.ApplicationDefaults.CustomAnswers = append(p.ApplicationDefaults.CustomAnswers, domain.ApplicationAnswer{Question: question, Answer: answer, Country: country, Employer: employer, JobID: jobID})
+				// Candidate-authored answer remains scoped to its question and country. It
+				// supplies future model evidence but grants no browser or cache authority.
+				updated := false
+				for i := range p.ApplicationDefaults.CustomAnswers {
+					a := &p.ApplicationDefaults.CustomAnswers[i]
+					if a.Question == question && a.Country == country && a.Employer == employer && a.JobID == jobID {
+						a.Answer = answer
+						updated = true
+						break
+					}
+				}
+				if !updated {
+					p.ApplicationDefaults.CustomAnswers = append(p.ApplicationDefaults.CustomAnswers, domain.ApplicationAnswer{Question: question, Answer: answer, Country: country, Employer: employer, JobID: jobID})
+				}
 			}
 		}
 		if err := p.ApplicationDefaults.Validate(); err != nil {

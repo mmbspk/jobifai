@@ -9,6 +9,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"github.com/user/jobifai/internal/applicationanswers"
+	"github.com/user/jobifai/internal/applicationinput"
 	"github.com/user/jobifai/internal/browser"
 	"github.com/user/jobifai/internal/config"
 	"github.com/user/jobifai/internal/domain"
@@ -389,6 +390,78 @@ func TestConfirmedMeaningFreshNativeControlFillRecordsActualValue(t *testing.T) 
 			stale := fillAdaptiveControl(ctx, page, snap.Fields[0], "I agree", p)
 			require.Error(t, stale.Err)
 			require.False(t, stale.Filled)
+		})
+	}
+}
+
+func TestApplicationOnlyAnswerIsLiteralAndJobBound(t *testing.T) {
+	for _, label := range []string{"Do you agree to our privacy policy?", "I certify the information is accurate", "Do you decline a reference check?", "Do you consent to a reference check?"} {
+		t.Run(label, func(t *testing.T) {
+			f := SnapField{Ref: "f0", Label: label, Type: SnapTypeRadio, Options: []string{"Yes", "No"}, Required: true, JobID: "j1"}
+			snap := makeSnap(f)
+			snap.EmployerKey = "Acme"
+			p := basicProfile()
+			db := openMappingDB(t)
+			_, err := db.Exec("INSERT INTO users(id,email,password_hash) VALUES('candidate','literal@fixture.test','fixture')")
+			require.NoError(t, err)
+			cfg := config.NewStore(db)
+			require.NoError(t, cfg.Set("candidate", "resume_profile", p))
+			svc := applicationanswers.NewService(db, cfg)
+			coord := applicationinput.NewCoordinator(&applicationinput.Store{DB: db}, svc, cfg)
+			e := reviewEncounterIdentity(nil, snap, f, p, true)
+			e.ID, e.Status, e.JobID, e.Reason = "original", "required", f.JobID, domain.ApplicationAnswerPermissionReason
+			reviewID, err := svc.RecordEncounter(t.Context(), "candidate", e)
+			require.NoError(t, err)
+			item := applicationinput.Item{ReviewID: reviewID, Kind: domain.ApplicationInputPermission, Question: label, Field: e.Field, Platform: snap.Platform, EmployerScope: snap.EmployerKey}
+			for _, jobID := range []string{"j1", "j2"} {
+				job := applicationinput.JobRef{JobID: jobID, Platform: snap.Platform, Employer: "Acme", Source: domain.ApplicationInputSourceBot}
+				_, err = coord.Await(t.Context(), applicationinput.WaitRequest{UserID: "candidate", Job: job, Items: []applicationinput.Item{item}})
+				require.NoError(t, err)
+			}
+			requests, err := coord.List(t.Context(), "candidate")
+			require.NoError(t, err)
+			require.Len(t, requests, 1)
+			_, err = coord.Answer(t.Context(), "candidate", requests[0].ID, applicationinput.AnswerRequest{Answer: "No", Revision: requests[0].Revision})
+			require.NoError(t, err)
+			p.ConfirmedAnswers, err = svc.LoadConfirmedAnswers(t.Context(), "candidate")
+			require.NoError(t, err)
+			require.Len(t, p.ConfirmedAnswers, 1)
+			raw, err := marshalGroundedProfile(p)
+			require.NoError(t, err)
+			require.NotContains(t, string(raw), label)
+			for _, id := range []string{"j1", "j2"} {
+				snap.Fields[0].JobID = id
+				result, err := (&StepInterpreter{}).InterpretStep(t.Context(), snap, p)
+				require.NoError(t, err)
+				require.Len(t, result.Fields, 1)
+				require.False(t, result.Paused)
+				require.Equal(t, "No", result.Fields[0].Value)
+				require.Equal(t, p.ConfirmedAnswers[0].ID, result.Fields[0].confirmedID)
+			}
+			retry := snap
+			retry.listingAliases = []listingAlias{{JobID: "j1", EmployerKey: "Acme"}}
+			retried := f
+			retried.JobID = "new-id"
+			_, ok := priorExactConfirmation(p, retry, retried)
+			require.True(t, ok)
+			retried.OptionValues = []string{"different", "values"}
+			_, ok = priorExactConfirmation(p, retry, retried)
+			require.False(t, ok)
+			for _, change := range []func(*SnapField){
+				func(v *SnapField) { v.JobID = "j3" },
+				func(v *SnapField) { v.JobID = "" },
+				func(v *SnapField) { v.HelpText = "new terms" },
+				func(v *SnapField) { v.Options = []string{"Yes", "Maybe"} },
+				func(v *SnapField) { v.ValidationErr = "rejected" },
+			} {
+				other := f
+				change(&other)
+				_, ok := priorExactConfirmation(p, snap, other)
+				require.False(t, ok)
+			}
+			snap.EmployerKey = "Other"
+			_, ok = priorExactConfirmation(p, snap, f)
+			require.False(t, ok)
 		})
 	}
 }

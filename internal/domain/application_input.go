@@ -48,14 +48,15 @@ type ApplicationInputJob struct {
 // linked to the existing application answer review, which stays the only
 // authority for the saved answer.
 type ApplicationInputRequest struct {
-	ID       string                  `json:"id"`
-	ReviewID string                  `json:"review_id"`
-	Kind     ApplicationInputKind    `json:"kind"`
-	State    ApplicationInputState   `json:"state"`
-	Question string                  `json:"question"`
-	Reason   string                  `json:"reason"`
-	Field    *ApplicationAnswerField `json:"field,omitempty"`
-	Country  string                  `json:"country,omitempty"`
+	VerificationMethod string                  `json:"verification_method,omitempty"`
+	ID                 string                  `json:"id"`
+	ReviewID           string                  `json:"review_id"`
+	Kind               ApplicationInputKind    `json:"kind"`
+	State              ApplicationInputState   `json:"state"`
+	Question           string                  `json:"question"`
+	Reason             string                  `json:"reason"`
+	Field              *ApplicationAnswerField `json:"field,omitempty"`
+	Country            string                  `json:"country,omitempty"`
 	// Evidence quotes saved information relevant to the question, from the
 	// linked review. Bounded and never secrets.
 	Evidence []string              `json:"evidence,omitempty"`

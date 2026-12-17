@@ -105,10 +105,14 @@ func priorExactConfirmation(p *domain.ResumeProfile, snap StepSnapshot, f SnapFi
 		if a.Status != "active" || a.ID == "" || o.Field == nil || o.Field.Truncated || o.Platform != snap.Platform || !employers[strings.ToLower(o.Employer)] {
 			continue
 		}
-		if a.Scope.Employer != "" && !employers[strings.ToLower(a.Scope.Employer)] || a.Scope.JobID != "" && !jobs[a.Scope.JobID] {
+		if a.Scope.Employer != "" && !employers[strings.ToLower(a.Scope.Employer)] {
 			continue
 		}
-		if f.JobContext != "" && !jobs[o.JobID] {
+		if a.Meaning.Kind == "answer_only" || len(a.Scope.ExactJobs) > 0 {
+			if !exactJobControl(a, snap, f) {
+				continue
+			}
+		} else if (a.Scope.JobID != "" && !jobs[a.Scope.JobID]) || (f.JobContext != "" && !jobs[o.JobID]) {
 			continue
 		}
 		if normalizeLabel(o.Question) != normalizeLabel(f.Label) || normalizeLabel(o.Field.Group) != normalizeLabel(f.Group) || normalizeLabel(o.Field.HelpText) != normalizeLabel(f.HelpText) || o.Field.Type != string(f.Type) || !sameOptionSet(o.Field.Options, f.Options) {
@@ -130,6 +134,35 @@ func priorExactConfirmation(p *domain.ResumeProfile, snap StepSnapshot, f SnapFi
 		return FieldResolution{}, false
 	}
 	return FieldResolution{Ref: f.Ref, Source: SourceMapping, Action: ActionFill, Value: value, Provenance: ProvenanceConfirmedByReviewer, confirmedID: chosen.ID}, true
+}
+
+// Match both the linked vacancy and the original control constraints.
+// A retry can change the listing key, but never the control itself.
+func exactJobControl(a *domain.ConfirmedApplicationAnswer, snap StepSnapshot, f SnapField) bool {
+	if f.ValidationErr != "" || a.Scope.Level != "question" || a.Meaning.Kind != "answer_only" {
+		return false
+	}
+	for _, id := range a.Scope.ExactJobs {
+		if id == "" {
+			continue
+		}
+		if id == f.JobID && a.Original.FieldSignature == f.FieldSignature(snap.Platform) {
+			return true
+		}
+		for _, alias := range snap.listingAliases {
+			if id != alias.JobID {
+				continue
+			}
+			candidate := f
+			if candidate.JobContext != "" {
+				candidate.JobContext = alias.JobContext
+			}
+			if a.Original.FieldSignature == candidate.FieldSignature(snap.Platform) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func confirmationCurrent(validUntil string) bool {

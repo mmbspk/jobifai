@@ -4,7 +4,7 @@ package domain
 // answer. Verification preferences name each method the candidate approves.
 type AnswerMeaning struct {
 	Statement  string   `json:"statement"`
-	Kind       string   `json:"kind"`               // fact|verification_consent
+	Kind       string   `json:"kind"`               // fact|verification_consent|answer_only (server only)
 	Decision   string   `json:"decision,omitempty"` // allow|decline
 	Methods    []string `json:"methods,omitempty"`
 	Conditions string   `json:"conditions,omitempty"`
@@ -12,11 +12,12 @@ type AnswerMeaning struct {
 }
 
 type AnswerReuseScope struct {
-	Level    string `json:"level"` // question|employer|equivalent
-	Country  string `json:"country,omitempty"`
-	Employer string `json:"employer,omitempty"`
-	JobID    string `json:"job_id,omitempty"`
-	Platform string `json:"platform,omitempty"`
+	ExactJobs []string `json:"exact_jobs,omitempty"`
+	Level     string   `json:"level"` // question|employer|equivalent
+	Country   string   `json:"country,omitempty"`
+	Employer  string   `json:"employer,omitempty"`
+	JobID     string   `json:"job_id,omitempty"`
+	Platform  string   `json:"platform,omitempty"`
 }
 
 type ConfirmedAnswerOriginal struct {
