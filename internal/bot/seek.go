@@ -339,7 +339,7 @@ func runSeek(ctx context.Context, b *Bot) {
 		b.mu.Unlock()
 		return
 	}
-	defer func() { _ = br.Close() }()
+	defer func() { b.closeSearchBrowser(br, page) }()
 	defer b.installRunBrowser(&br, &page)()
 	defer func() {
 		if b.cfg.BrowserMeter != nil {
@@ -855,6 +855,12 @@ func (b *Bot) processSeekJob(ctx context.Context, br *rod.Browser, job seekJob) 
 }
 
 func (b *Bot) processSeekJobEvaluation(ctx context.Context, br *rod.Browser, job seekJob, reevaluate bool) bool {
+	release, err := b.reserveApplication(domain.PlatformSeek, job.URL, job.ID)
+	if err != nil {
+		b.log.Info().Msgf("seek: skip (%s)", err)
+		return false
+	}
+	defer release()
 	br, _ = b.currentRunBrowser(br, nil)
 	b.log.Info().Str("job_id", job.ID).Str("url", redactURL(job.URL)).Str("role", job.Title).Str("company", job.Company).Msgf("seek: processing, %q @ %s", job.Title, job.Company)
 

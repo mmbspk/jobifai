@@ -296,3 +296,28 @@ html[data-theme='light'] {
 .setup-guide-steps > li > button .text-sm { font-size: 12px; line-height: 18px; font-weight: 500; }
 .setup-complete > div > div:first-child { width: 24px; height: 24px; background: transparent; }
 @media(max-width:767px) { .setup-guide-steps { grid-template-columns: 1fr; } }
+
+/* Direct applications and their entries in the shared automation log. */
+.ai-apply, .log-sources, .ai-marker { --apply-ink: light-dark(#7039bb, #c4a5ff); }
+.ai-apply { border-top: 1px solid var(--color-border); margin-top: 12px; padding-top: 10px; }
+.ai-toggle, .ai-submit, .log-sources button { cursor: pointer; border-radius: 8px; font-size: 12px; font-weight: 600; }
+.ai-toggle { display: inline-flex; align-items: center; gap: 7px; background: color-mix(in srgb, var(--apply-ink) 10%, transparent); color: var(--apply-ink); padding: 8px 12px; }
+.ai-toggle:hover, .ai-toggle[aria-expanded=true] { background: color-mix(in srgb, var(--apply-ink) 17%, transparent); }
+.ai-toggle span { border-left: 1px solid currentColor; padding-left: 8px; }
+#ai-apply-form { margin-top: 12px; }
+.ai-fields { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, .75fr) auto; gap: 10px; align-items: end; }
+.ai-fields label { display: grid; min-width: 0; gap: 5px; font-size: 12px; color: var(--color-text-muted); }
+.ai-fields label:first-child { grid-column: 1 / -1; }
+.ai-fields :is(input,select), .ai-submit { height: 40px; min-width: 0; }
+.ai-submit { background: #7039bb; color: white; padding: 0 16px; }
+.ai-submit:hover { background: #592998; }
+.ai-submit:disabled { opacity: .55; cursor: default; }
+.log-sources { display: flex; flex: none; gap: 4px; padding: 6px 12px; }
+.log-sources button { padding: 5px 10px; color: var(--color-text-muted); }
+.log-sources button:is(:hover,[aria-pressed=true]) { background: var(--color-accent-soft); color: var(--color-accent); }
+.log-sources button:last-child, .ai-marker { color: var(--apply-ink); }
+.log-sources button:last-child[aria-pressed=true] { background: color-mix(in srgb, var(--apply-ink) 15%, transparent); }
+@media (max-width: 600px) {
+  .ai-fields { grid-template-columns: 1fr 1fr; }
+  .ai-submit { grid-column: 1 / -1; }
+}

@@ -183,7 +183,7 @@ func (h *BotHandlers) runApplyTask(ctx context.Context, userID string, t ApplyTa
 			log.Warn().Err(err).Str("task_id", t.ID).Msg("AI Apply waiting status not saved")
 		}
 	})
-	res, err := h.svc.Bot.ApplyFromURL(domain.WithTargetRole(ctx, t.TargetRoleID), userID, t.URL, t.Market, t.Force)
+	res, err := h.svc.Bot.ApplyFromURL(domain.WithTargetRole(domain.WithApplyTaskID(ctx, t.ID), t.TargetRoleID), userID, t.URL, t.Market, t.Force)
 	response := map[string]any{"company": res.Company, "role": res.Role, "job_id": res.JobID}
 	state, message := "succeeded", ""
 	heldForInput := false

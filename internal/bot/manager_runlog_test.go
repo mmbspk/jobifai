@@ -174,3 +174,61 @@ func TestManager_RunLogSink_UnregisteredAfterStop(t *testing.T) {
 	assert.Equal(t, runID, lr.RunID,
 		"LatestRun should still return the completed run_id after Unregister")
 }
+
+// Hold the test runner before its first job so both start orders and both
+// shutdown orders can be exercised without a live job site.
+type parallelSession struct{ ready, resume, done chan struct{} }
+
+func (s parallelSession) BeginSubscriberSession(string) { close(s.ready); <-s.resume }
+func (s parallelSession) EndSubscriberSession(string)   { close(s.done) }
+
+func TestManager_ParallelApply(t *testing.T) {
+	for _, first := range []string{"bot", "apply"} {
+		t.Run(first+"-first", func(t *testing.T) {
+			db := openTestDB(t)
+			const uid = "parallel-user"
+			createUser(t, db, uid)
+			mgr, _, cfg, secrets, sessions := newManagerWithRunLogSink(t, db)
+			srv := mockllm.ClaudeServer(t, `{"score":9,"reasoning":"ok"}`)
+			defer srv.Close()
+			seedAutomationUser(t, uid, cfg, secrets, sessions, srv.URL)
+			gate := parallelSession{make(chan struct{}), make(chan struct{}), make(chan struct{})}
+			mgr.SetSessionQuota(gate)
+			ctx := context.Background()
+			var stream string
+			var release func()
+			startApply := func() {
+				var err error
+				stream, release, err = mgr.AcquireApplyStreamForTest(ctx, uid)
+				require.NoError(t, err)
+			}
+			if first == "apply" {
+				startApply()
+			}
+			require.NoError(t, mgr.Start(ctx, uid, bot.PlatformTestAutomation))
+			<-gate.ready
+			if first == "bot" {
+				startApply()
+			}
+			require.Equal(t, stream, mgr.Status(uid).AutomationRunID)
+			require.ErrorContains(t, mgr.Start(ctx, uid, bot.PlatformTestAutomation), "already running")
+			if first == "bot" {
+				release()
+				require.Equal(t, stream, mgr.Status(uid).AutomationRunID)
+				require.Equal(t, "running", string(mgr.Status(uid).State))
+			}
+			mgr.Stop(uid)
+			close(gate.resume)
+			select {
+			case <-gate.done:
+			case <-time.After(5 * time.Second):
+				t.Fatal("bot did not stop")
+			}
+			if first == "apply" {
+				require.Equal(t, stream, mgr.Status(uid).AutomationRunID)
+				release()
+			}
+			require.Empty(t, mgr.Status(uid).AutomationRunID)
+		})
+	}
+}

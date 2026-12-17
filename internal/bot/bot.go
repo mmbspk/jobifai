@@ -187,6 +187,7 @@ type JobHalalChecker interface {
 
 // Config bundles everything the bot needs to run.
 type Config struct {
+	applications      *applicationReservations
 	JobPageReader     *jobpage.Reader
 	JobPageStore      *jobpage.SQLStore
 	OnApplied         func() // successful application persistence schedules retention reconciliation
@@ -785,7 +786,7 @@ func runLinkedIn(ctx context.Context, b *Bot) {
 		b.log.Error().Err(err).Msg("linkedin: launch browser failed")
 		return
 	}
-	defer func() { _ = br.Close() }()
+	defer func() { b.closeSearchBrowser(br, page) }()
 	defer b.installRunBrowser(&br, &page)()
 	defer func() {
 		if b.cfg.BrowserMeter != nil {
@@ -891,6 +892,14 @@ func isCDPFatal(err error) bool {
 		strings.Contains(msg, "websocket: bad close code")
 }
 
+func (b *Bot) closeSearchBrowser(br *rod.Browser, page *rod.Page) {
+	if b.cfg.Settings.Browser.RemoteDebugPort != 0 {
+		_ = page.Timeout(3 * time.Second).Close()
+		return
+	}
+	_ = br.Close()
+}
+
 func (b *Bot) launchBrowser(ctx context.Context) (*rod.Browser, *rod.Page, error) {
 	// If a remote debug port is configured, connect to the existing Chrome instance.
 	if port := b.cfg.Settings.Browser.RemoteDebugPort; port != 0 {
@@ -906,7 +915,6 @@ func (b *Bot) launchBrowser(ctx context.Context) (*rod.Browser, *rod.Page, error
 				b.log.Info().Int("port", port).Msg("browser: connected to existing Chrome via remote debug")
 				page, err := br.Page(proto.TargetCreateTarget{URL: "about:blank"})
 				if err != nil {
-					_ = br.Close()
 					return nil, nil, fmt.Errorf("open page: %w", err)
 				}
 				return br, page, nil
@@ -1315,6 +1323,12 @@ func (b *Bot) processJob(ctx context.Context, br *rod.Browser, job linkedInJob) 
 }
 
 func (b *Bot) processLinkedInJob(ctx context.Context, br *rod.Browser, job linkedInJob, reevaluate bool) bool {
+	release, err := b.reserveApplication(domain.PlatformLinkedIn, job.URL, job.ID)
+	if err != nil {
+		b.log.Info().Msgf("linkedin: skip (%s)", err)
+		return false
+	}
+	defer release()
 	br, _ = b.currentRunBrowser(br, nil)
 	b.log.Info().Str("job_id", job.ID).Str("url", redactURL(job.URL)).Str("role", job.Title).Str("company", job.Company).Msgf("linkedin: processing, %q @ %s", job.Title, job.Company)
 
@@ -2666,7 +2680,17 @@ func (b *Bot) processApprovedQueue(ctx context.Context, br *rod.Browser, remaini
 
 	platform := string(b.cfg.Platform)
 	applied := 0
+	var release func()
+	defer func() {
+		if release != nil {
+			release()
+		}
+	}()
 	for _, j := range jobs {
+		if release != nil {
+			release()
+			release = nil
+		}
 		b.waitForInputIntake(ctx)
 		if b.stopped(ctx) || applied >= remaining {
 			return applied
@@ -2689,6 +2713,11 @@ func (b *Bot) processApprovedQueue(ctx context.Context, br *rod.Browser, remaini
 			if b.processEvaluationRetry(ctx, br, j) {
 				applied++
 			}
+			continue
+		}
+		release, err = b.reserveApplication(domain.Platform(jobPlatform), j.Link, j.JobID)
+		if err != nil {
+			b.log.Info().Msgf("approved queue: skip (%s)", err)
 			continue
 		}
 		b.log.Info().Str("job_id", j.JobID).Str("company", j.Company).Str("title", j.Role).Msg("approved queue: submitting")

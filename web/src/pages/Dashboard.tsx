@@ -4,6 +4,7 @@ import { ChevronRight } from 'lucide-react'
 import { Link, useNavigate } from 'react-router-dom'
 import { useBot } from '../hooks/useBot'
 import { useLogs } from '../hooks/useLogs'
+import { AIApplyPanel } from '../components/automation/AIApplyPanel'
 import { LogPanel } from '../components/LogPanel'
 import { BotStatusCard } from '../components/automation/BotStatusCard'
 import { PageHeader } from '../components/shell/PageHeader'
@@ -19,7 +20,6 @@ import { SetupGuide } from '../components/onboarding/SetupGuide'
 import { useSetupReadiness } from '../hooks/useSetupReadiness'
 import { useQuota } from '../hooks/useQuota'
 import { quotaBlockMessage } from '../lib/quotaMessages'
-import { ApplicationInputBanner } from '../components/applicationInput/ApplicationInputBanner'
 
 export function Dashboard() {
   const navigate = useNavigate()
@@ -109,8 +109,6 @@ export function Dashboard() {
         actions={<Button variant="secondary" size="sm" onClick={() => navigate('/settings/application')}>Application settings</Button>}
       />
 
-      <ApplicationInputBanner />
-
       <SetupGuide
         steps={setup.steps}
         ready={setup.ready}
@@ -146,7 +144,9 @@ export function Dashboard() {
             stopPending={stop.isPending}
             pausePending={pause.isPending}
             resumePending={resume.isPending}
-          />
+          >
+            <AIApplyPanel key={user?.id} />
+          </BotStatusCard>
 
           <DashboardOverview stats={stats} pending={pending} reviewEnabled={review.enabled} />
 

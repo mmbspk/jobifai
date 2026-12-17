@@ -10,6 +10,8 @@ export interface LogLine {
   message: string
   time: string
   raw: string
+  startsApply?: boolean
+  aiApply?: boolean
   llmCall: boolean
   runId: string    // automation_run_id from the log line
   historical: boolean // true for lines seeded from REST (pre-refresh)
@@ -29,7 +31,7 @@ export function parseLogLine(raw: string): Omit<LogLine, 'historical'> | null {
     const llmCall: boolean = obj.llm_call === true
     const id: string = obj.log_id ?? ''
     const runId: string = obj.automation_run_id ?? ''
-    return { id, level, message, time, raw, llmCall, runId }
+    return { id, level, message, time, raw, llmCall, runId, aiApply: obj.source === 'ai_apply', startsApply: obj.event === 'ai_apply_start' }
   } catch {
     return null
   }
@@ -201,7 +203,9 @@ const store = {
       // Deduplicate: skip lines already in the buffer (from seed)
       if (id && this.seenIds.has(id)) return
 
-      // Reject lines for a different run; run transitions go through status-poll + clear().
+      // Standalone AI Apply can start and finish between bot status polls.
+      // An application joining a live bot keeps the existing stream intact.
+      if (parsed.aiApply && parsed.startsApply && runId && runId !== this.displayedRunId) this.clear(runId)
       if (runId && runId !== this.displayedRunId && this.displayedRunId !== '') return
 
       if (runId && this.displayedRunId === '') {

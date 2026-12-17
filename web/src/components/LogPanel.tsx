@@ -35,7 +35,7 @@ function getBadgeClass(line: LogLine): string {
 function getMessageClass(line: LogLine): string {
   if (line.llmCall) return line.message.includes('call failed') ? 'text-[var(--color-danger)]' : 'text-[var(--color-accent)]'
   if (isSuccessMessage(line.message)) return 'text-[var(--color-success)]'
-  if (line.level === 'error' || line.level === 'critical') return LEVEL_STYLE[line.level]
+  if (line.level === 'error' || line.level === 'critical' || line.level === 'warning') return LEVEL_STYLE[line.level]
   return 'text-[var(--color-text-muted)]'
 }
 
@@ -82,14 +82,16 @@ export function LogPanel({ lines, connected, onClear, className, currentJob, has
   const containerRef = useRef<HTMLDivElement>(null)
   const searchRef = useRef<HTMLInputElement>(null)
 
+  const [source, setSource] = useState<'All' | 'Bot' | 'AI Apply'>('All')
+  const visible = source === 'All' ? lines : lines.filter(line => !!line.aiApply === (source === 'AI Apply'))
   const filteredLines = searchQuery
-    ? lines.filter(l => l.message.toLowerCase().includes(searchQuery.toLowerCase()))
-    : lines
+    ? visible.filter(l => l.message.toLowerCase().includes(searchQuery.toLowerCase()))
+    : visible
 
   useEffect(() => {
     const area = containerRef.current
     if (autoScroll && !searchQuery && area) area.scrollTop = area.scrollHeight
-  }, [lines, autoScroll, searchQuery])
+  }, [lines, autoScroll, searchQuery, source])
 
   useEffect(() => {
     if (showSearch) searchRef.current?.focus()
@@ -170,6 +172,13 @@ export function LogPanel({ lines, connected, onClear, className, currentJob, has
         </div>
       </div>
 
+      <div className="log-sources" role="group" aria-label="Log source">
+        {(['All', 'Bot', 'AI Apply'] as const).map(item => (
+          <button key={item} type="button" aria-pressed={source === item} onClick={() => setSource(item)}>
+            {item === 'AI Apply' && <span aria-hidden="true">✦ </span>}{item}
+          </button>
+        ))}
+      </div>
       {/* Search bar */}
       {(showSearch || searchAlwaysVisible) && (
         <div className="log-search flex shrink-0 items-center gap-2">
@@ -210,7 +219,7 @@ export function LogPanel({ lines, connected, onClear, className, currentJob, has
       >
         {filteredLines.length === 0 && (
           <div className="text-[var(--color-text-dim)] text-xs">
-            {searchQuery ? 'No matching lines.' : 'Waiting for logs…'}
+            {searchQuery || source !== 'All' ? 'No matching lines.' : 'Waiting for logs…'}
           </div>
         )}
         {filteredLines.map((line, idx) => (
@@ -223,7 +232,7 @@ export function LogPanel({ lines, connected, onClear, className, currentJob, has
               {new Date(line.time).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
             </span>
             <span className={cn('log-level shrink-0 uppercase text-[0.7rem] font-semibold', getBadgeClass(line))}>
-              {getBadgeLabel(line)}
+              {line.aiApply && <span className="ai-marker" aria-label="AI Apply" title="AI Apply">✦ </span>}{getBadgeLabel(line)}
             </span>
             <span
               className={cn('log-message break-all', getMessageClass(line))}

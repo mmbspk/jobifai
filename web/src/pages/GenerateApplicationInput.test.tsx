@@ -2,7 +2,7 @@ import { render, screen, waitFor } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter } from 'react-router-dom'
 import { beforeEach, expect, it, vi } from 'vitest'
-import { Generate } from './Generate'
+import { AIApplyPanel } from '../components/automation/AIApplyPanel'
 import { botApi } from '../api/bot'
 import { applicationInputApi } from '../api/applicationInput'
 import type { ApplicationInputRequest } from '../types'
@@ -34,7 +34,7 @@ beforeEach(() => {
 
 function renderApply() {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  render(<QueryClientProvider client={qc}><MemoryRouter initialEntries={['/generate?tab=apply&url=' + encodeURIComponent(url)]}><Generate /></MemoryRouter></QueryClientProvider>)
+  render(<QueryClientProvider client={qc}><MemoryRouter initialEntries={['/generate?tab=apply&url=' + encodeURIComponent(url)]}><AIApplyPanel /></MemoryRouter></QueryClientProvider>)
 }
 
 it('shows the waiting question inline instead of Application failed', async () => {

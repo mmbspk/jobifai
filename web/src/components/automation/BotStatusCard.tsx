@@ -11,6 +11,7 @@ const PLATFORMS: { value: Platform; label: string }[] = [
 ]
 
 interface BotStatusCardProps {
+  readonly children?: React.ReactNode
   readonly status: BotStatus | undefined
   readonly state: BotState
   readonly platform: Platform
@@ -174,6 +175,7 @@ export function BotStatusCard(props: BotStatusCardProps) {
       {(state === 'running' || (state === 'idle' && setupReady)) && <p className="automation-credit-note">
         Automation uses credits while Jobifai is actively working. Paused and user-wait time is not charged.
       </p>}
+      {props.children}
     </section>
   )
 }

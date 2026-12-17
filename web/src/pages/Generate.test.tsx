@@ -1,3 +1,4 @@
+import { AIApplyPanel } from '../components/automation/AIApplyPanel'
 import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
@@ -68,20 +69,19 @@ describe('AI Apply retries and background work', () => {
     expect(lastGenerateTab('test-user')).toBe('resume')
   })
 
-  it('shows background application activity without switching away from Resume', async () => {
+  it('keeps background application status visible when the panel is collapsed', async () => {
     vi.mocked(botApi.currentApplyTask).mockResolvedValue({ task: { id: 'background-task', url: 'https://www.seek.com.au/job/12345678', market: '', force: false, state: 'running', started_at: '' } })
-    renderGenerate('resume')
-    await waitFor(() => expect(screen.getByRole('button', { name: 'AI Apply' })).toHaveAttribute('title', 'AI Apply is running'))
-    expect(screen.getByRole('button', { name: 'Resume' })).toHaveAttribute('aria-pressed', 'true')
+    renderGenerate('apply')
+    await userEvent.click(await screen.findByRole('button', { name: /AI Apply Running/ }))
+    expect(screen.getByRole('button', { name: /AI Apply Running/ })).toHaveAttribute('aria-expanded', 'false')
     expect(botApi.startApplyTask).not.toHaveBeenCalled()
   })
   it('restores a running server flow when no local draft exists without starting it again', async () => {
     const url = 'https://www.seek.com.au/job/12345678'
     vi.mocked(botApi.currentApplyTask).mockResolvedValue({ task: { id: 'running-task', url, market: '', force: false, state: 'running', started_at: '' } })
     renderGenerate('apply')
-    const input = screen.getByPlaceholderText('https://linkedin.com/jobs/view/… or https://seek.com.au/job/…')
-    await waitFor(() => expect(input).toHaveValue(url))
-    expect(input).toBeDisabled()
+    expect(await screen.findByText(url)).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Cancel' })).toBeEnabled()
     expect(screen.getByText('AI Apply is running')).toBeInTheDocument()
     expect(botApi.startApplyTask).not.toHaveBeenCalled()
   })
@@ -93,7 +93,7 @@ describe('AI Apply retries and background work', () => {
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
     render(<QueryClientProvider client={qc}><MemoryRouter initialEntries={['/generate?tab=apply']}>
       <Link to="/elsewhere">Leave Generate</Link>
-      <Routes><Route path="/generate" element={<Generate />} /><Route path="/elsewhere" element={<Link to="/generate">Return to Generate</Link>} /></Routes>
+      <Routes><Route path="/generate" element={<AIApplyPanel />} /><Route path="/elsewhere" element={<Link to="/generate?tab=apply">Return to Generate</Link>} /></Routes>
     </MemoryRouter></QueryClientProvider>)
     await screen.findByText('Historical result')
     const input = screen.getByPlaceholderText('https://linkedin.com/jobs/view/… or https://seek.com.au/job/…')
@@ -128,10 +128,10 @@ describe('AI Apply retries and background work', () => {
   it.each(['https://au.seek.com/job/95969588', 'https://www.linkedin.com/jobs/view/4494759546/'])('opens the correct AI Apply URL for %s', async url => {
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
     render(<QueryClientProvider client={qc}><MemoryRouter initialEntries={['/generate?' + new URLSearchParams({ tab: 'apply', url })]}>
-      <Generate />
+      <Routes><Route path="/generate" element={<Generate />} /><Route path="/" element={<AIApplyPanel />} /></Routes>
     </MemoryRouter></QueryClientProvider>)
     expect(screen.getByPlaceholderText('https://linkedin.com/jobs/view/… or https://seek.com.au/job/…')).toHaveValue(url)
-    expect(screen.getAllByRole('button', { name: /^AI Apply$/ })).toHaveLength(2)
+    expect(screen.getByRole('button', { name: 'Apply now' })).toBeVisible()
     expect(botApi.startApplyTask).not.toHaveBeenCalled()
   })
 
@@ -148,11 +148,11 @@ describe('AI Apply retries and background work', () => {
     render(<QueryClientProvider client={qc}><MemoryRouter initialEntries={['/generate?tab=apply&url=' + encodeURIComponent(url)]}>
       <Link to="/elsewhere">Leave Generate</Link>
       <Routes>
-        <Route path="/generate" element={<Generate />} />
+        <Route path="/generate" element={<AIApplyPanel />} />
         <Route path="/elsewhere" element={<Link to="/generate?tab=apply">Return to Generate</Link>} />
       </Routes>
     </MemoryRouter></QueryClientProvider>)
-    const apply = screen.getAllByRole('button', { name: /^AI Apply$/ })[1]
+    const apply = screen.getByRole('button', { name: 'Apply now' })
     await waitFor(() => expect(apply).toBeEnabled())
     await user.click(apply)
     await screen.findByText('AI Apply is running')
@@ -175,7 +175,7 @@ describe('AI Apply retries and background work', () => {
 function renderGenerate(tab = 'evaluate') {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   render(<QueryClientProvider client={qc}><MemoryRouter initialEntries={[`/generate?tab=${tab}`]}>
-    <Generate />
+    {tab === 'apply' ? <AIApplyPanel /> : <Generate />}
   </MemoryRouter></QueryClientProvider>)
   return qc
 }
@@ -249,7 +249,7 @@ describe('Generate profile link shortcuts', () => {
     } })
     renderGenerate()
     await screen.findByRole('button', { name: 'Copy LinkedIn profile link' })
-    for (const tab of ['Resume', 'Cover Letter', 'Questions', 'AI Apply', 'Job Fit']) {
+    for (const tab of ['Resume', 'Cover Letter', 'Questions', 'Job Fit']) {
       await user.click(screen.getByRole('button', { name: tab }))
       expect(screen.getByRole('button', { name: 'Copy LinkedIn profile link' })).toHaveAttribute('aria-disabled', 'false')
       expect(screen.getByRole('button', { name: 'Copy GitHub profile link' })).toHaveAttribute('aria-disabled', 'false')
@@ -267,7 +267,7 @@ describe('AI Apply Target Role', () => {
     await screen.findByRole('option', { name: 'Product Manager' })
     await user.selectOptions(screen.getByRole('combobox', { name: 'Target Role' }), 'pm')
     await user.type(screen.getByPlaceholderText('https://linkedin.com/jobs/view/… or https://seek.com.au/job/…'), 'https://www.seek.com.au/job/12345678')
-    const apply = screen.getAllByRole('button', { name: /^AI Apply$/ })[1]
+    const apply = screen.getByRole('button', { name: 'Apply now' })
     await waitFor(() => expect(apply).toBeEnabled())
     await user.click(apply)
     await waitFor(() => expect(botApi.startApplyTask).toHaveBeenCalledWith(expect.any(String), 'https://www.seek.com.au/job/12345678', '', false, 'pm'))
