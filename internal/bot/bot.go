@@ -731,15 +731,44 @@ func detectPlatformFromURL(rawURL string) (domain.Platform, error) {
 	if err != nil || u.Host == "" {
 		return "", fmt.Errorf("invalid job URL")
 	}
-	host := strings.ToLower(u.Host)
+	host := strings.ToLower(u.Hostname())
 	switch {
-	case strings.Contains(host, "linkedin.com"):
+	case host == "linkedin.com" || strings.HasSuffix(host, ".linkedin.com"):
 		return domain.PlatformLinkedIn, nil
-	case strings.Contains(host, "seek.com"):
+	case host == "seek.com" || strings.HasSuffix(host, ".seek.com") || host == "seek.com.au" || strings.HasSuffix(host, ".seek.com.au"):
 		return domain.PlatformSeek, nil
 	default:
 		return "", fmt.Errorf("unsupported job site — only LinkedIn and Seek are supported")
 	}
+}
+
+func detectAIApplyPlatformFromURL(rawURL string) (domain.Platform, error) {
+	u, err := url.Parse(rawURL)
+	if err != nil || u.Scheme != "https" || u.User != nil || u.Port() != "" && u.Port() != "443" {
+		return "", fmt.Errorf("AI Apply requires a valid HTTPS LinkedIn job URL or Seek job URL")
+	}
+	platform, err := detectPlatformFromURL(rawURL)
+	if err != nil {
+		return "", err
+	}
+	parts := strings.Split(strings.TrimPrefix(strings.TrimSuffix(u.Path, "/"), "/"), "/")
+	switch platform {
+	case domain.PlatformLinkedIn:
+		if len(parts) == 3 && parts[0] == "jobs" && parts[1] == "view" && strings.LastIndex(parts[2], "-") != 0 && searchNumericJobID.MatchString(parts[2][strings.LastIndex(parts[2], "-")+1:]) {
+			return domain.PlatformLinkedIn, nil
+		}
+	case domain.PlatformSeek:
+		if len(parts) == 2 && parts[0] == "job" && searchNumericJobID.MatchString(parts[1]) {
+			return domain.PlatformSeek, nil
+		}
+	}
+	return "", fmt.Errorf("AI Apply supports only direct Seek Quick Apply and LinkedIn Easy Apply job URLs")
+}
+
+// ValidateAIApplyURL rejects unsupported sites and non-listing URLs before work starts.
+func ValidateAIApplyURL(rawURL string) error {
+	_, err := detectAIApplyPlatformFromURL(rawURL)
+	return err
 }
 
 func registerRunner(p domain.Platform, r platformRunner) {

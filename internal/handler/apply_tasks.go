@@ -60,14 +60,7 @@ func (h *BotHandlers) applyTask(ctx context.Context, userID, id string) (ApplyTa
 }
 
 func validApplyTaskURL(raw string) bool {
-	u, err := url.Parse(raw)
-	if err != nil || u.Scheme != "https" || u.User != nil {
-		return false
-	}
-	host := strings.ToLower(u.Hostname())
-	seek := host == "seek.com" || strings.HasSuffix(host, ".seek.com") || host == "seek.com.au" || strings.HasSuffix(host, ".seek.com.au")
-	linkedin := host == "linkedin.com" || strings.HasSuffix(host, ".linkedin.com")
-	return (seek && strings.HasPrefix(u.Path, "/job/")) || (linkedin && strings.HasPrefix(u.Path, "/jobs/"))
+	return bot.ValidateAIApplyURL(raw) == nil
 }
 
 // StartApplyTask returns as soon as work is durably claimed. The client's ID
@@ -90,7 +83,7 @@ func (h *BotHandlers) StartApplyTask(w http.ResponseWriter, r *http.Request) {
 	}
 	req.URL = strings.TrimSpace(req.URL)
 	if _, err := uuid.Parse(req.ID); err != nil || !validApplyTaskURL(req.URL) {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"message": "a request ID and direct LinkedIn or SEEK job URL are required"})
+		writeJSON(w, http.StatusBadRequest, map[string]string{"message": "A request ID and direct HTTPS job URL are required. AI Apply supports only Seek Quick Apply and LinkedIn Easy Apply."})
 		return
 	}
 	userID := auth.UserIDFromCtx(r.Context())
@@ -200,7 +193,10 @@ func (h *BotHandlers) runApplyTask(ctx context.Context, userID string, t ApplyTa
 		response["status"] = "already_applied"
 	case errors.Is(err, bot.ErrNotEasyApply):
 		response["status"] = "not_easy_apply"
-		response["message"] = "This job requires a manual application and is in Top Matches."
+		response["message"] = "AI Apply works only with Seek Quick Apply jobs. This listing requires a manual application."
+		if u, parseErr := url.Parse(t.URL); parseErr == nil && (strings.ToLower(u.Hostname()) == "linkedin.com" || strings.HasSuffix(strings.ToLower(u.Hostname()), ".linkedin.com")) {
+			response["message"] = "AI Apply works only with LinkedIn Easy Apply jobs. This listing requires a manual application."
+		}
 	case err != nil:
 		state, message = "failed", err.Error()
 		if errors.Is(ctx.Err(), context.Canceled) {

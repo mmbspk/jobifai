@@ -310,8 +310,8 @@ html[data-theme='light'] {
 .ai-fields label:first-child { grid-column: 1 / -1; }
 .ai-fields :is(input,select), .ai-submit { height: 40px; min-width: 0; }
 .ai-submit { background: #7039bb; color: white; padding: 0 16px; }
-.ai-submit:hover { background: #592998; }
-.ai-submit:disabled { opacity: .55; cursor: default; }
+.ai-submit:hover:not(:disabled) { background: #592998; }
+.ai-submit:disabled { opacity: .45; cursor: not-allowed; }
 .log-sources { display: flex; flex: none; gap: 4px; padding: 6px 12px; }
 .log-sources button { padding: 5px 10px; color: var(--color-text-muted); }
 .log-sources button:is(:hover,[aria-pressed=true]) { background: var(--color-accent-soft); color: var(--color-accent); }

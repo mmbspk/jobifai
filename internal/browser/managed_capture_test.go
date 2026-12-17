@@ -26,7 +26,7 @@ func managedCaptureBrowser(t *testing.T) *rod.Browser {
 	router.MustAdd("*", func(request *rod.Hijack) {
 		html := `<header><a href='/oauth/login'>Sign in</a><div style='display:none' data-automation='profile-link'>Profile</div></header>`
 		if request.Request.URL().Path == "/signed-in" {
-			html = `<header><div data-automation='sign-in-register'><button data-automation='account name' aria-label='Profile Avatar'>Profile Avatar</button></div></header>`
+			html = `<header><div data-automation='sign-in-register'><button data-automation='account name' aria-label='Profile Avatar'>Profile Avatar</button></div></header><script>window.initialSessionState=localStorage.getItem('auth-fixture')</script>`
 		}
 		request.Response.SetHeader("Content-Type", "text/html")
 		request.Response.SetBody("<!doctype html><html><body>" + html + "</body></html>")
@@ -99,6 +99,50 @@ func TestManagedCaptureCannotUseForeignTabOrAnotherUser(t *testing.T) {
 	require.ErrorIs(t, err, ErrNotLoggedIn)
 	_, pending := m.PendingSession("owner", "seek")
 	require.True(t, pending)
+}
+
+func TestSeekStorageTransfersToIsolatedBrowserBeforePageScripts(t *testing.T) {
+	source := managedCaptureBrowser(t)
+	capturePage(t, source, "https://au.seek.com/signed-in")
+	pages, err := source.Pages()
+	require.NoError(t, err)
+	_, err = pages[0].Eval(`() => localStorage.setItem('auth-fixture', 'saved-state')`)
+	require.NoError(t, err)
+	m := NewManager()
+	m.sessions["pending"] = &Session{ID: "pending", UserID: "owner", Platform: "seek", Browser: source}
+	raw, err := m.CaptureCookiesWithCommit(t.Context(), "owner", "pending", func([]byte) error { return nil })
+	require.NoError(t, err)
+	state, err := UnmarshalSession(raw)
+	require.NoError(t, err)
+	require.Equal(t, "saved-state", state.LocalStorage["https://au.seek.com"]["auth-fixture"])
+
+	dest := managedCaptureBrowser(t)
+	page, err := dest.Page(proto.TargetCreateTarget{URL: "about:blank"})
+	require.NoError(t, err)
+	remove, err := RestoreSessionStorage(page, "seek", state)
+	require.NoError(t, err)
+	require.NoError(t, page.Navigate("https://au.seek.com/signed-in"))
+	require.NoError(t, page.WaitLoad())
+	value, err := page.Eval(`() => window.initialSessionState`)
+	require.NoError(t, err)
+	require.Equal(t, "saved-state", value.Value.String())
+	require.NoError(t, remove())
+	_, err = page.Eval(`() => localStorage.setItem('auth-fixture', 'rotated-state')`)
+	require.NoError(t, err)
+	require.NoError(t, page.Navigate("https://au.seek.com/signed-in"))
+	require.NoError(t, page.WaitLoad())
+	value, err = page.Eval(`() => localStorage.getItem('auth-fixture')`)
+	require.NoError(t, err)
+	require.Equal(t, "rotated-state", value.Value.String(), "navigation must not replay consumed tokens")
+	state.LocalStorage["https://foreign.example"] = map[string]string{"auth-fixture": "must-not-transfer"}
+	remove, err = RestoreSessionStorage(page, "seek", state)
+	require.NoError(t, err)
+	require.NoError(t, page.Navigate("https://foreign.example/signed-in"))
+	require.NoError(t, page.WaitLoad())
+	value, err = page.Eval(`() => localStorage.getItem('auth-fixture')`)
+	require.NoError(t, err)
+	require.True(t, value.Value.Nil())
+	require.NoError(t, remove())
 }
 
 func TestSessionSeekRecoveryTargetPreservesNativeContinuation(t *testing.T) {

@@ -75,9 +75,9 @@ Errors: 404 not found or other user's; 409 stale revision or invalid state; 400 
 
 `answer` uses the same rules as `POST /api/settings/application-answers/reviews/{id}/confirm`: the answer must be one of the original options for choice controls, and `reuse` follows `AnswerMeaningConfirmation` (scope `question` | `employer` | `equivalent`). Permissions default to employer scope in the UI.
 
-## Generate → AI Apply
+## Dashboard → AI Apply
 
-The existing AI Apply result gains `input_request_id` (string, optional) when the application is waiting for input instead of failing. The UI then shows that request inline using the same answer component as the queue.
+The AI Apply result includes `input_request_id` (string, optional) when the application is waiting for input instead of failing. AI Apply shows an **Action needed** status and the shared **View questions** banner. Questions are answered in the same side panel used by the Automation Bot, not inline in the AI Apply card. Closing the side panel keeps answer drafts.
 
 ## Defaults
 
@@ -85,7 +85,7 @@ Response window 3 minutes; at most 3 live waiting applications, further limited 
 
 ## Retry queue and running bot
 
-The Automation Bot reads its approved retry queue at the start of a run. Retry while that bot is already searching adds the released job to the queue for the next run; it does not interrupt the current job or immediately reopen the released tab. Generate AI Apply is a separate direct run. The UI must say the job is queued, not imply a submission or an immediate attempt.
+The Automation Bot reads its approved retry queue at the start of a run. Retry while that bot is already searching adds the released job to the queue for the next run; it does not interrupt the current job or immediately reopen the released tab. Dashboard AI Apply is a separate direct run. The UI must say the job is queued, not imply a submission or an immediate attempt.
 
 The 2026-12-15 Care GP attempt exposed a mismatch: three questions shared one job, but the old Retry endpoint marked only the clicked question as retried. The first click queued the job; the remaining cards still offered Retry and a later click returned 409, which the UI incorrectly called a changed question. The retry transaction now checks all linked questions, queues the listing once (even when separate attempts assigned it different internal job IDs), closes all its cards together, and treats an already queued closed card as an idempotent success. A pending answer has a distinct 409 message.
 

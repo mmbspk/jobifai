@@ -13,6 +13,21 @@ one dispatch path for batch, approved queue and direct submissions. Discovery,
 scoring and the requirement to review a listing retain their existing contracts.
 Unsupported destinations continue to require manual application.
 
+**Dashboard → AI Apply** supports only direct HTTPS Seek job URLs with **Quick
+Apply** and LinkedIn job URLs with **Easy Apply**. Unsupported sites, malformed
+URLs and search-page URLs disable **Apply now**. The live listing's native apply
+type is checked before scoring or document preparation; external applications
+are rejected with a site-specific message, even when the external ATS pilot is
+enabled. Eligibility cannot be inferred from the URL alone.
+
+Seek Connect sessions preserve origin-scoped SPA authentication storage together
+with cookies in the encrypted session store. AI Apply restores that state into
+its separate Chrome profile before Seek loads, without taking over the bot's
+profile. Sessions saved before this storage capture was introduced may need one
+reconnection through **Settings → Connect → Seek**, followed by **Save session**.
+If restoration fails, no application is started; reconnect rather than repeatedly
+retrying with a guest browser.
+
 LinkedIn listing titles may be truncated and include preserved trailing spaces.
 Title comparison normalizes that presentation without bypassing listing identity
 checks. Verified external listings are scored before routing: qualifying manual

@@ -11,8 +11,19 @@ import { inputClassName } from '../ui/input'
 import { Button } from '../ui/button'
 import { useQuota } from '../../hooks/useQuota'
 import { ApplicationInputBanner } from '../applicationInput/ApplicationInputBanner'
-import { useApplicationInputSummary } from '../../hooks/useApplicationInput'
-import { ApplicationInputInline } from '../applicationInput/ApplicationInputInline'
+
+function supportedApplySite(raw: string): 'seek' | 'linkedin' | null {
+  try {
+    const url = new URL(raw.trim())
+    if (url.protocol !== 'https:' || url.username || url.password || url.port) return null
+    const host = url.hostname.toLowerCase()
+    if ((host === 'seek.com' || host.endsWith('.seek.com') || host === 'seek.com.au' || host.endsWith('.seek.com.au')) && /^\/job\/[0-9]+\/?$/.test(url.pathname)) return 'seek'
+    if ((host === 'linkedin.com' || host.endsWith('.linkedin.com')) && /^\/jobs\/view\/(?:[0-9]+|[^/]+-[0-9]+)\/?$/.test(url.pathname)) return 'linkedin'
+    return null
+  } catch {
+    return null
+  }
+}
 
 export function AIApplyPanel() {
   const [searchParams, setSearchParams] = useSearchParams()
@@ -114,7 +125,7 @@ export function AIApplyPanel() {
   }
 
   async function runApply(force = false) {
-    if (applyLoading) return
+    if (applyLoading || !supportedApplySite(applyUrl)) return
     setCancelError('')
     setApplyStarting(true)
     freshApplyLink.current = false
@@ -149,26 +160,31 @@ export function AIApplyPanel() {
   const taskInput = applyTask?.input_request_id || applyTask?.response?.input_request_id
   const applyInputRequestId = applyLoading ? taskInput
     : applyResponse?.input_request_id || (applyTask?.url === applyUrl.trim() ? taskInput : undefined)
-  const canStartApply = !aiDisabled && !applyLoading && !applyTaskPending && !applyTaskUnavailable && applyUrl.trim().startsWith('http')
+  const applySite = supportedApplySite(applyUrl)
+  const canStartApply = !aiDisabled && !applyLoading && !applyTaskPending && !applyTaskUnavailable && !!applySite
 
-  const { total } = useApplicationInputSummary()
   const status = applyInputRequestId ? 'Action needed' : applyLoading ? 'Running'
     : applyError && applyTask?.state === 'cancelled' ? 'Cancelled'
     : applyError ? 'Failed' : applyResponse?.status === 'applied' ? 'Applied'
     : applyResponse?.status === 'score_warning' ? 'Review score' : ''
   return (
     <div className="ai-apply">
-      <ApplicationInputBanner hidden={open && !!applyInputRequestId && total <= 1} />
+      <ApplicationInputBanner />
       <button type="button" className="ai-toggle" aria-label={status ? `AI Apply ${status}` : 'AI Apply'} aria-expanded={open} aria-controls="ai-apply-form" onClick={() => setOpen(!open)}>
         <Sparkles size={15} /> AI Apply
         {status && <span role="status">{status}</span>}
         <ChevronDown size={15} className={open ? 'rotate-180' : ''} />
       </button>
       <div id="ai-apply-form" hidden={!open} className="space-y-3">
+        <p id="ai-apply-supported-sites" className="text-sm text-[var(--color-text-muted)]">
+          AI Apply supports only Seek Quick Apply and LinkedIn Easy Apply jobs. We check the listing's application type before evaluating the job or preparing documents.
+        </p>
         {applyLoading ? (
           <div className="flex items-center gap-3">
             <div className="min-w-0 flex-1 text-sm">
-              {!applyInputRequestId && <p className="flex items-center gap-2"><Loader2 size={14} className="animate-spin" />AI Apply is running</p>}
+              {applyInputRequestId
+                ? <p>AI Apply needs your answer</p>
+                : <p className="flex items-center gap-2"><Loader2 size={14} className="animate-spin" />AI Apply is running</p>}
               <p className="truncate text-xs">{applyTask?.url ?? applyUrl}</p>
             </div>
             <Button type="button" variant="secondary" disabled={applyStarting || applyTask?.state !== 'running'} onClick={cancelApply}>Cancel</Button>
@@ -184,6 +200,8 @@ export function AIApplyPanel() {
                 setApplyError(null)
                 pendingApplyRequest.current = null
               }} disabled={applyLoading}
+                aria-describedby="ai-apply-supported-sites"
+                aria-invalid={!!applyUrl.trim() && !applySite}
                 placeholder="https://linkedin.com/jobs/view/… or https://seek.com.au/job/…"
                 className={inputClassName.replace('py-2', 'py-2.5')}
               />
@@ -203,9 +221,9 @@ export function AIApplyPanel() {
             <button type="submit" className="ai-submit" disabled={!canStartApply}>Apply now</button>
           </form>
         )}
+        {!!applyUrl.trim() && !applySite && !applyLoading && <p role="alert" className="text-sm text-[var(--color-warn)]">Enter a direct HTTPS Seek job URL or LinkedIn job URL. Other sites and search-page URLs are not supported.</p>}
         {cancelError && applyLoading && <p role="alert">{cancelError}</p>}
         {aiDisabled && !applyLoading && <p className="text-sm">AI credits used up.</p>}
-        {applyInputRequestId && <ApplicationInputInline requestId={applyInputRequestId} />}
         {applyTaskUnavailable && (
           <div role="alert" className="text-sm text-[var(--color-warn)]">
             Could not restore AI Apply status. Check it before starting another application.
@@ -243,12 +261,12 @@ export function AIApplyPanel() {
               className="absolute top-3 right-3 text-[var(--color-text-dim)] hover:text-[var(--color-text-muted)] transition-colors">
               <X size={14} />
             </button>
-            <p className="text-sm font-medium text-[var(--color-text-muted)]">No Easy Apply</p>
+            <p className="text-sm font-medium text-[var(--color-text-muted)]">{applySite === 'seek' ? 'Seek Quick Apply required' : 'LinkedIn Easy Apply required'}</p>
             <p className="text-sm text-[var(--color-text-dim)] mt-1">
               {applyResponse.role && applyResponse.company
                 ? <><strong>{applyResponse.role}</strong> at <strong>{applyResponse.company}</strong>. </>
                 : null}
-              {applyResponse.message ?? 'This job does not support Easy Apply / Quick Apply. It has been added to your Top Matches for manual application.'}
+              {applyResponse.message ?? (applySite === 'seek' ? 'AI Apply works only with Seek Quick Apply jobs.' : 'AI Apply works only with LinkedIn Easy Apply jobs.')}
             </p>
           </div>
         )}

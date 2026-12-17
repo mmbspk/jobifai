@@ -1,5 +1,5 @@
 import { AIApplyPanel } from '../components/automation/AIApplyPanel'
-import { render, screen, waitFor } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { Link, MemoryRouter, Route, Routes } from 'react-router-dom'
@@ -8,6 +8,9 @@ import { Generate } from './Generate'
 import { settingsApi } from '../api/settings'
 import { botApi, type ApplyTask } from '../api/bot'
 import { lastGenerateTab, rememberGenerateTab } from '../state/generateNavigation'
+import { applicationInputApi } from '../api/applicationInput'
+import { ApplicationInputPanel } from '../components/applicationInput/ApplicationInputPanel'
+import { applicationInputStore } from '../state/applicationInputStore'
 
 vi.mock('../components/documents/DocumentCreation', () => ({ DocumentCreation: ({ kind }: { kind: string }) => <p>Document creation: {kind}</p> }))
 
@@ -18,6 +21,9 @@ vi.mock('../api/bot', () => ({ botApi: {
 } }))
 
 vi.mock('../hooks/useQuota', () => ({ useQuota: () => ({ aiDisabled: false, data: null }) }))
+vi.mock('../api/applicationInput', () => ({ applicationInputApi: {
+  summary: vi.fn(), requests: vi.fn(),
+} }))
 vi.mock('../api/settings', () => ({ settingsApi: {
   markets: { list: vi.fn(async () => []) }, general: { get: vi.fn(async () => ({})) },
   resume: { get: vi.fn(async () => ({})) },
@@ -36,11 +42,78 @@ beforeEach(() => {
   vi.clearAllMocks()
   localStorage.clear()
   sessionStorage.clear()
+  applicationInputStore.reset()
+  vi.mocked(applicationInputApi.summary).mockResolvedValue({ waiting: 0, deferred: 0, intake_paused: false })
+  vi.mocked(applicationInputApi.requests).mockResolvedValue({ items: [] })
   vi.mocked(botApi.currentApplyTask).mockResolvedValue({ task: null })
   vi.mocked(settingsApi.resume.get).mockResolvedValue({})
 })
 
 describe('AI Apply retries and background work', () => {
+  it.each(['running', 'succeeded'] as const)('opens %s AI Apply questions in the shared side panel instead of inline', async state => {
+    const user = userEvent.setup()
+    const url = 'https://au.seek.com/job/123'
+    vi.mocked(applicationInputApi.summary).mockResolvedValue({ waiting: state === 'running' ? 1 : 0, deferred: state === 'succeeded' ? 1 : 0, intake_paused: false })
+    vi.mocked(applicationInputApi.requests).mockResolvedValue({ items: [{
+      id: 'ai-question', review_id: 'review-1', kind: 'missing_information',
+      state: state === 'running' ? 'waiting' : 'deferred', live: state === 'running',
+      question: 'When can you start?', reason: 'Your availability is missing.',
+      field: { version: 1, type: 'text' }, revision: 1, created_at: '', updated_at: '',
+      jobs: [{ job_id: 'job-1', title: 'Coordinator', employer: 'Company', link: url, source: 'ai_apply' }],
+    }] })
+    vi.mocked(botApi.currentApplyTask).mockResolvedValue({ task: {
+      id: 'needs-answer', url, market: '', force: false, state, started_at: '',
+      input_request_id: 'ai-question',
+      response: state === 'succeeded' ? { status: 'input_deferred', input_request_id: 'ai-question' } : undefined,
+    } })
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(<QueryClientProvider client={qc}><MemoryRouter initialEntries={['/?tab=apply&url=' + encodeURIComponent(url)]}>
+      <AIApplyPanel /><ApplicationInputPanel />
+    </MemoryRouter></QueryClientProvider>)
+    await screen.findByRole('button', { name: 'AI Apply Action needed' })
+    expect(screen.queryByRole('region', { name: 'Question for this application' })).not.toBeInTheDocument()
+    expect(screen.queryByText('When can you start?')).not.toBeInTheDocument()
+    const opener = await screen.findByRole('button', { name: 'View questions' })
+    await user.click(opener)
+    const dialog = await screen.findByRole('dialog', { name: 'Questions for your applications' })
+    expect(await within(dialog).findByText('When can you start?')).toBeVisible()
+    await user.type(within(dialog).getByRole('textbox', { name: 'Your answer' }), 'Next month')
+    await user.click(within(dialog).getByRole('button', { name: 'Close questions' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    expect(opener).toHaveFocus()
+    await user.click(opener)
+    expect(await screen.findByRole('textbox', { name: 'Your answer' })).toHaveValue('Next month')
+    expect(botApi.startApplyTask).not.toHaveBeenCalled()
+  })
+  it('disables Apply now for unsupported sites and non-listing URLs', async () => {
+    const user = userEvent.setup()
+    renderGenerate('apply')
+    const input = screen.getByRole('textbox', { name: 'Job posting URL' })
+    const apply = screen.getByRole('button', { name: 'Apply now' })
+    for (const url of ['https://example.com/job/123', 'https://seek.com.evil.example/job/123', 'http://au.seek.com/job/123', 'https://www.linkedin.com/jobs/search/', 'https://au.seek.com/job/no-id']) {
+      await user.clear(input)
+      await user.type(input, url)
+      expect(apply).toBeDisabled()
+      expect(input).toHaveAttribute('aria-invalid', 'true')
+    }
+    await user.clear(input)
+    await user.type(input, 'https://au.seek.com/job/96450973')
+    await waitFor(() => expect(apply).toBeEnabled())
+    expect(input).toHaveAttribute('aria-invalid', 'false')
+    expect(screen.getByText(/AI Apply supports only Seek Quick Apply and LinkedIn Easy Apply jobs/)).toBeVisible()
+    expect(botApi.startApplyTask).not.toHaveBeenCalled()
+  })
+  it.each([
+    ['https://au.seek.com/job/123', 'Seek Quick Apply required'],
+    ['https://www.linkedin.com/jobs/view/123', 'LinkedIn Easy Apply required'],
+  ])('names the native application requirement for %s', async (url, message) => {
+    localStorage.setItem('jobifai:ai-apply:test-user', JSON.stringify({ url }))
+    vi.mocked(botApi.currentApplyTask).mockResolvedValue({ task: { id: 'non-native', url, market: '', force: false, state: 'succeeded', started_at: '', response: { status: 'not_easy_apply' } } })
+    renderGenerate('apply')
+    expect(await screen.findByText(message)).toBeVisible()
+    expect(screen.queryByText(/added to your Top Matches/)).not.toBeInTheDocument()
+    expect(botApi.startApplyTask).not.toHaveBeenCalled()
+  })
   it.each([['resume', 'resume'], ['cover', 'cover_letter']])('keeps ordinary tab memory while visiting %s document creation', async (tab, kind) => {
     const user = userEvent.setup()
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
