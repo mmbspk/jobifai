@@ -1,12 +1,14 @@
 package handler
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/user/jobifai/internal/auth"
@@ -427,6 +429,78 @@ func (h *ResumeHandlers) CheckHalal(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, verdict)
+}
+
+// POST /api/resume/suggest-salary
+func (h *ResumeHandlers) SuggestSalary(w http.ResponseWriter, r *http.Request) {
+	userID := auth.UserIDFromCtx(r.Context())
+	if err := r.ParseMultipartForm(4 << 20); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"message": msgBadMultipart})
+		return
+	}
+
+	jobURL := strings.TrimSpace(r.FormValue("job_url"))
+	jobDesc := strings.TrimSpace(r.FormValue("job_description"))
+	if jobURL == "" && jobDesc == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"message": "job_url or job_description is required"})
+		return
+	}
+	if h.svc.SalaryResearcherFactory == nil {
+		unprocessable(w, msgNoLLM)
+		return
+	}
+	researcher := h.svc.SalaryResearcherFactory(userID)
+	if researcher == nil {
+		unprocessable(w, msgNoLLM)
+		return
+	}
+
+	if jobDesc == "" && jobURL != "" {
+		fetched, err := h.fetchJobPage(r.Context(), jobURL)
+		if err != nil {
+			writeJobPageFailure(w, err)
+			return
+		}
+		jobDesc = fetched
+	}
+
+	var jobContext strings.Builder
+	if jobURL != "" {
+		jobContext.WriteString("Job URL: " + jobURL + "\n")
+		if loc := h.fetchJobLocation(r.Context(), jobURL); loc != "" {
+			jobContext.WriteString("Job location: " + loc + "\n")
+		}
+	}
+	if jobDesc != "" {
+		jobContext.WriteString("Job Description:\n" + jobDesc + "\n")
+	}
+
+	result, err := researcher.SuggestSalary(
+		r.Context(),
+		jobContext.String(),
+		r.FormValue("market"),
+		r.FormValue("prompt_hint"),
+	)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"message": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, result)
+}
+
+// fetchJobLocation returns the location shown on the job site, or "" if it
+// cannot be read; salary suggestions still work without it.
+func (h *ResumeHandlers) fetchJobLocation(ctx context.Context, jobURL string) string {
+	if h.svc.FetchJobLocation == nil {
+		return ""
+	}
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	loc, err := h.svc.FetchJobLocation(ctx, jobURL)
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(loc)
 }
 
 // POST /api/resume/answer-questions

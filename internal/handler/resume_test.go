@@ -25,6 +25,7 @@ func newResumeRouter(t *testing.T) (http.Handler, *handler.Services, string) {
 	svc.EvaluatorFactory = eval
 	svc.HalalCheckerFactory = halal
 	svc.QuestionAnswererFactory = answerer
+	svc.SalaryResearcherFactory = func(string) handler.JobSalaryResearcher { return stubSalaryResearcher{} }
 	svc.FileToText = noopFileToText
 	svc.FetchJobPage = func(_ context.Context, url string) (string, error) {
 		return "Job description for " + url, nil
@@ -110,6 +111,37 @@ func TestResume_CheckHalal_ReturnsVerdict(t *testing.T) {
 	assert.Equal(t, "HALAL", verdict.Verdict)
 }
 
+func TestResume_SuggestSalary_ReturnsSingleRange(t *testing.T) {
+	router, _, token := newResumeRouter(t)
+	w := authPostMultipart(t, router, "/api/resume/suggest-salary", token, map[string]string{
+		"job_description": "Operations manager role.",
+		"market":          "Australia",
+	})
+	require.Equal(t, http.StatusOK, w.Code)
+
+	var suggestion domain.SalarySuggestion
+	require.NoError(t, json.NewDecoder(w.Body).Decode(&suggestion))
+	assert.Equal(t, "85,000 - 115,000", suggestion.Range)
+	assert.Contains(t, suggestion.Reasoning, "Australia")
+}
+
+func TestResume_SuggestSalary_IncludesLocationFromJobSite(t *testing.T) {
+	router, svc, token := newResumeRouter(t)
+	svc.FetchJobLocation = func(_ context.Context, _ string) (string, error) { return "Greater Adelaide Area", nil }
+	w := authPostMultipart(t, router, "/api/resume/suggest-salary", token, map[string]string{"job_url": "https://example.com/jobs/1"})
+	require.Equal(t, http.StatusOK, w.Code)
+
+	var suggestion domain.SalarySuggestion
+	require.NoError(t, json.NewDecoder(w.Body).Decode(&suggestion))
+	assert.Contains(t, suggestion.Reasoning, "Job location: Greater Adelaide Area")
+}
+
+func TestResume_SuggestSalary_RequiresJobContext(t *testing.T) {
+	router, _, token := newResumeRouter(t)
+	w := authPostMultipart(t, router, "/api/resume/suggest-salary", token, nil)
+	assert.Equal(t, http.StatusBadRequest, w.Code)
+}
+
 func TestResume_AnswerQuestions_ReturnsAnswers(t *testing.T) {
 	router, _, token := newResumeRouter(t)
 	saveResumeProfile(t, router, token, sampleResumeProfile())
@@ -145,6 +177,12 @@ func newResumeRouterWithMockLLM(t *testing.T, llmResponse string) (http.Handler,
 		}
 		return resume.NewScorer(mockllm.NewClaudeClient(t, srv))
 	}
+	svc.SalaryResearcherFactory = func(uid string) handler.JobSalaryResearcher {
+		if !svc.Secrets.Has(uid, "llm_api_key") {
+			return nil
+		}
+		return resume.NewSalaryResearcher(mockllm.NewClaudeClient(t, srv))
+	}
 	svc.LLMFactory = func(uid string) (handler.ResumeExtractor, handler.ResumeTailor) {
 		if !svc.Secrets.Has(uid, "llm_api_key") {
 			return nil, nil
@@ -160,6 +198,18 @@ func newResumeRouterWithMockLLM(t *testing.T, llmResponse string) (http.Handler,
 	saveResumeProfile(t, router, token, sampleResumeProfile())
 
 	return handler.NewRouter(svc), svc, token
+}
+
+func TestResume_SuggestSalary_MockLLMProductionFactoryShape(t *testing.T) {
+	response := `{"range":"95,000 - 105,000","currency":"AUD","pay_period":"year","reasoning":"The posting states the range.","confidence":"high"}`
+	router, _, token := newResumeRouterWithMockLLM(t, response)
+	w := authPostMultipart(t, router, "/api/resume/suggest-salary", token, map[string]string{
+		"job_description": "Salary: A$95,000-A$105,000. Operations role.",
+	})
+	require.Equal(t, http.StatusOK, w.Code)
+	var suggestion domain.SalarySuggestion
+	require.NoError(t, json.NewDecoder(w.Body).Decode(&suggestion))
+	assert.Equal(t, "95,000 - 105,000", suggestion.Range)
 }
 
 func TestResume_Evaluate_MockLLMHTTP_ProductionFactoryShape(t *testing.T) {

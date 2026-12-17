@@ -203,6 +203,7 @@ func NewRouter(svc *Services) *chi.Mux {
 			r.Post("/evaluate", resume.EvaluateJob)
 			r.Post("/check-halal", resume.CheckHalal)
 			r.Post("/answer-questions", resume.AnswerQuestions)
+			r.Post("/suggest-salary", resume.SuggestSalary)
 		})
 
 		// ── Settings ─────────────────────────────────────────────────
