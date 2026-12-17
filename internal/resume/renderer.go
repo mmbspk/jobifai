@@ -46,14 +46,10 @@ func (r *PDFRenderer) RenderResume(ctx context.Context, profile *domain.ResumePr
 		return nil, err
 	}
 	labels := DefaultSectionLabels()
-	version := PDFRendererVersion
 	if opts != nil {
 		labels = opts.SectionLabels
-		if opts.RendererVersion != "" {
-			version = opts.RendererVersion
-		}
 	}
-	html, err := renderResumeHTMLVersion(profile, css, labels, version)
+	html, err := renderResumeHTML(profile, css, labels)
 	if err != nil {
 		return nil, err
 	}
@@ -223,16 +219,7 @@ a.profile-link { color: inherit; text-decoration: underline; overflow-wrap: anyw
 </body></html>`))
 
 func renderResumeHTML(p *domain.ResumeProfile, css string, labels SectionLabels) (string, error) {
-	return renderResumeHTMLVersion(p, css, labels, PDFRendererVersion)
-}
-
-func renderResumeHTMLVersion(p *domain.ResumeProfile, css string, labels SectionLabels, version string) (string, error) {
-	if version != PDFRendererVersion && version != PreviousPDFRendererVersion && version != LegacyPDFRendererVersion {
-		return "", fmt.Errorf("unsupported resume renderer version %q", version)
-	}
-	if version == PDFRendererVersion {
-		css += atsResumeCSS
-	}
+	css += atsResumeCSS
 	var buf bytes.Buffer
 	data := struct {
 		P            *domain.ResumeProfile
@@ -240,7 +227,7 @@ func renderResumeHTMLVersion(p *domain.ResumeProfile, css string, labels Section
 		CSS          template.CSS
 		LinksEnabled bool
 		ATSEnabled   bool
-	}{P: p, L: labels, CSS: template.CSS(css), LinksEnabled: version != LegacyPDFRendererVersion, ATSEnabled: version == PDFRendererVersion}
+	}{P: p, L: labels, CSS: template.CSS(css), LinksEnabled: true, ATSEnabled: true}
 	if err := resumeTempl.Execute(&buf, data); err != nil {
 		return "", fmt.Errorf("render resume html: %w", err)
 	}

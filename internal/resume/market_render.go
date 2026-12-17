@@ -1,9 +1,7 @@
 package resume
 
 const (
-	PDFRendererVersion         = "jobifai-pdf-v3"
-	PreviousPDFRendererVersion = "jobifai-pdf-v2"
-	LegacyPDFRendererVersion   = "jobifai-pdf-v1"
+	PDFRendererVersion = "jobifai-pdf-v3"
 )
 
 // SectionLabels are PDF section headings. Defaults are English; markets override via YAML for future locale packs.
@@ -62,6 +60,5 @@ func (m *MarketPrompts) LabelsOrDefault() SectionLabels {
 
 // RenderOptions optional PDF rendering overrides (market section headings, etc.).
 type RenderOptions struct {
-	SectionLabels   SectionLabels
-	RendererVersion string
+	SectionLabels SectionLabels
 }

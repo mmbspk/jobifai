@@ -16,7 +16,7 @@ func TestNewResumeRendererUsesSingleReadingOrder(t *testing.T) {
 		EducationDetails:    []domain.EducationDetail{{EducationLevel: "Bachelor of Arts", FieldOfStudy: "History", Institution: "City University", Location: "Melbourne, Australia", YearOfCompletion: "2020"}},
 	}
 	labels := DefaultSectionLabels()
-	newHTML, err := renderResumeHTMLVersion(p, `.two-column { display: grid; grid-template-columns: 1fr 1fr; }`, labels, PDFRendererVersion)
+	newHTML, err := renderResumeHTML(p, `.two-column { display: grid; grid-template-columns: 1fr 1fr; }`, labels)
 	require.NoError(t, err)
 	require.Contains(t, newHTML, "<h2>Skills</h2>")
 	require.Contains(t, newHTML, ".two-column { display: block; }")
@@ -25,10 +25,6 @@ func TestNewResumeRendererUsesSingleReadingOrder(t *testing.T) {
 		require.Contains(t, newHTML, want)
 	}
 
-	oldHTML, err := renderResumeHTMLVersion(p, `.two-column { display: grid; }`, labels, PreviousPDFRendererVersion)
-	require.NoError(t, err)
-	require.NotContains(t, oldHTML, ".two-column { display: block; }")
-	require.NotContains(t, oldHTML, "Employer: Harbor Co")
 }
 
 func TestTailoredHistoryCannotDropLocationsOrEducation(t *testing.T) {
