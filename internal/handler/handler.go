@@ -103,6 +103,8 @@ type Services struct {
 	FileToText func(r io.Reader, filename string) (string, error)
 	// FetchJobPage retrieves the text content of a job posting URL.
 	FetchJobPage func(ctx context.Context, url string) (string, error)
+	// FetchJobLocation returns the posted location of a job URL (best effort, may be empty).
+	FetchJobLocation func(ctx context.Context, url string) (string, error)
 	// MarketLoader loads market metadata from a YAML file path.
 	// Returns the domain.ResumeMarket (Name, YAMLFile, HasCSS) or an error.
 	MarketLoader func(path, yamlFile string) (*domain.ResumeMarket, error)

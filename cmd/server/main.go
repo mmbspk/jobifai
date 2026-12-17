@@ -37,6 +37,7 @@ import (
 	"github.com/user/jobifai/internal/resource"
 	"github.com/user/jobifai/internal/resume"
 	"github.com/user/jobifai/internal/retention"
+	"github.com/user/jobifai/internal/scraper"
 	"github.com/user/jobifai/internal/usage"
 	"github.com/user/jobifai/internal/version"
 	jobws "github.com/user/jobifai/internal/ws"
@@ -326,6 +327,7 @@ func main() {
 		StylesDir:            documents.StylesDirRelative,
 		FileToText:           resume.TextFromReader,
 		FetchJobPage:         resume.FetchJobPage,
+		FetchJobLocation:     scraper.FetchJobLocation,
 		JobPages:             pageStore,
 		QuestionCatalog:      &questions.Store{DB: database},
 		FetchVerifiedJobPage: botMgr.FetchJobPage,

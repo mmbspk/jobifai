@@ -125,6 +125,17 @@ func TestResume_SuggestSalary_ReturnsSingleRange(t *testing.T) {
 	assert.Contains(t, suggestion.Reasoning, "Australia")
 }
 
+func TestResume_SuggestSalary_IncludesLocationFromJobSite(t *testing.T) {
+	router, svc, token := newResumeRouter(t)
+	svc.FetchJobLocation = func(_ context.Context, _ string) (string, error) { return "Greater Adelaide Area", nil }
+	w := authPostMultipart(t, router, "/api/resume/suggest-salary", token, map[string]string{"job_url": "https://example.com/jobs/1"})
+	require.Equal(t, http.StatusOK, w.Code)
+
+	var suggestion domain.SalarySuggestion
+	require.NoError(t, json.NewDecoder(w.Body).Decode(&suggestion))
+	assert.Contains(t, suggestion.Reasoning, "Job location: Greater Adelaide Area")
+}
+
 func TestResume_SuggestSalary_RequiresJobContext(t *testing.T) {
 	router, _, token := newResumeRouter(t)
 	w := authPostMultipart(t, router, "/api/resume/suggest-salary", token, nil)

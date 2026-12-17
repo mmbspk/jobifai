@@ -60,10 +60,10 @@ func (stubQuestionAnswerer) AnswerQuestions(_ context.Context, _ *domain.ResumeP
 
 type stubSalaryResearcher struct{}
 
-func (stubSalaryResearcher) SuggestSalary(_ context.Context, _, market, _ string) (domain.SalarySuggestion, error) {
+func (stubSalaryResearcher) SuggestSalary(_ context.Context, jobContext, market, _ string) (domain.SalarySuggestion, error) {
 	return domain.SalarySuggestion{
 		Range: "85,000 - 115,000", Currency: "AUD", PayPeriod: "year",
-		Reasoning: "Estimated for the role in " + market + ".", Confidence: "low",
+		Reasoning: "Estimated for the role in " + market + ". Context: " + jobContext, Confidence: "low",
 	}, nil
 }
 

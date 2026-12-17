@@ -1,12 +1,14 @@
 package handler
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/user/jobifai/internal/auth"
@@ -465,6 +467,9 @@ func (h *ResumeHandlers) SuggestSalary(w http.ResponseWriter, r *http.Request) {
 	var jobContext strings.Builder
 	if jobURL != "" {
 		jobContext.WriteString("Job URL: " + jobURL + "\n")
+		if loc := h.fetchJobLocation(r.Context(), jobURL); loc != "" {
+			jobContext.WriteString("Job location: " + loc + "\n")
+		}
 	}
 	if jobDesc != "" {
 		jobContext.WriteString("Job Description:\n" + jobDesc + "\n")
@@ -481,6 +486,21 @@ func (h *ResumeHandlers) SuggestSalary(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, result)
+}
+
+// fetchJobLocation returns the location shown on the job site, or "" if it
+// cannot be read; salary suggestions still work without it.
+func (h *ResumeHandlers) fetchJobLocation(ctx context.Context, jobURL string) string {
+	if h.svc.FetchJobLocation == nil {
+		return ""
+	}
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	loc, err := h.svc.FetchJobLocation(ctx, jobURL)
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(loc)
 }
 
 // POST /api/resume/answer-questions

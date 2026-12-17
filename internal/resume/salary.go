@@ -46,7 +46,7 @@ func (s *SalaryResearcher) SuggestSalary(ctx context.Context, jobContext, market
 
 func BuildSalaryResearchPrompt(jobContext, market, instructions string) string {
 	var b strings.Builder
-	b.WriteString(`What salary range would be appropriate for this role? Use the job URL, the job description, and the location and employer they reveal. If the posting states a salary, use it; otherwise estimate from what you know about pay for comparable roles at this company and elsewhere in the same country, region or city.
+	b.WriteString(`What salary range would be appropriate for this role? Use the job URL, the job description, the job location if given, and the employer. Base the range on the job's stated location (city, region or country) and name the location you used in your reasoning; if no location is given, say which one you assumed. If the posting states a salary, use it; otherwise estimate from what you know about pay for comparable roles at this company and elsewhere in the same country, region or city.
 
 Respond ONLY with a valid JSON object in this exact structure:
 
