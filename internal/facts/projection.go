@@ -17,7 +17,7 @@ import (
 	"github.com/user/jobifai/internal/domain"
 )
 
-const ProjectionVersion = 2
+const ProjectionVersion = 3
 
 type Link struct {
 	From     string `json:"from"`
@@ -43,7 +43,7 @@ func factID(source, path string) string { return digest([]string{source, path}) 
 // Build projects accepted saved sources. Confirmations must be loaded separately
 // from the owned table; any ResumeProfile.ConfirmedAnswers sidecar is ignored.
 // All scalar passages are preserved for retrieval, even when no curated concept
-// fits. There is no semantic extraction, duration inference or consent inference.
+// fits. Only literal, reviewed values receive additional typed entries.
 func Build(owner string, profile domain.ResumeProfile, prefs domain.WorkPreferences, confirmations []domain.ConfirmedApplicationAnswer, asOf time.Time) (Projection, error) {
 	if strings.TrimSpace(owner) == "" {
 		return Projection{}, fmt.Errorf("fact projection requires an owner")
@@ -214,7 +214,7 @@ func Build(owner string, profile domain.ResumeProfile, prefs domain.WorkPreferen
 	}
 	addDerivedDurations(&projection, byPath, profile, asOf)
 	for _, a := range confirmations {
-		if a.Status != "active" || a.ID == "" || a.Revision < 1 || strings.TrimSpace(a.Meaning.Statement) == "" {
+		if a.Meaning.Kind == "answer_only" || len(a.Scope.ExactJobs) > 0 || a.Status != "active" || a.ID == "" || a.Revision < 1 || strings.TrimSpace(a.Meaning.Statement) == "" {
 			continue
 		}
 		// Preserve confirmed meaning and scope, but do not guess a normalized
@@ -240,6 +240,9 @@ func Build(owner string, profile domain.ResumeProfile, prefs domain.WorkPreferen
 			f.Kind = "permission"
 		}
 		projection.Facts = append(projection.Facts, f)
+		if typed, ok := typedConfirmation(a, f); ok {
+			projection.Facts = append(projection.Facts, typed)
+		}
 	}
 	return projection, nil
 }

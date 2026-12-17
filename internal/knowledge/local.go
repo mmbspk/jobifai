@@ -75,3 +75,29 @@ func LocalMeaning(shape questions.Shape) (questions.Meaning, bool) {
 	}
 	return meaning, true
 }
+
+// privateMeaning enables only representations that already have a checked
+// renderer. A bare number with no unit cannot represent a notice period.
+func privateMeaning(shape questions.Shape, s questions.Semantic) (questions.Meaning, bool) {
+	req := s.Requirement
+	m := questions.Meaning{Signature: LocalPrefix + s.Key(), Requirement: req, Version: s.Version}
+	switch req.Concept {
+	case "notice", "working_hours":
+		return m, req.Unit != "" && (shape.Kind == answerkit.NumberControl || shape.Kind == answerkit.TextControl)
+	case "contact.city":
+		return m, shape.Kind == answerkit.TextControl
+	case "start_date":
+		return m, shape.Kind == answerkit.DateControl
+	case "relocation.willing", "travel":
+		if shape.Kind != answerkit.ChooseOne {
+			return questions.Meaning{}, false
+		}
+		options, ok := questions.DeriveOptionMeanings(req, shape.Options)
+		for i := range options {
+			options[i].Label = questions.Normalize(questions.Shape{Text: options[i].Label}).Text
+		}
+		m.Options = options
+		return m, ok
+	}
+	return questions.Meaning{}, false
+}

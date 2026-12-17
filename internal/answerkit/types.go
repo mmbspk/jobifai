@@ -150,6 +150,8 @@ type Evidence struct {
 }
 
 type Fact struct {
+	// Only typed confirmations require a matching versioned interpretation.
+	SemanticKey  string            `json:"semantic_key,omitempty"`
 	ID           string            `json:"id"`
 	Owner        string            `json:"-"`
 	Concept      string            `json:"concept"`

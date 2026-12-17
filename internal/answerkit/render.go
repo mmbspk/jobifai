@@ -153,6 +153,12 @@ func Render(owner string, fact Fact, req Requirement, control ControlSpec, now t
 	return result
 }
 
+// AppliesTo includes evidence even if this particular control cannot render
+// it. An incompatible control must never resolve a conflict by elimination.
+func AppliesTo(owner string, f Fact, r Requirement, now time.Time) bool {
+	return owner != "" && f.Owner == owner && f.Status == "current" && currentAt(f, now) && f.Kind == r.Kind && f.Concept == r.Concept && sameQualifiers(f.Qualifiers, r.Qualifiers) && scopeAllows(f.Scope, r.Scope)
+}
+
 func currentAt(f Fact, now time.Time) bool {
 	if now.IsZero() {
 		return false

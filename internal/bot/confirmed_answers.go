@@ -27,6 +27,8 @@ func marshalGroundedProfile(p *domain.ResumeProfile) ([]byte, error) {
 		}
 		o := &confirmed[i].Original
 		o.FieldSignature = ""
+		o.JobTitle = ""
+		o.ReviewRevision = 0
 		if o.Field != nil {
 			field := *o.Field
 			field.OptionValues = nil

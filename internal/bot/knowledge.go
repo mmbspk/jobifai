@@ -29,6 +29,10 @@ type AnswerKnowledge interface {
 	ReportRejected(ctx context.Context, user, signature string)
 }
 
+type conflictChecker interface {
+	conflicts(context.Context, string, StepSnapshot, SnapField) bool
+}
+
 type knowledgeBase struct {
 	base *knowledge.Base
 }
@@ -121,13 +125,11 @@ func (k *knowledgeBase) Resolve(ctx context.Context, user string, snap StepSnaps
 	if !ok {
 		return FieldResolution{}, false
 	}
-	q := knowledge.Question{
-		Shape:   shape,
-		Spec:    spec,
-		Scope:   answerkit.Scope{Question: f.FieldSignature(snap.Platform), Employer: snap.EmployerKey, Job: f.JobID, Platform: snap.Platform},
-		Context: map[string]string{"job.title": f.JobTitle, "job.country": knowledge.CountryFromLocation(f.JobLocation)},
-	}
+	q := ownedQuestion(snap, f, shape, spec)
 	result, used, meaning, ok := k.base.Answer(ctx, user, q)
+	if result.Outcome == answerkit.Conflict && f.Required {
+		return FieldResolution{Ref: f.Ref, Source: SourceReview, Action: ActionSkip, Pending: true, Reason: PendingAmbiguous}, true
+	}
 	if !ok {
 		return FieldResolution{}, false
 	}
@@ -261,4 +263,19 @@ func privateTokens(p *domain.ResumeProfile) []string {
 		tokens = append(tokens, e.Company)
 	}
 	return tokens
+}
+
+func ownedQuestion(snap StepSnapshot, f SnapField, shape questions.Shape, spec answerkit.ControlSpec) knowledge.Question {
+	return knowledge.Question{
+		Group:   f.Group,
+		Shape:   shape,
+		Spec:    spec,
+		Scope:   answerkit.Scope{Question: f.FieldSignature(snap.Platform), Employer: snap.EmployerKey, Job: f.JobID, Platform: snap.Platform},
+		Context: map[string]string{"job.title": f.JobTitle, "job.country": knowledge.CountryFromLocation(f.JobLocation)},
+	}
+}
+
+func (k *knowledgeBase) conflicts(ctx context.Context, user string, snap StepSnapshot, f SnapField) bool {
+	shape, ok := questionShape(f)
+	return ok && k.base.Conflicts(ctx, user, ownedQuestion(snap, f, shape, answerkit.ControlSpec{}))
 }

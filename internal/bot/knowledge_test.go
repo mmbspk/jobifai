@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/user/jobifai/internal/answerkit"
+	"github.com/user/jobifai/internal/applicationanswers"
 	"github.com/user/jobifai/internal/config"
 	"github.com/user/jobifai/internal/domain"
 	"github.com/user/jobifai/internal/facts"
@@ -580,4 +581,84 @@ func TestSalaryBandsAreLearnedAndChosenOnlyWhenOneBandHoldsTheExpectation(t *tes
 	require.NoError(t, cfg.Set("first", "resume_profile", p))
 	_, ok = knowledge.Resolve(ctx, "first", makeSnap(field), field)
 	assert.True(t, ok)
+}
+
+func TestTypedConfirmationReplayAndClarification(t *testing.T) {
+	db, cfg, k, _ := knowledgeFixture(t)
+	svc := applicationanswers.NewService(db, cfg)
+	p := domain.ResumeProfile{}
+	require.NoError(t, cfg.Set("first", "resume_profile", &p))
+	confirm := func(id, question, answer, level string) {
+		e := domain.ApplicationAnswerEncounter{ID: id, JobID: id, Employer: "Acme", Platform: "linkedin", FieldSignature: "field-" + id, Question: question, Status: "required", ProfileRevision: applicationanswers.ProfileRevision(&p), Field: &domain.ApplicationAnswerField{Version: 1, Type: "text"}}
+		review, err := svc.RecordEncounter(t.Context(), "first", e)
+		require.NoError(t, err)
+		_, err = svc.Confirm(t.Context(), "first", review, domain.ApplicationAnswerConfirmation{Revision: 1, Answer: answer, Reuse: &domain.AnswerMeaningConfirmation{Scope: level, Meaning: domain.AnswerMeaning{Kind: "fact", Statement: "Question: " + question + "\nConfirmed answer: " + answer}}})
+		require.NoError(t, err)
+	}
+	confirm("1", "Notice period", "three months", "employer")
+	f := SnapField{Ref: "new", Label: "What is your notice period in months?", JobID: "new-job", Type: SnapTypeNumber, Required: true}
+	snap := makeSnap(f)
+	snap.EmployerKey = "Acme"
+	model := &stubLLM{}
+	si := &StepInterpreter{LLM: model, Knowledge: k, KnowledgeUser: "first"}
+	result := interpretOne(t, si, snap, &p)
+	require.Equal(t, SourceFact, result.Source)
+	require.Equal(t, "3", result.Value)
+	_, ok := k.Resolve(t.Context(), "second", snap, f)
+	require.False(t, ok)
+	changed := snap
+	changed.EmployerKey = "Other"
+	_, ok = k.Resolve(t.Context(), "first", changed, f)
+	require.False(t, ok)
+	for _, label := range []string{"What is your notice period in days?", "Earliest start date"} {
+		other := f
+		other.Label = label
+		_, ok = k.Resolve(t.Context(), "first", snap, other)
+		require.False(t, ok)
+	}
+	p.ApplicationDefaults.NoticePeriod = "six months"
+	require.NoError(t, cfg.Set("first", "resume_profile", p))
+	plain := makeSnap(SnapField{Ref: "local", Label: "Notice period", Type: SnapTypeText, Required: true, JobID: "new-job"})
+	plain.EmployerKey = "Acme"
+	require.Equal(t, PendingAmbiguous, interpretOne(t, si, plain, &p).Reason)
+	p.ApplicationDefaults.NoticePeriod = ""
+	require.NoError(t, cfg.Set("first", "resume_profile", p))
+	confirm("2", "What is your notice period in months?", "at least six months", "employer")
+	result = interpretOne(t, si, snap, &p)
+	require.True(t, result.Pending)
+	require.Equal(t, PendingAmbiguous, result.Reason)
+	require.Equal(t, PendingAmbiguous, interpretOne(t, si, plain, &p).Reason, "a generic control cannot choose between conflicting quantities")
+	require.Zero(t, model.calls)
+	var count int
+	require.NoError(t, db.QueryRow("SELECT count(*) FROM question_meanings").Scan(&count))
+	require.Zero(t, count)
+}
+
+func TestTypedPreferenceUsesCurrentOptionsAndHonorsDisputes(t *testing.T) {
+	db, cfg, k, _ := knowledgeFixture(t)
+	svc := applicationanswers.NewService(db, cfg)
+	p := domain.ResumeProfile{}
+	require.NoError(t, cfg.Set("first", "resume_profile", p))
+	question := "Are you willing to travel up to 25%?"
+	id, err := svc.RecordEncounter(t.Context(), "first", domain.ApplicationAnswerEncounter{ID: "travel", JobID: "original", Employer: "Acme", Platform: "linkedin", FieldSignature: "old-control", Question: question, Status: "required", ProfileRevision: applicationanswers.ProfileRevision(&p), Field: &domain.ApplicationAnswerField{Version: 1, Type: "radio", Options: []string{"Yes", "No"}, OptionValues: []string{"private-y", "private-n"}}})
+	require.NoError(t, err)
+	_, err = svc.Confirm(t.Context(), "first", id, domain.ApplicationAnswerConfirmation{Revision: 1, Answer: "No", Reuse: &domain.AnswerMeaningConfirmation{Scope: "equivalent", Meaning: domain.AnswerMeaning{Kind: "fact", Statement: "No"}}})
+	require.NoError(t, err)
+	field := SnapField{Ref: "new", Type: SnapTypeSelect, Label: question, Options: []string{"No", "Yes"}, OptionValues: []string{"new-0", "new-1"}, Required: true}
+	snap := makeSnap(field)
+	result, ok := k.Resolve(t.Context(), "first", snap, field)
+	require.True(t, ok)
+	require.Equal(t, "No", result.Value)
+	for _, label := range []string{"Are you willing to travel up to 10%?", "What is your maximum travel percentage?"} {
+		changed := field
+		changed.Label = label
+		_, ok = k.Resolve(t.Context(), "first", snap, changed)
+		require.False(t, ok)
+	}
+	shape, ok := questionShape(field)
+	require.True(t, ok)
+	_, err = db.Exec("INSERT INTO question_meanings(signature,shape_json,requirement_json,state) VALUES(?,'{}','{}','disputed')", questions.Signature(shape))
+	require.NoError(t, err)
+	_, ok = k.Resolve(t.Context(), "first", snap, field)
+	require.False(t, ok)
 }

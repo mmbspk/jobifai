@@ -21,6 +21,8 @@ type AnswerReuseScope struct {
 }
 
 type ConfirmedAnswerOriginal struct {
+	ReviewRevision int64                   `json:"review_revision,omitempty"`
+	JobTitle       string                  `json:"job_title,omitempty"`
 	Question       string                  `json:"question"`
 	Answer         string                  `json:"answer"`
 	Field          *ApplicationAnswerField `json:"field,omitempty"`

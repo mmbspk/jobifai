@@ -9,6 +9,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"math"
+	"reflect"
 	"regexp"
 	"strings"
 	"time"
@@ -23,6 +24,7 @@ import (
 // Question is one current question in neutral form. Spec options carry the
 // current private option IDs and labels; meanings come from the catalog.
 type Question struct {
+	Group   string // private section context, never added to the shared shape
 	Shape   questions.Shape
 	Spec    answerkit.ControlSpec
 	Scope   answerkit.Scope
@@ -195,6 +197,12 @@ func (b *Base) Answer(ctx context.Context, user string, q Question) (answerkit.R
 	if err != nil {
 		return answerkit.Result{}, nil, none, false
 	}
+	semantic := questions.Describe(q.Shape.Text, q.Shape.Help)
+	if q.Group != "" {
+		semantic = questions.Semantic{}
+	}
+	privateOnly := false
+	catalogued := found
 	if found {
 		if err := b.Questions.RecordSighting(ctx, user, q.Shape); err != nil {
 			log.Debug().Err(err).Msg("answer knowledge: sighting not recorded")
@@ -208,7 +216,14 @@ func (b *Base) Answer(ctx context.Context, user string, q Question) (answerkit.R
 			return answerkit.Result{}, nil, none, false
 		}
 	} else if meaning, found = LocalMeaning(q.Shape); !found {
-		return answerkit.Result{}, nil, none, false
+		if semantic.Key() == "" || !b.Questions.Unseen(ctx, q.Shape) {
+			return answerkit.Result{}, nil, none, false
+		}
+		meaning, found = privateMeaning(q.Shape, semantic)
+		if !found {
+			return answerkit.Result{}, nil, none, false
+		}
+		privateOnly = true
 	}
 	req, ok := questions.Bind(meaning, q.Scope, q.Context)
 	if !ok || req.Kind != "fact" || !WordingFits(req, answerkit.EffectiveUnit(req, q.Spec), q.Shape) {
@@ -220,28 +235,35 @@ func (b *Base) Answer(ctx context.Context, user string, q Question) (answerkit.R
 			return answerkit.Result{}, nil, none, false
 		}
 	}
-	candidates, err := b.Facts.Find(ctx, user, req.Concept)
-	if errors.Is(err, facts.ErrProjectionStale) {
-		if _, err = b.Facts.Refresh(ctx, user); err == nil {
-			candidates, err = b.Facts.Find(ctx, user, req.Concept)
-		}
-	}
+	candidates, err := b.candidates(ctx, user, req.Concept)
 	if err != nil {
 		log.Debug().Err(err).Msg("answer knowledge: owned facts unavailable")
 		return answerkit.Result{}, nil, none, false
 	}
 	var chosen *answerkit.Result
 	var used []answerkit.Fact
+	now := b.Now()
+	key := semantic.Key()
+	conflict := answerkit.Result{Outcome: answerkit.Conflict}
+	if key != "" && (semantic.Requirement.Key() != meaning.Requirement.Key() || (!catalogued && !privateOnly && !b.Questions.Unseen(ctx, q.Shape))) {
+		key = ""
+	}
+	if key != "" && conflictingEvidence(user, req, candidates, now) {
+		return conflict, nil, none, false
+	}
 	for _, fact := range candidates {
-		result := answerkit.Render(user, fact, req, spec, b.Now())
+		if (privateOnly && fact.SemanticKey == "") || (fact.SemanticKey != "" && fact.SemanticKey != key) {
+			continue
+		}
+		result := answerkit.Render(user, fact, req, spec, now)
 		if result.Outcome == answerkit.Conflict {
-			return answerkit.Result{}, nil, none, false
+			return conflict, nil, none, false
 		}
 		if result.Outcome != answerkit.Supported {
 			continue
 		}
 		if chosen != nil && (chosen.Text != result.Text || strings.Join(chosen.Selected, ",") != strings.Join(result.Selected, ",")) {
-			return answerkit.Result{}, nil, none, false
+			return conflict, nil, none, false
 		}
 		r := result
 		chosen = &r
@@ -251,4 +273,56 @@ func (b *Base) Answer(ctx context.Context, user string, q Question) (answerkit.R
 		return answerkit.Result{}, nil, none, false
 	}
 	return *chosen, used, meaning, true
+}
+
+// Compare current, applicable evidence before trying to render it. A range
+// that cannot fit a numeric control still matters when another answer can.
+func conflictingEvidence(user string, req answerkit.Requirement, candidates []answerkit.Fact, now time.Time) bool {
+	var first *answerkit.Value
+	hasTyped, different := false, false
+	for _, fact := range candidates {
+		if !answerkit.AppliesTo(user, fact, req, now) {
+			continue
+		}
+		hasTyped = hasTyped || fact.SemanticKey != ""
+		value := fact.Value
+		if req.Concept == "notice" && value.Kind == answerkit.Text {
+			if duration, ok := questions.Duration(value.String, req.Unit); ok {
+				value = duration
+			}
+		}
+		if first == nil {
+			first = &value
+		} else if !reflect.DeepEqual(*first, value) {
+			different = true
+		}
+	}
+	return hasTyped && different
+}
+
+func (b *Base) candidates(ctx context.Context, user, concept string) ([]answerkit.Fact, error) {
+	candidates, err := b.Facts.Find(ctx, user, concept)
+	if errors.Is(err, facts.ErrProjectionStale) {
+		if _, err = b.Facts.Refresh(ctx, user); err == nil {
+			candidates, err = b.Facts.Find(ctx, user, concept)
+		}
+	}
+
+	return candidates, err
+}
+
+// Conflicts checks a deterministic profile answer against the same owned
+// evidence, without publishing a sighting, sampling or invoking a model.
+func (b *Base) Conflicts(ctx context.Context, user string, q Question) bool {
+	if b == nil || user == "" || q.Group != "" {
+		return false
+	}
+	sem := questions.Describe(q.Shape.Text, q.Shape.Help)
+	if sem.Key() == "" {
+		return false
+	}
+	req := sem.Requirement
+	req.Scope = q.Scope
+	candidates, err := b.candidates(ctx, user, req.Concept)
+	return err == nil && conflictingEvidence(user, req, candidates, b.Now())
 }

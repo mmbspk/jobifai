@@ -68,7 +68,7 @@ func scopeFor(level string, o domain.ConfirmedAnswerOriginal) domain.AnswerReuse
 func (s *Service) confirmMeaningTx(ctx context.Context, tx *sql.Tx, userID, reviewID, answer string, field *domain.ApplicationAnswerField, reuse *domain.AnswerMeaningConfirmation, exactJobs []string) error {
 	var o domain.ConfirmedAnswerOriginal
 	o.Answer, o.Field = answer, field
-	err := tx.QueryRowContext(ctx, `SELECT r.question,r.country,r.employer,r.platform,r.context_key,e.job_id,e.field_signature FROM application_answer_reviews r JOIN application_answer_encounters e ON e.seq=(SELECT MAX(seq) FROM application_answer_encounters WHERE review_id=r.id AND user_id=r.user_id) WHERE r.id=? AND r.user_id=?`, reviewID, userID).Scan(&o.Question, &o.Country, &o.Employer, &o.Platform, &o.ContextKey, &o.JobID, &o.FieldSignature)
+	err := tx.QueryRowContext(ctx, `SELECT r.question,r.country,r.employer,r.platform,r.context_key,e.job_id,e.field_signature,r.revision,e.job_title FROM application_answer_reviews r JOIN application_answer_encounters e ON e.seq=(SELECT MAX(seq) FROM application_answer_encounters WHERE review_id=r.id AND user_id=r.user_id) WHERE r.id=? AND r.user_id=?`, reviewID, userID).Scan(&o.Question, &o.Country, &o.Employer, &o.Platform, &o.ContextKey, &o.JobID, &o.FieldSignature, &o.ReviewRevision, &o.JobTitle)
 	if err != nil {
 		return err
 	}

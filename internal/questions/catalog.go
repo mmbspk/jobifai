@@ -127,6 +127,14 @@ var ErrNotShareable = errors.New("question meaning is not shareable")
 type Store struct{ DB *sql.DB }
 
 // Lookup returns a meaning confirmed by enough distinct users and undisputed.
+// Unseen distinguishes a new shape from pending or disputed interpretations.
+// A private literal match must never bypass shared review or rejection.
+func (s *Store) Unseen(ctx context.Context, shape Shape) bool {
+	var seen bool
+	err := s.DB.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM question_meanings WHERE signature=?)", Signature(shape)).Scan(&seen)
+	return err == nil && !seen
+}
+
 func (s *Store) Lookup(ctx context.Context, shape Shape) (Meaning, bool, error) {
 	sig := Signature(shape)
 	var req, opts string
