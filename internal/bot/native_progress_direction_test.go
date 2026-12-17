@@ -145,8 +145,13 @@ func TestNativeNavigation_RebindsAfterHoverRerenderBeforeOneClick(t *testing.T) 
 }
 
 func TestNativeNavigation_OverlaySettlingPreservesDispatchGuards(t *testing.T) {
-	for _, mode := range []string{"initial overlay", "overlay after hover", "persistent overlay", "facts change while covered", "action changes while covered"} {
+	for _, mode := range []string{"initial overlay", "overlay after hover", "persistent overlay", "facts change while covered", "action changes while covered", "navigation kind changes while covered", "navigation label changes while covered"} {
 		t.Run(mode, func(t *testing.T) {
+			changedAction := map[string]string{
+				"action changes while covered":           "Submit application",
+				"navigation kind changes while covered":  "Review",
+				"navigation label changes while covered": "Next step",
+			}[mode]
 			page := rodTestPage(t, `<html><body><div role="dialog" class="jobs-easy-apply-modal">
 				<button id="next">Next</button></div><script>
 				window.clicks=[];window.factsValid=true;
@@ -158,7 +163,7 @@ func TestNativeNavigation_OverlaySettlingPreservesDispatchGuards(t *testing.T) {
 					document.body.appendChild(cover);
 					if(!persistent)setTimeout(()=>{
 						if(invalidate)window.factsValid=false;
-						if(changeAction)document.getElementById('next').textContent='Submit application';
+						if(changeAction)document.getElementById('next').textContent=changeAction;
 						cover.remove();
 					},150);
 				};</script></body></html>`)
@@ -169,8 +174,8 @@ func TestNativeNavigation_OverlaySettlingPreservesDispatchGuards(t *testing.T) {
 			checks := 0
 			verify := func(context.Context) error {
 				checks++
-				if checks == 1 && (mode == "overlay after hover" || mode == "facts change while covered" || mode == "action changes while covered") {
-					_, err := page.Eval(`(invalidate,changeAction)=>window.coverAction(false,invalidate,changeAction)`, mode == "facts change while covered", mode == "action changes while covered")
+				if checks == 1 && (mode == "overlay after hover" || mode == "facts change while covered" || changedAction != "") {
+					_, err := page.Eval(`(invalidate,changeAction)=>window.coverAction(false,invalidate,changeAction)`, mode == "facts change while covered", changedAction)
 					return err
 				}
 				facts, err := page.Eval(`()=>window.factsValid`)
@@ -195,7 +200,7 @@ func TestNativeNavigation_OverlaySettlingPreservesDispatchGuards(t *testing.T) {
 				require.ErrorContains(t, err, "application facts changed")
 				require.False(t, clicked)
 				require.Empty(t, clicks.Value.Arr())
-			case "action changes while covered":
+			case "action changes while covered", "navigation kind changes while covered", "navigation label changes while covered":
 				require.Error(t, err)
 				require.False(t, clicked)
 				require.Empty(t, clicks.Value.Arr())

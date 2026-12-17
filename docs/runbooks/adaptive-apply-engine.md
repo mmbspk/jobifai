@@ -85,6 +85,8 @@ advancement. A hidden or covered native control gets up to 300 ms to settle
 without input. Navigation rechecks its guards after settling and hit-tests again
 immediately before dispatch; persistent blockers still stop the action. Overlay
 errors include control/blocker tags and the blocker's role, not field values.
+Refresh attempts retain the original navigation kind and label: an equivalent
+replacement control may be rebound, but a different action stops navigation.
 A newly visible, scoped Submit action is review-page evidence,
 not permission to click Submit. A stalled step records progress and validation
 markers without candidate values. The optional duplicate-control omission
