@@ -75,7 +75,13 @@ func (f *fixture) await(ctx context.Context, user string, j JobRef, items ...Ite
 
 func (f *fixture) waitLive(t *testing.T, user string, n int) {
 	t.Helper()
-	require.Eventually(t, func() bool { return f.coord.LiveCount(user) == n }, 5*time.Second, 5*time.Millisecond)
+	// LiveCount includes reservations before Store.Open persists the job links.
+	// Wait for registration so callers can immediately inspect and answer them.
+	require.Eventually(t, func() bool {
+		f.coord.mu.Lock()
+		defer f.coord.mu.Unlock()
+		return len(f.coord.byUser[user]) == n
+	}, 5*time.Second, 5*time.Millisecond)
 }
 
 func (f *fixture) only(t *testing.T, user string) domain.ApplicationInputRequest {
