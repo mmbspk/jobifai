@@ -24,8 +24,8 @@ vi.mock('../../hooks/useApplicationAnswerReviews', () => ({ useApplicationAnswer
 vi.mock('../../api/usage', () => ({ usageApi: { session: vi.fn(async () => null) } }))
 vi.mock('../../api/documents', () => ({ documentsApi: { list: vi.fn(async () => ({ documents: [], defaults: {} })) } }))
 vi.mock('../../api/jobs', () => ({ jobsApi: { stats: vi.fn(async () => ({ applied_today: 2, skipped_today: 3, top_matches_count: 1 })), topMatches: vi.fn(async () => []) } }))
-vi.mock('../../api/settings', () => ({ settingsApi: { general: { get: vi.fn(), set: vi.fn() }, markets: { list: vi.fn(async () => []) }, applicationAnswers: { markRead: vi.fn() } } }))
-vi.mock('../../api/bot', () => ({ botApi: { status: vi.fn(async () => ({ state: 'pending_review', today_count: 2, daily_limit: 5 })), reviewPending: vi.fn(), reviewPrepare: vi.fn(), reviewApprove: vi.fn(), reviewReject: vi.fn(), start: vi.fn(), stop: vi.fn(), pause: vi.fn(), resume: vi.fn() } }))
+vi.mock('../../api/settings', () => ({ settingsApi: { preferences: { get: vi.fn(async () => ({})) }, general: { get: vi.fn(), set: vi.fn() }, markets: { list: vi.fn(async () => []) }, applicationAnswers: { markRead: vi.fn() } } }))
+vi.mock('../../api/bot', () => ({ botApi: { currentApplyTask: vi.fn(async () => ({ task: null })), status: vi.fn(async () => ({ state: 'pending_review', today_count: 2, daily_limit: 5 })), reviewPending: vi.fn(), reviewPrepare: vi.fn(), reviewApprove: vi.fn(), reviewReject: vi.fn(), start: vi.fn(), stop: vi.fn(), pause: vi.fn(), resume: vi.fn() } }))
 // Document editing/preparation has its own integration suite; keep the queue's
 // real card and approve/reject callbacks here without document network fixtures.
 vi.mock('../review/ReviewDocumentsPanel', () => ({ ReviewDocumentsPanel: () => <p>Document editor</p> }))

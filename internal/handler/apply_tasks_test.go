@@ -22,6 +22,7 @@ type applyTaskBot struct {
 	release chan struct{}
 	calls   atomic.Int32
 	fail    bool
+	err     error
 }
 
 func (b *applyTaskBot) ApplyFromURL(ctx context.Context, _, _, _ string, _ bool) (bot.ApplyFromURLResult, error) {
@@ -31,10 +32,68 @@ func (b *applyTaskBot) ApplyFromURL(ctx context.Context, _, _, _ string, _ bool)
 	case <-ctx.Done():
 		return bot.ApplyFromURLResult{}, ctx.Err()
 	case <-b.release:
+		if b.err != nil {
+			return bot.ApplyFromURLResult{}, b.err
+		}
 		if b.fail {
 			return bot.ApplyFromURLResult{}, errors.New("resume library needs review")
 		}
 		return bot.ApplyFromURLResult{JobID: "new-job", Company: "Company", Role: "Engineer", Score: 5, ScoreWarning: true}, nil
+	}
+}
+
+func TestApplyTask_RejectsUnsupportedURLBeforeWork(t *testing.T) {
+	svc, db := newTestServices(t)
+	b := &applyTaskBot{started: make(chan context.Context, 1), release: make(chan struct{})}
+	svc.Bot = b
+	router := handler.NewRouter(svc)
+	token := registerAndLogin(t, router, "url-check@example.com", "password123")
+	for _, url := range []string{"https://example.com/job/123", "https://seek.com.evil.example/job/123", "http://au.seek.com/job/123", "https://www.linkedin.com/jobs/search/", "https://www.linkedin.com/jobs/view/no-id", "https://au.seek.com/job/no-id"} {
+		w := authPost(t, router, "/api/bot/apply-tasks", token, map[string]any{"id": uuid.NewString(), "url": url})
+		require.Equal(t, 400, w.Code, w.Body.String())
+		require.Contains(t, w.Body.String(), "Seek Quick Apply and LinkedIn Easy Apply")
+	}
+	require.Zero(t, b.calls.Load())
+	var count int
+	require.NoError(t, db.QueryRow("SELECT count(*) FROM apply_url_tasks").Scan(&count))
+	require.Zero(t, count)
+}
+
+func TestApplyTask_NonNativeResultNamesTheProvidedSite(t *testing.T) {
+	for _, tc := range []struct{ url, message string }{
+		{"https://au.seek.com/job/123", "Seek Quick Apply"},
+		{"https://WWW.LINKEDIN.COM/jobs/view/123", "LinkedIn Easy Apply"},
+	} {
+		t.Run(tc.message, func(t *testing.T) {
+			svc, db := newTestServices(t)
+			b := &applyTaskBot{started: make(chan context.Context, 1), release: make(chan struct{}), err: bot.ErrNotEasyApply}
+			close(b.release)
+			svc.Bot = b
+			router := handler.NewRouter(svc)
+			token := registerAndLogin(t, router, "eligibility@example.com", "password123")
+			var me map[string]any
+			require.NoError(t, json.NewDecoder(authGet(t, router, "/api/me", token).Body).Decode(&me))
+			_, seedErr := db.Exec("INSERT INTO jobs_skipped(id,user_id,platform,company,role,link,skip_reason,viewed_at) VALUES('manual-job',?,'seek','Company','Coordinator',?,'seek apply: old failure',datetime('now'))", me["id"], tc.url)
+			require.NoError(t, seedErr)
+			_, seedErr = db.Exec("INSERT INTO jobs_approved_queue(job_id,user_id,platform,company,role,link,approved_at) VALUES('manual-job',?,'seek','Company','Coordinator',?,datetime('now'))", me["id"], tc.url)
+			require.NoError(t, seedErr)
+			id := uuid.NewString()
+			require.Equal(t, 202, authPost(t, router, "/api/bot/apply-tasks", token, map[string]any{"id": id, "url": tc.url}).Code)
+			require.Eventually(t, func() bool {
+				var state string
+				return db.QueryRow("SELECT state FROM apply_url_tasks WHERE id=?", id).Scan(&state) == nil && state == "succeeded"
+			}, 3*time.Second, 10*time.Millisecond)
+			var task handler.ApplyTask
+			require.NoError(t, json.NewDecoder(authGet(t, router, "/api/bot/apply-tasks/"+id, token).Body).Decode(&task))
+			require.Contains(t, string(task.Response), "not_easy_apply")
+			require.Contains(t, string(task.Response), tc.message)
+			require.NotContains(t, string(task.Response), "Top Matches")
+			for _, table := range []string{"jobs_skipped", "jobs_approved_queue"} {
+				var count int
+				require.NoError(t, db.QueryRow("SELECT count(*) FROM "+table+" WHERE user_id=? AND link=?", me["id"], tc.url).Scan(&count))
+				require.Equal(t, 1, count, "nonnative classification must preserve "+table)
+			}
+		})
 	}
 }
 

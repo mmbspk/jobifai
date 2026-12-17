@@ -39,6 +39,13 @@ type Cookie struct {
 	SameSite string  `json:"same_site"`
 }
 
+// SessionState includes origin-scoped SPA authentication state, encrypted
+// alongside cookies by SessionStore.
+type SessionState struct {
+	Cookies      []Cookie                     `json:"cookies"`
+	LocalStorage map[string]map[string]string `json:"local_storage,omitempty"`
+}
+
 // Session represents an open browser window awaiting cookie capture.
 type Session struct {
 	ID        string
@@ -388,6 +395,16 @@ func (m *Manager) captureCookies(ctx context.Context, userID, sessionID string, 
 	if err != nil {
 		return nil, err
 	}
+	if sess.Platform == "seek" {
+		storage, err := CaptureLocalStorage(page, sess.Platform)
+		if err != nil {
+			return nil, err
+		}
+		encoded, err = json.Marshal(SessionState{Cookies: out, LocalStorage: storage})
+		if err != nil {
+			return nil, err
+		}
+	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -603,11 +620,62 @@ func MarshalCookies(cookies []Cookie) ([]byte, error) {
 
 // UnmarshalCookies deserialises cookies from JSON bytes.
 func UnmarshalCookies(data []byte) ([]Cookie, error) {
+	state, err := UnmarshalSession(data)
+	return state.Cookies, err
+}
+
+func UnmarshalSession(data []byte) (SessionState, error) {
+	if strings.HasPrefix(strings.TrimSpace(string(data)), "{") {
+		var state SessionState
+		err := json.Unmarshal(data, &state)
+		return state, err
+	}
 	var cookies []Cookie
 	if err := json.Unmarshal(data, &cookies); err != nil {
+		return SessionState{}, err
+	}
+	return SessionState{Cookies: cookies}, nil
+}
+
+func CaptureLocalStorage(page *rod.Page, platform string) (map[string]map[string]string, error) {
+	info, err := page.Timeout(5 * time.Second).Info()
+	if err != nil {
 		return nil, err
 	}
-	return cookies, nil
+	if !platformHostMatch(platform, info.URL) {
+		return nil, fmt.Errorf("browser: cannot capture authentication storage outside the platform")
+	}
+	storage, err := page.Timeout(5 * time.Second).Eval(`() => ({[location.origin]: Object.fromEntries(Object.entries(localStorage))})`)
+	if err != nil {
+		return nil, fmt.Errorf("browser: capture authentication storage: %w", err)
+	}
+	var values map[string]map[string]string
+	if err := storage.Value.Unmarshal(&values); err != nil {
+		return nil, fmt.Errorf("browser: decode authentication storage: %w", err)
+	}
+	return values, nil
+}
+
+// RestoreSessionStorage seeds only supported platform origins before SPA scripts run.
+// Remove the initializer after warm-up so later navigation cannot replay old tokens.
+func RestoreSessionStorage(page *rod.Page, platform string, state SessionState) (func() error, error) {
+	allowed := map[string]map[string]string{}
+	for origin, values := range state.LocalStorage {
+		if platformHostMatch(platform, origin) {
+			allowed[origin] = values
+		}
+	}
+	raw, err := json.Marshal(allowed)
+	if err != nil {
+		return nil, err
+	}
+	return page.EvalOnNewDocument(`(() => {
+		const saved = ` + string(raw) + `
+		const values = saved[location.origin]
+		if (!values) return
+		localStorage.clear()
+		for (const [key,value] of Object.entries(values)) localStorage.setItem(key,value)
+	})()`)
 }
 
 // ToCookieParams converts our Cookie type to go-rod's SetCookiesParams so

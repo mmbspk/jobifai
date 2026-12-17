@@ -32,7 +32,7 @@ given for that exact question at that employer.
 
 ## Answering a question
 
-The same engine serves both entry points: **Generate → AI Apply** (single job
+The same engine serves both entry points: **Dashboard → AI Apply** (single job
 submission) and the **Automation Bot** (batch runs). Both are configured by
 `Manager.configureApplyEngine`, which loads the current profile with the
 candidate's confirmed decisions, the mapping store, the knowledge base and the

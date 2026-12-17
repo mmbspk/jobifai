@@ -1,6 +1,7 @@
 package bot
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -27,4 +28,28 @@ func TestIsSeekHostedApplyHref_RejectsLookalikesAndEmbeddedDestinations(t *testi
 		assert.True(t, isExternalApplyHref(raw), raw)
 	}
 	assert.Empty(t, seekJobIDFromURL("https://au.seek.com/oauth/login?returnTo=/job/12345678/apply"))
+}
+
+func TestDetectSeekEasyApplyRequiresNativeControl(t *testing.T) {
+	cases := map[string]struct {
+		html string
+		want bool
+	}{
+		"native-link":           {`<a data-automation="job-detail-apply" href="/job/123/apply">Apply</a>`, true},
+		"native-button":         {`<button data-automation="job-detail-apply">Quick Apply</button>`, true},
+		"external":              {`<a data-automation="job-detail-apply" href="https://employer.example/apply?ref=seek.com">Apply</a>`, false},
+		"lookalike":             {`<a data-automation="job-detail-apply" href="https://seek.com.employer.example/apply">Quick Apply</a>`, false},
+		"unknown-button":        {`<button data-automation="job-detail-apply">Apply</button>`, false},
+		"unrelated-quick-apply": {`<p>Use Quick Apply for other jobs</p><a data-automation="job-detail-apply" href="https://employer.example/apply">Apply</a>`, false},
+	}
+	const prefix = "https://au.seek.com/job/123?fixture="
+	br := workerFixtureBrowser(t, func(raw string) string {
+		return "<html><body>" + cases[strings.TrimPrefix(raw, prefix)].html + "</body></html>"
+	})
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			page := navigateAndWait(t, br, prefix+name)
+			assert.Equal(t, tc.want, detectSeekEasyApply(page))
+		})
+	}
 }

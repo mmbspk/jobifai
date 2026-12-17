@@ -1,9 +1,10 @@
 package browser_test
 
 import (
+	"encoding/json"
+	"os"
 	"path/filepath"
 	"testing"
-	"os"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -11,6 +12,26 @@ import (
 	"github.com/user/jobifai/internal/config"
 	appdb "github.com/user/jobifai/internal/db"
 )
+
+func TestSeekSessionStateSurvivesCookieRefresh(t *testing.T) {
+	store := newTestSessionStore(t)
+	state := browser.SessionState{
+		Cookies:      []browser.Cookie{{Name: "sid", Value: "initial", Domain: ".seek.com"}},
+		LocalStorage: map[string]map[string]string{"https://au.seek.com": {"auth-fixture": "saved-state"}},
+	}
+	raw, err := json.Marshal(state)
+	require.NoError(t, err)
+	require.NoError(t, store.Save("owner", "seek", "manual", raw))
+	refresh, err := browser.MarshalCookies([]browser.Cookie{{Name: "sid", Value: "refreshed", Domain: ".seek.com"}})
+	require.NoError(t, err)
+	require.NoError(t, store.Save("owner", "seek", "session", refresh))
+	got, err := store.LoadState("owner", "seek")
+	require.NoError(t, err)
+	require.Equal(t, state.LocalStorage, got.LocalStorage)
+	require.Equal(t, "refreshed", got.Cookies[0].Value)
+	_, err = store.LoadState("other", "seek")
+	require.ErrorIs(t, err, browser.ErrSessionNotFound)
+}
 
 func newTestSessionStore(t *testing.T) *browser.SessionStore {
 	t.Helper()

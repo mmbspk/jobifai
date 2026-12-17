@@ -27,10 +27,10 @@ it.each(['https://au.seek.com/job/95969588', 'https://www.linkedin.com/jobs/view
   }], total: 1 })
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   render(<QueryClientProvider client={qc}><MemoryRouter initialEntries={['/jobs/cannot-apply']}>
-    <Routes><Route path="/jobs/cannot-apply" element={<JobsCannotApply />} /><Route path="/generate" element={<Destination />} /></Routes>
+    <Routes><Route path="/jobs/cannot-apply" element={<JobsCannotApply />} /><Route path="/" element={<Destination />} /></Routes>
   </MemoryRouter></QueryClientProvider>)
   await userEvent.setup().click(await screen.findByRole('button', { name: 'Re-evaluate' }))
-  await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('/generate?tab=apply&url=' + encodeURIComponent(link)))
+  await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('/?tab=apply&url=' + encodeURIComponent(link)))
   expect(jobsApi.retryCannotApply).not.toHaveBeenCalled()
   expect(jobsApi.deleteSkipped).not.toHaveBeenCalled()
 })

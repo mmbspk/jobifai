@@ -436,3 +436,18 @@ describe('useLogs store', () => {
     expect(result2.current.displayedRunId).toBe('run-B')
   })
 })
+
+test('AI Apply joins the current bot stream and can also replace stale history', async () => {
+  const uid = nextId()
+  vi.mocked(botApi.runLogs).mockResolvedValue(makeSeedResponse('bot', ['one']))
+  const { result } = renderHook(() => useLogs(uid))
+  await waitFor(() => expect(result.current.lines).toHaveLength(1))
+  const start = (runId: string) => JSON.stringify({
+    event: 'ai_apply_start', workflow: 'ai_apply', automation_run_id: runId, message: 'AI Apply: starting', log_id: runId,
+  })
+  act(() => deliver(start('bot')))
+  await waitFor(() => expect(result.current.lines).toHaveLength(2))
+  vi.mocked(botApi.runLogs).mockResolvedValue(makeSeedResponse('manual', []))
+  act(() => deliver(start('manual')))
+  await waitFor(() => expect(result.current.lines.map(l => l.id)).toEqual(['manual']))
+})

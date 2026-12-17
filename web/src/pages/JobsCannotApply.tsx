@@ -118,7 +118,7 @@ export function JobsCannotApply() {
             key={job.id}
             job={job}
             halalEnabled={halalEnabled}
-            onRetry={() => navigate('/generate?' + new URLSearchParams({ tab: 'apply', url: job.link }).toString())}
+            onRetry={() => navigate('/?' + new URLSearchParams({ tab: 'apply', url: job.link }).toString())}
             onMarkApplied={id => markApplied.mutate(id)}
             onDelete={id => deleteMutation.mutate(id)}
             actionPending={actionPending}

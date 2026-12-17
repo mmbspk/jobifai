@@ -1,5 +1,5 @@
-export type GenerateTab = 'evaluate' | 'resume' | 'cover' | 'questions' | 'apply' | 'salary'
-const tabs: GenerateTab[] = ['evaluate', 'resume', 'cover', 'questions', 'apply', 'salary']
+export type GenerateTab = 'evaluate' | 'resume' | 'cover' | 'questions' | 'salary'
+const tabs: GenerateTab[] = ['evaluate', 'resume', 'cover', 'questions', 'salary']
 export const isGenerateTab = (value: string | null): value is GenerateTab => tabs.includes(value as GenerateTab)
 const key = (userId: string) => 'jobifai:generate-tab:' + userId
 

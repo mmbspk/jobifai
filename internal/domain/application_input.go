@@ -1,6 +1,7 @@
 package domain
 
 import (
+	"context"
 	"errors"
 	"fmt"
 )
@@ -120,4 +121,14 @@ func (s ApplicationInputSettings) Normalized() ApplicationInputSettings {
 		s.MaxWaiting = d.MaxWaiting
 	}
 	return s
+}
+
+type applyTaskKey struct{}
+
+func WithApplyTaskID(ctx context.Context, id string) context.Context {
+	return context.WithValue(ctx, applyTaskKey{}, id)
+}
+func ApplyTaskID(ctx context.Context) string {
+	id, _ := ctx.Value(applyTaskKey{}).(string)
+	return id
 }

@@ -2,15 +2,17 @@ package browser
 
 import (
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/user/jobifai/internal/db"
 	"github.com/user/jobifai/internal/domain"
 )
 
-// SessionStore persists and retrieves platform sessions (encrypted cookies)
+// SessionStore persists and retrieves encrypted platform cookies and SPA storage
 // from the platform_sessions SQLite table, scoped per user.
 type SessionStore struct {
 	db      *sql.DB
@@ -34,8 +36,24 @@ var ErrSessionNotFound = fmt.Errorf("session: not found: %w", domain.ErrSessionN
 
 const sessionKeyPrefix = "session:"
 
-// Save encrypts the pre-serialised cookie bytes and upserts the session row for the given user.
+// Save encrypts serialized session bytes and upserts the session row for the user.
 func (s *SessionStore) Save(userID, platform, loginMethod string, cookies []byte) error {
+	// Cookie refreshes must not discard a previously captured SPA session.
+	if platform == "seek" && loginMethod == "session" && strings.HasPrefix(strings.TrimSpace(string(cookies)), "[") {
+		state, err := UnmarshalSession(cookies)
+		if err != nil {
+			return err
+		}
+		previous, err := s.LoadState(userID, platform)
+		if err != nil && !errors.Is(err, ErrSessionNotFound) {
+			return err
+		}
+		state.LocalStorage = previous.LocalStorage
+		cookies, err = json.Marshal(state)
+		if err != nil {
+			return err
+		}
+	}
 	if err := s.secrets.Set(userID, sessionKeyPrefix+platform, string(cookies)); err != nil {
 		return fmt.Errorf("session save: encrypt: %w", err)
 	}
@@ -86,14 +104,19 @@ func (s *SessionStore) Status(userID, platform string) (*domain.PlatformSession,
 
 // Load decrypts and returns cookies for a user+platform pair.
 func (s *SessionStore) Load(userID, platform string) ([]Cookie, error) {
+	state, err := s.LoadState(userID, platform)
+	return state.Cookies, err
+}
+
+func (s *SessionStore) LoadState(userID, platform string) (SessionState, error) {
 	if _, err := s.Status(userID, platform); err != nil {
-		return nil, err
+		return SessionState{}, err
 	}
 	raw, err := s.secrets.Get(userID, sessionKeyPrefix+platform)
 	if err != nil {
-		return nil, fmt.Errorf("session load: decrypt: %w", err)
+		return SessionState{}, fmt.Errorf("session load: decrypt: %w", err)
 	}
-	return UnmarshalCookies([]byte(raw))
+	return UnmarshalSession([]byte(raw))
 }
 
 // Delete removes the session and its encrypted cookies for the user+platform.

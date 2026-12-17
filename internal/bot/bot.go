@@ -187,6 +187,7 @@ type JobHalalChecker interface {
 
 // Config bundles everything the bot needs to run.
 type Config struct {
+	applications      *applicationReservations
 	JobPageReader     *jobpage.Reader
 	JobPageStore      *jobpage.SQLStore
 	OnApplied         func() // successful application persistence schedules retention reconciliation
@@ -274,6 +275,7 @@ type SubmitRequest struct {
 
 // Bot runs the Easy Apply automation loop for a single platform session.
 type Bot struct {
+	remoteBrowser   *rod.Browser // borrowed Chrome connection, never close its process
 	runBrowser      *runBrowserOwner
 	cfg             Config
 	log             zerolog.Logger // run-scoped; carries user_id, automation_run_id, log_id hook
@@ -729,15 +731,44 @@ func detectPlatformFromURL(rawURL string) (domain.Platform, error) {
 	if err != nil || u.Host == "" {
 		return "", fmt.Errorf("invalid job URL")
 	}
-	host := strings.ToLower(u.Host)
+	host := strings.ToLower(u.Hostname())
 	switch {
-	case strings.Contains(host, "linkedin.com"):
+	case host == "linkedin.com" || strings.HasSuffix(host, ".linkedin.com"):
 		return domain.PlatformLinkedIn, nil
-	case strings.Contains(host, "seek.com"):
+	case host == "seek.com" || strings.HasSuffix(host, ".seek.com") || host == "seek.com.au" || strings.HasSuffix(host, ".seek.com.au"):
 		return domain.PlatformSeek, nil
 	default:
 		return "", fmt.Errorf("unsupported job site — only LinkedIn and Seek are supported")
 	}
+}
+
+func detectAIApplyPlatformFromURL(rawURL string) (domain.Platform, error) {
+	u, err := url.Parse(rawURL)
+	if err != nil || u.Scheme != "https" || u.User != nil || u.Port() != "" && u.Port() != "443" {
+		return "", fmt.Errorf("AI Apply requires a valid HTTPS LinkedIn job URL or Seek job URL")
+	}
+	platform, err := detectPlatformFromURL(rawURL)
+	if err != nil {
+		return "", err
+	}
+	parts := strings.Split(strings.TrimPrefix(strings.TrimSuffix(u.Path, "/"), "/"), "/")
+	switch platform {
+	case domain.PlatformLinkedIn:
+		if len(parts) == 3 && parts[0] == "jobs" && parts[1] == "view" && linkedInExpectedID(rawURL) != "" {
+			return domain.PlatformLinkedIn, nil
+		}
+	case domain.PlatformSeek:
+		if len(parts) == 2 && parts[0] == "job" && searchNumericJobID.MatchString(parts[1]) {
+			return domain.PlatformSeek, nil
+		}
+	}
+	return "", fmt.Errorf("AI Apply supports only direct Seek Quick Apply and LinkedIn Easy Apply job URLs")
+}
+
+// ValidateAIApplyURL rejects unsupported sites and non-listing URLs before work starts.
+func ValidateAIApplyURL(rawURL string) error {
+	_, err := detectAIApplyPlatformFromURL(rawURL)
+	return err
 }
 
 func registerRunner(p domain.Platform, r platformRunner) {
@@ -785,7 +816,7 @@ func runLinkedIn(ctx context.Context, b *Bot) {
 		b.log.Error().Err(err).Msg("linkedin: launch browser failed")
 		return
 	}
-	defer func() { _ = br.Close() }()
+	defer func() { b.closeSearchBrowser(br, page) }()
 	defer b.installRunBrowser(&br, &page)()
 	defer func() {
 		if b.cfg.BrowserMeter != nil {
@@ -891,6 +922,14 @@ func isCDPFatal(err error) bool {
 		strings.Contains(msg, "websocket: bad close code")
 }
 
+func (b *Bot) closeSearchBrowser(br *rod.Browser, page *rod.Page) {
+	if br == b.remoteBrowser {
+		_ = page.Timeout(3 * time.Second).Close()
+		return
+	}
+	_ = br.Close()
+}
+
 func (b *Bot) launchBrowser(ctx context.Context) (*rod.Browser, *rod.Page, error) {
 	// If a remote debug port is configured, connect to the existing Chrome instance.
 	if port := b.cfg.Settings.Browser.RemoteDebugPort; port != 0 {
@@ -906,11 +945,15 @@ func (b *Bot) launchBrowser(ctx context.Context) (*rod.Browser, *rod.Page, error
 				b.log.Info().Int("port", port).Msg("browser: connected to existing Chrome via remote debug")
 				page, err := br.Page(proto.TargetCreateTarget{URL: "about:blank"})
 				if err != nil {
-					_ = br.Close()
 					return nil, nil, fmt.Errorf("open page: %w", err)
 				}
+				b.remoteBrowser = br
 				return br, page, nil
 			}
+		}
+		// Never fall back to the active search profile for a manual task.
+		if b.cfg.InputSource == domain.ApplicationInputSourceAIApply {
+			b.cfg.Settings.Browser.ChromeProfilePath = applicationProfile(b.cfg.UserID, string(b.cfg.Platform), b.cfg.Settings.Browser.ChromeProfilePath)
 		}
 	}
 
@@ -1315,6 +1358,12 @@ func (b *Bot) processJob(ctx context.Context, br *rod.Browser, job linkedInJob) 
 }
 
 func (b *Bot) processLinkedInJob(ctx context.Context, br *rod.Browser, job linkedInJob, reevaluate bool) bool {
+	release, err := b.reserveApplication(domain.PlatformLinkedIn, job.URL, job.ID)
+	if err != nil {
+		b.log.Info().Msgf("linkedin: skip (%s)", err)
+		return false
+	}
+	defer release()
 	br, _ = b.currentRunBrowser(br, nil)
 	b.log.Info().Str("job_id", job.ID).Str("url", redactURL(job.URL)).Str("role", job.Title).Str("company", job.Company).Msgf("linkedin: processing, %q @ %s", job.Title, job.Company)
 
@@ -2666,7 +2715,17 @@ func (b *Bot) processApprovedQueue(ctx context.Context, br *rod.Browser, remaini
 
 	platform := string(b.cfg.Platform)
 	applied := 0
+	var release func()
+	defer func() {
+		if release != nil {
+			release()
+		}
+	}()
 	for _, j := range jobs {
+		if release != nil {
+			release()
+			release = nil
+		}
 		b.waitForInputIntake(ctx)
 		if b.stopped(ctx) || applied >= remaining {
 			return applied
@@ -2689,6 +2748,11 @@ func (b *Bot) processApprovedQueue(ctx context.Context, br *rod.Browser, remaini
 			if b.processEvaluationRetry(ctx, br, j) {
 				applied++
 			}
+			continue
+		}
+		release, err = b.reserveApplication(domain.Platform(jobPlatform), j.Link, j.JobID)
+		if err != nil {
+			b.log.Info().Msgf("approved queue: skip (%s)", err)
 			continue
 		}
 		b.log.Info().Str("job_id", j.JobID).Str("company", j.Company).Str("title", j.Role).Msg("approved queue: submitting")
