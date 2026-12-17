@@ -109,3 +109,43 @@ test.describe('Generate page', () => {
     })
   }
 })
+
+test('Dashboard keeps bot controls and AI Apply cancellation independent', async ({ page, request }) => {
+  await registerAndInjectTokens(page, request)
+  let stops = 0
+  let cancels = 0
+  let task: ApplyTask | null = null
+  await page.route('**/api/bot/status', route => route.fulfill({ json: { state: 'running', platform: 'seek', today_count: 1, daily_limit: 20 } }))
+  await page.route('**/api/bot/stop', route => {
+    stops++
+    return route.fulfill({ json: {} })
+  })
+  await page.route('**/api/bot/apply-tasks/current', route => route.fulfill({ json: { task } }))
+  await page.route('**/api/bot/apply-tasks', route => {
+    task = { ...route.request().postDataJSON(), state: 'running', started_at: new Date().toISOString() }
+    return route.fulfill({ json: task })
+  })
+  await page.route('**/api/bot/apply-tasks/*/cancel', route => {
+    cancels++
+    task = { ...task!, state: 'cancelled', error: 'AI Apply cancelled' }
+    return route.fulfill({ json: {} })
+  })
+  await page.goto('/')
+  const stop = page.getByRole('button', { name: 'Stop automation' })
+  const toggle = page.locator('.ai-toggle')
+  await expect(stop).toBeEnabled()
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false')
+  await toggle.click()
+  await page.getByLabel('Job posting URL').fill('https://www.seek.com.au/job/12345678')
+  await page.getByRole('button', { name: 'Apply now' }).click()
+  await expect(toggle).toContainText('Running')
+  await expect(stop).toBeEnabled()
+  await page.getByRole('button', { name: 'Cancel', exact: true }).click()
+  await expect(toggle).toContainText('Cancelled')
+  await expect(stop).toBeEnabled()
+  expect(cancels).toBe(1)
+  expect(stops).toBe(0)
+  await page.setViewportSize({ width: 390, height: 844 })
+  await expect(page.getByRole('button', { name: 'Apply now' })).toBeVisible()
+  await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
+})

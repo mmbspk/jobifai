@@ -443,7 +443,7 @@ test('AI Apply joins the current bot stream and can also replace stale history',
   const { result } = renderHook(() => useLogs(uid))
   await waitFor(() => expect(result.current.lines).toHaveLength(1))
   const start = (runId: string) => JSON.stringify({
-    event: 'ai_apply_start', source: 'ai_apply', automation_run_id: runId, message: 'AI Apply: starting', log_id: runId,
+    event: 'ai_apply_start', workflow: 'ai_apply', automation_run_id: runId, message: 'AI Apply: starting', log_id: runId,
   })
   act(() => deliver(start('bot')))
   await waitFor(() => expect(result.current.lines).toHaveLength(2))

@@ -26,6 +26,7 @@ export function AIApplyPanel() {
   const { data: applyPreferences } = useQuery({ queryKey: ['settings-preferences'], queryFn: settingsApi.preferences.get, enabled: open })
   const applyStorageKey = 'jobifai:ai-apply:' + user?.id
   const qc = useQueryClient()
+  const [cancelError, setCancelError] = useState('')
   const [applyStarting, setApplyStarting] = useState(false)
   const [applyRoleId, setApplyRoleId] = useState('')
   const restoredApplyRoleTask = useRef('')
@@ -105,14 +106,16 @@ export function AIApplyPanel() {
   }, [applyResponse, applyUrl, applyStorageKey])
   function cancelApply() {
     if (applyTask?.state === 'running' && !applyStarting) {
+      setCancelError('')
       void botApi.cancelApplyTask(applyTask.id).then(() => refreshApplyTask()).catch((e: unknown) => {
-        setApplyError(e instanceof Error ? e.message : 'Cancellation failed')
+        setCancelError(e instanceof Error ? e.message : 'Cancellation failed')
       })
     }
   }
 
   async function runApply(force = false) {
     if (applyLoading) return
+    setCancelError('')
     setApplyStarting(true)
     freshApplyLink.current = false
     setApplyError(null)
@@ -150,6 +153,7 @@ export function AIApplyPanel() {
 
   const { total } = useApplicationInputSummary()
   const status = applyInputRequestId ? 'Action needed' : applyLoading ? 'Running'
+    : applyError && applyTask?.state === 'cancelled' ? 'Cancelled'
     : applyError ? 'Failed' : applyResponse?.status === 'applied' ? 'Applied'
     : applyResponse?.status === 'score_warning' ? 'Review score' : ''
   return (
@@ -172,24 +176,24 @@ export function AIApplyPanel() {
         ) : (
           <form className="ai-fields" onSubmit={e => { e.preventDefault(); if (canStartApply) void runApply() }}>
             <label>Job posting URL
-            <input value={applyUrl} onChange={e => {
-              applyDraftEdited.current = true
-              dismissedApplyTask.current = applyTask?.id ?? ''
-              setApplyUrl(e.target.value)
-              setApplyResponse(null)
-              setApplyError(null)
-              pendingApplyRequest.current = null
-            }} disabled={applyLoading}
-              placeholder="https://linkedin.com/jobs/view/… or https://seek.com.au/job/…"
-              className={inputClassName.replace('py-2', 'py-2.5')}
-            />
+              <input value={applyUrl} onChange={e => {
+                applyDraftEdited.current = true
+                dismissedApplyTask.current = applyTask?.id ?? ''
+                setApplyUrl(e.target.value)
+                setApplyResponse(null)
+                setApplyError(null)
+                pendingApplyRequest.current = null
+              }} disabled={applyLoading}
+                placeholder="https://linkedin.com/jobs/view/… or https://seek.com.au/job/…"
+                className={inputClassName.replace('py-2', 'py-2.5')}
+              />
             </label>
             <label>Target Role
               <select value={applyRoleId} onChange={e => setApplyRoleId(e.target.value)} className={inputClassName}>
-              <option value="">Use existing defaults</option>
-              {applyPreferences?.target_roles?.map(role => <option key={role.id} value={role.id}>{role.title}</option>)}
-            </select>
-          </label>
+                <option value="">Use existing defaults</option>
+                {applyPreferences?.target_roles?.map(role => <option key={role.id} value={role.id}>{role.title}</option>)}
+              </select>
+            </label>
             <label>Market
               <select value={market} onChange={e => setMarket(e.target.value)} className={inputClassName}>
                 <option value="">Default</option>
@@ -199,91 +203,92 @@ export function AIApplyPanel() {
             <button type="submit" className="ai-submit" disabled={!canStartApply}>Apply now</button>
           </form>
         )}
+        {cancelError && applyLoading && <p role="alert">{cancelError}</p>}
         {aiDisabled && !applyLoading && <p className="text-sm">AI credits used up.</p>}
-          {applyInputRequestId && <ApplicationInputInline requestId={applyInputRequestId} />}
-          {applyTaskUnavailable && (
-            <div role="alert" className="text-sm text-[var(--color-warn)]">
-              Could not restore AI Apply status. Check it before starting another application.
-              <button type="button" onClick={() => void refreshApplyTask()} className="ml-2 underline">Refresh status</button>
-            </div>
-          )}
+        {applyInputRequestId && <ApplicationInputInline requestId={applyInputRequestId} />}
+        {applyTaskUnavailable && (
+          <div role="alert" className="text-sm text-[var(--color-warn)]">
+            Could not restore AI Apply status. Check it before starting another application.
+            <button type="button" onClick={() => void refreshApplyTask()} className="ml-2 underline">Refresh status</button>
+          </div>
+        )}
 
-          {applyError && !applyLoading && !applyInputRequestId && (
-            <div className="relative rounded-xl border border-red-500/30 bg-red-500/5 p-5">
-              <button onClick={() => setApplyError(null)}
-                className="absolute top-3 right-3 text-[var(--color-text-dim)] hover:text-[var(--color-text-muted)] transition-colors">
-                <X size={14} />
-              </button>
-              <p className="text-sm font-medium text-red-400">Application failed</p>
-              <p className="text-sm text-[var(--color-text-muted)] mt-1">{applyError}</p>
-            </div>
-          )}
+        {applyError && !applyLoading && !applyInputRequestId && (
+          <div className="relative rounded-xl border border-red-500/30 bg-red-500/5 p-5">
+            <button aria-label="Dismiss result" onClick={() => setApplyError(null)}
+              className="absolute top-3 right-3 text-[var(--color-text-dim)] hover:text-[var(--color-text-muted)] transition-colors">
+              <X size={14} />
+            </button>
+            <p className="text-sm font-medium text-red-400">{applyTask?.state === 'cancelled' ? 'Application cancelled' : 'Application failed'}</p>
+            <p className="text-sm text-[var(--color-text-muted)] mt-1">{applyError}</p>
+          </div>
+        )}
 
-          {applyResponse?.status === 'already_applied' && !applyLoading && (
-            <div className="relative rounded-xl border border-sky-500/30 bg-sky-500/5 p-5">
-              <button onClick={() => setApplyResponse(null)}
-                className="absolute top-3 right-3 text-[var(--color-text-dim)] hover:text-[var(--color-text-muted)] transition-colors">
-                <X size={14} />
-              </button>
-              <p className="text-sm font-medium text-sky-400">Already applied</p>
-              <p className="text-sm text-[var(--color-text-muted)] mt-1">
-                You've already applied to <strong>{applyResponse.role}</strong> at <strong>{applyResponse.company}</strong>.
-              </p>
-            </div>
-          )}
+        {applyResponse?.status === 'already_applied' && !applyLoading && (
+          <div className="relative rounded-xl border border-sky-500/30 bg-sky-500/5 p-5">
+            <button aria-label="Dismiss result" onClick={() => setApplyResponse(null)}
+              className="absolute top-3 right-3 text-[var(--color-text-dim)] hover:text-[var(--color-text-muted)] transition-colors">
+              <X size={14} />
+            </button>
+            <p className="text-sm font-medium text-sky-400">Already applied</p>
+            <p className="text-sm text-[var(--color-text-muted)] mt-1">
+              You've already applied to <strong>{applyResponse.role}</strong> at <strong>{applyResponse.company}</strong>.
+            </p>
+          </div>
+        )}
 
-          {applyResponse?.status === 'not_easy_apply' && !applyLoading && (
-            <div className="relative rounded-xl border border-slate-500/30 bg-slate-500/5 p-5">
-              <button onClick={() => setApplyResponse(null)}
-                className="absolute top-3 right-3 text-[var(--color-text-dim)] hover:text-[var(--color-text-muted)] transition-colors">
-                <X size={14} />
-              </button>
-              <p className="text-sm font-medium text-[var(--color-text-muted)]">No Easy Apply</p>
-              <p className="text-sm text-[var(--color-text-dim)] mt-1">
-                {applyResponse.role && applyResponse.company
-                  ? <><strong>{applyResponse.role}</strong> at <strong>{applyResponse.company}</strong>. </>
-                  : null}
-                {applyResponse.message ?? 'This job does not support Easy Apply / Quick Apply. It has been added to your Top Matches for manual application.'}
-              </p>
-            </div>
-          )}
+        {applyResponse?.status === 'not_easy_apply' && !applyLoading && (
+          <div className="relative rounded-xl border border-slate-500/30 bg-slate-500/5 p-5">
+            <button aria-label="Dismiss result" onClick={() => setApplyResponse(null)}
+              className="absolute top-3 right-3 text-[var(--color-text-dim)] hover:text-[var(--color-text-muted)] transition-colors">
+              <X size={14} />
+            </button>
+            <p className="text-sm font-medium text-[var(--color-text-muted)]">No Easy Apply</p>
+            <p className="text-sm text-[var(--color-text-dim)] mt-1">
+              {applyResponse.role && applyResponse.company
+                ? <><strong>{applyResponse.role}</strong> at <strong>{applyResponse.company}</strong>. </>
+                : null}
+              {applyResponse.message ?? 'This job does not support Easy Apply / Quick Apply. It has been added to your Top Matches for manual application.'}
+            </p>
+          </div>
+        )}
 
-          {applyResponse?.status === 'score_warning' && !applyLoading && (
-            <div className="rounded-xl border border-amber-500/40 bg-amber-500/8 p-5 space-y-4">
-              <div className="flex items-start justify-between gap-3">
-                <div className="space-y-1">
-                  <p className="text-sm font-medium text-amber-300">Score below your threshold</p>
-                  <p className="text-xs text-amber-400/80">
-                    <strong>{applyResponse.role}</strong> at <strong>{applyResponse.company}</strong>
-                  </p>
-                </div>
-                <ScorePill score={applyResponse.score!} />
+        {applyResponse?.status === 'score_warning' && !applyLoading && (
+          <div className="rounded-xl border border-amber-500/40 bg-amber-500/8 p-5 space-y-4">
+            <div className="flex items-start justify-between gap-3">
+              <div className="space-y-1">
+                <p className="text-sm font-medium text-amber-300">Score below your threshold</p>
+                <p className="text-xs text-amber-400/80">
+                  <strong>{applyResponse.role}</strong> at <strong>{applyResponse.company}</strong>
+                </p>
               </div>
-              {applyResponse.reasoning && (
-                <p className="text-sm text-[var(--color-text-muted)] leading-relaxed">{applyResponse.reasoning}</p>
-              )}
-              <div className="flex gap-3">
-                <Button variant="primary" fullWidth disabled={applyLoading || aiDisabled} loading={applyLoading} onClick={applyAnyway}>
-                  Apply anyway
-                </Button>
-                <Button variant="secondary" fullWidth disabled={applyLoading} onClick={skipJob}>
-                  Skip
-                </Button>
-              </div>
+              <ScorePill score={applyResponse.score!} />
             </div>
-          )}
+            {applyResponse.reasoning && (
+              <p className="text-sm text-[var(--color-text-muted)] leading-relaxed">{applyResponse.reasoning}</p>
+            )}
+            <div className="flex gap-3">
+              <Button variant="primary" fullWidth disabled={applyLoading || aiDisabled} loading={applyLoading} onClick={applyAnyway}>
+                Apply anyway
+              </Button>
+              <Button variant="secondary" fullWidth disabled={applyLoading} onClick={skipJob}>
+                Skip
+              </Button>
+            </div>
+          </div>
+        )}
 
-          {applyResponse?.status === 'applied' && !applyLoading && (
-            <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/5 p-5 space-y-3">
-              <p className="text-sm font-medium text-emerald-400">Applied ✓</p>
-              <p className="text-sm text-[var(--color-text-muted)]">
-                Successfully applied to <strong>{applyResponse.role}</strong> at <strong>{applyResponse.company}</strong>.
-              </p>
-              <a href="/jobs/applied" className="flex items-center gap-1.5 text-sm text-[var(--color-accent)] hover:underline transition-colors">
-                View Applied Jobs <ArrowRight size={14} />
-              </a>
-            </div>
-          )}
+        {applyResponse?.status === 'applied' && !applyLoading && (
+          <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/5 p-5 space-y-3">
+            <p className="text-sm font-medium text-emerald-400">Applied ✓</p>
+            <p className="text-sm text-[var(--color-text-muted)]">
+              Successfully applied to <strong>{applyResponse.role}</strong> at <strong>{applyResponse.company}</strong>.
+            </p>
+            <a href="/jobs/applied" className="flex items-center gap-1.5 text-sm text-[var(--color-accent)] hover:underline transition-colors">
+              View Applied Jobs <ArrowRight size={14} />
+            </a>
+          </div>
+        )}
       </div>
     </div>
   )

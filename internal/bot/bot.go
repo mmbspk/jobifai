@@ -275,6 +275,7 @@ type SubmitRequest struct {
 
 // Bot runs the Easy Apply automation loop for a single platform session.
 type Bot struct {
+	remoteBrowser   *rod.Browser // borrowed Chrome connection, never close its process
 	runBrowser      *runBrowserOwner
 	cfg             Config
 	log             zerolog.Logger // run-scoped; carries user_id, automation_run_id, log_id hook
@@ -893,7 +894,7 @@ func isCDPFatal(err error) bool {
 }
 
 func (b *Bot) closeSearchBrowser(br *rod.Browser, page *rod.Page) {
-	if b.cfg.Settings.Browser.RemoteDebugPort != 0 {
+	if br == b.remoteBrowser {
 		_ = page.Timeout(3 * time.Second).Close()
 		return
 	}
@@ -917,8 +918,13 @@ func (b *Bot) launchBrowser(ctx context.Context) (*rod.Browser, *rod.Page, error
 				if err != nil {
 					return nil, nil, fmt.Errorf("open page: %w", err)
 				}
+				b.remoteBrowser = br
 				return br, page, nil
 			}
+		}
+		// Never fall back to the active search profile for a manual task.
+		if b.cfg.InputSource == domain.ApplicationInputSourceAIApply {
+			b.cfg.Settings.Browser.ChromeProfilePath = applicationProfile(b.cfg.UserID, string(b.cfg.Platform), b.cfg.Settings.Browser.ChromeProfilePath)
 		}
 	}
 

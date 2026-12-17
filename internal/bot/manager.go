@@ -341,7 +341,6 @@ func (m *Manager) Start(ctx context.Context, userID string, platform domain.Plat
 				return fmt.Errorf("register run log sink: %w", regErr)
 			}
 		}
-
 	}
 	cfg.applications = &m.applications
 	// Build a run-scoped logger with user_id, automation_run_id, and per-line log_id.
@@ -903,7 +902,7 @@ func (m *Manager) getSeekBrowser(userID string, gs domain.GeneralSettings, conte
 	}
 
 	dir := applicationProfile(userID, "seek", gs.Browser.ChromeProfilePath)
-	if readOnlyBrowserRequest(ctx) && browser.ProfileInUse(dir) {
+	if readOnlyBrowserRequest(ctx) && (browser.ProfileInUse(dir) || browser.ProfileInUse(browser.ProfileDir(userID, "seek", gs.Browser.ChromeProfilePath))) {
 		return nil, errors.New("jobsite browser profile is already active; retry the read after current work finishes")
 	}
 	browser.PrepareChromeProfileDir(dir)
@@ -1054,7 +1053,7 @@ func (m *Manager) getLinkedInBrowser(userID string, gs domain.GeneralSettings, c
 	}
 
 	dir := applicationProfile(userID, "linkedin", gs.Browser.ChromeProfilePath)
-	if readOnlyBrowserRequest(ctx) && browser.ProfileInUse(dir) {
+	if readOnlyBrowserRequest(ctx) && (browser.ProfileInUse(dir) || browser.ProfileInUse(browser.ProfileDir(userID, "linkedin", gs.Browser.ChromeProfilePath))) {
 		return nil, errors.New("jobsite browser profile is already active; retry the read after current work finishes")
 	}
 	browser.PrepareChromeProfileDir(dir)
@@ -1523,7 +1522,7 @@ func (m *Manager) ApplyFromURL(ctx context.Context, userID, jobURL, market strin
 	defer releaseStream()
 	ac.AutomationRunID, b.cfg.AutomationRunID = runID, runID
 	b.log = log.Logger.With().Str("user_id", userID).Str("automation_run_id", runID).
-		Str("source", "ai_apply").Str("apply_task_id", domain.ApplyTaskID(ctx)).Logger().Hook(logIDHook{})
+		Str("workflow", "ai_apply").Str("apply_task_id", domain.ApplyTaskID(ctx)).Logger().Hook(logIDHook{})
 	b.cfg.Logger = &b.log
 	b.cfg.applications = &m.applications
 	b.log.Info().Str("event", "ai_apply_start").Msg("AI Apply: starting")
@@ -1546,9 +1545,11 @@ func (m *Manager) ApplyFromURL(ctx context.Context, userID, jobURL, market strin
 			finishAttempt(m.db, ac, classifyApplyOutcome(brErr), "browser", "seek_browser_error", brErr.Error())
 			return ApplyFromURLResult{}, fmt.Errorf("seek browser: %w", brErr)
 		}
-		p, pageErr := seekBr.Page(proto.TargetCreateTarget{URL: jobURL})
+		p, pageErr := seekBr.Context(ctx).Page(proto.TargetCreateTarget{URL: jobURL})
 		if pageErr != nil {
-			m.InvalidateSeekBrowser(userID)
+			if ctx.Err() == nil {
+				m.InvalidateSeekBrowser(userID)
+			}
 			finishAttempt(m.db, ac, classifyApplyOutcome(pageErr), "open_page", "browser_error", pageErr.Error())
 			return ApplyFromURLResult{}, fmt.Errorf("open seek tab: %w", pageErr)
 		}
@@ -1559,9 +1560,11 @@ func (m *Manager) ApplyFromURL(ctx context.Context, userID, jobURL, market strin
 			finishAttempt(m.db, ac, classifyApplyOutcome(brErr), "browser", "linkedin_browser_error", brErr.Error())
 			return ApplyFromURLResult{}, fmt.Errorf("linkedin browser: %w", brErr)
 		}
-		p, pageErr := liBr.Page(proto.TargetCreateTarget{URL: jobURL})
+		p, pageErr := liBr.Context(ctx).Page(proto.TargetCreateTarget{URL: jobURL})
 		if pageErr != nil {
-			m.InvalidateLinkedInBrowser(userID)
+			if ctx.Err() == nil {
+				m.InvalidateLinkedInBrowser(userID)
+			}
 			finishAttempt(m.db, ac, classifyApplyOutcome(pageErr), "open_page", "browser_error", pageErr.Error())
 			return ApplyFromURLResult{}, fmt.Errorf("open linkedin tab: %w", pageErr)
 		}
@@ -1573,7 +1576,10 @@ func (m *Manager) ApplyFromURL(ctx context.Context, userID, jobURL, market strin
 			finishAttempt(m.db, ac, classifyApplyOutcome(launchErr), "browser", "launch_failed", launchErr.Error())
 			return ApplyFromURLResult{}, fmt.Errorf("launch browser: %w", launchErr)
 		}
-		newPage, pageErr := newBr.Page(proto.TargetCreateTarget{URL: jobURL})
+		if newBr != b.remoteBrowser {
+			defer func() { _ = newBr.Close() }()
+		}
+		newPage, pageErr := newBr.Context(ctx).Page(proto.TargetCreateTarget{URL: jobURL})
 		_ = warmPage.Close()
 		if pageErr != nil {
 			finishAttempt(m.db, ac, classifyApplyOutcome(pageErr), "open_page", "browser_error", pageErr.Error())

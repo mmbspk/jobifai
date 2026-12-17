@@ -175,7 +175,7 @@ test('auto-scroll exposes its state and highlighting keeps HTML inert', async ()
 
 test('filters interleaved AI Apply and bot logs without losing the search', async () => {
   const { parseLogLine } = await import('../hooks/useLogs')
-  const ai = makeLine(parseLogLine(JSON.stringify({ source: 'ai_apply', message: 'Preparing documents', level: 'error' }))!)
+  const ai = makeLine(parseLogLine(JSON.stringify({ workflow: 'ai_apply', message: 'Preparing documents', level: 'error' }))!)
   const bot = makeLine({ message: 'Preparing search' })
   render(<LogPanel lines={[ai, bot]} connected searchAlwaysVisible onClear={vi.fn()} />)
   expect(screen.getByTitle('AI Apply')).toBeVisible()

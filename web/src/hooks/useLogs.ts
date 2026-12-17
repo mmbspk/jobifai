@@ -31,7 +31,7 @@ export function parseLogLine(raw: string): Omit<LogLine, 'historical'> | null {
     const llmCall: boolean = obj.llm_call === true
     const id: string = obj.log_id ?? ''
     const runId: string = obj.automation_run_id ?? ''
-    return { id, level, message, time, raw, llmCall, runId, aiApply: obj.source === 'ai_apply', startsApply: obj.event === 'ai_apply_start' }
+    return { id, level, message, time, raw, llmCall, runId, aiApply: obj.workflow === 'ai_apply', startsApply: obj.event === 'ai_apply_start' }
   } catch {
     return null
   }

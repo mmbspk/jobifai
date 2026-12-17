@@ -124,13 +124,13 @@ export function LogPanel({ lines, connected, onClear, className, currentJob, has
       className,
     )}>
       <div className="workspace-panel-head log-heading">
-        <div><h2>Logs</h2><p>Your search, as it happens</p></div>
+        <div><h2>Logs</h2><p>Automation and AI Apply</p></div>
         <span className="log-connection" data-connected={connected}>{connected ? 'live' : 'disconnected'}</span>
       </div>
-      {currentJob && <div className="log-current-role"><span>Current role</span><strong>{currentJob.company}, {currentJob.role}</strong></div>}
+      {currentJob && source !== 'AI Apply' && <div className="log-current-role"><span>Current role</span><strong>{currentJob.company}, {currentJob.role}</strong></div>}
       <div className="log-toolbar">
         <div className="log-toolbar-summary">
-          {searchQuery ? (
+          {searchQuery || source !== 'All' ? (
             <span className="text-[var(--color-warn)] tabular-nums">{filteredLines.length} of {lines.length} lines</span>
           ) : (
             <span className="text-[var(--color-text-dim)]">{lines.length} lines</span>
