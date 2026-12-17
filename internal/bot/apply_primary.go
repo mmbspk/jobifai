@@ -292,6 +292,7 @@ func (b *Bot) clickEasyApplyNavigation(ctx context.Context, page *rod.Page, veri
 			}
 		}
 	}
+	var expectedKind, expectedLabel string
 	for _, p := range pages {
 		for refresh := 0; refresh < 3; refresh++ {
 			read, err := p.Eval(jsLinkedInNavigationControl, "", false)
@@ -302,9 +303,17 @@ func (b *Bot) clickEasyApplyNavigation(ctx context.Context, page *rod.Page, veri
 				return "", false, recovery.Fail(recovery.Stale, fmt.Errorf("multiple current navigation controls have the same action"))
 			}
 			if read == nil || !read.Value.Get("found").Bool() {
+				if expectedKind != "" {
+					return expectedLabel, false, recovery.Fail(recovery.Stale, fmt.Errorf("navigation control disappeared before click"))
+				}
 				break
 			}
 			label, kind := read.Value.Get("label").String(), read.Value.Get("kind").String()
+			if expectedKind == "" {
+				expectedKind, expectedLabel = kind, label
+			} else if kind != expectedKind || label != expectedLabel {
+				return expectedLabel, false, recovery.Fail(recovery.Stale, fmt.Errorf("navigation action changed before click"))
+			}
 			button, err := p.ElementByJS(rod.Eval(jsLinkedInNavigationControl, kind, true))
 			if err != nil {
 				return label, false, err
@@ -333,6 +342,11 @@ func (b *Bot) clickEasyApplyNavigation(ctx context.Context, page *rod.Page, veri
 			}
 			if fresh == nil || !fresh.Value.Bool() {
 				continue
+			}
+			if !p.IsIframe() {
+				if _, err := linkedInNativeClickPoint(ctx, button); err != nil {
+					return label, false, err
+				}
 			}
 			if verify != nil {
 				if err := verify(ctx); err != nil {

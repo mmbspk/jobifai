@@ -81,7 +81,13 @@ also identify the job; original-upload downloads retain their supplied filename.
 Controls are re-read before filling. LinkedIn Next/Continue/Review navigation
 uses one revalidated, trusted browser press; dispatching JavaScript mouse events
 does not establish that the site acted. Navigation requires observable
-advancement. A newly visible, scoped Submit action is review-page evidence,
+advancement. A hidden or covered native control gets up to 300 ms to settle
+without input. Navigation rechecks its guards after settling and hit-tests again
+immediately before dispatch; persistent blockers still stop the action. Overlay
+errors include control/blocker tags and the blocker's role, not field values.
+Refresh attempts retain the original navigation kind and label: an equivalent
+replacement control may be rebound, but a different action stops navigation.
+A newly visible, scoped Submit action is review-page evidence,
 not permission to click Submit. A stalled step records progress and validation
 markers without candidate values. The optional duplicate-control omission
 described in #228 remains subject to live qualification of the employer's
