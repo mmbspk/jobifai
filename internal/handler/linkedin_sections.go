@@ -115,15 +115,30 @@ const detailScript = `async (target,count) => {` + expandDescriptions + `
  const matches=()=>location.origin+location.pathname.replace(/\/?$/,'/')===target
  // Edit links identify individual entries. Read their enclosing text only.
  const entries=new Map()
+ const scrollForMore=root=>{
+   let scroller=root
+   while(scroller && !(scroller.scrollHeight>scroller.clientHeight && /auto|scroll/.test(getComputedStyle(scroller).overflowY))) scroller=scroller.parentElement
+   if(scroller) scroller.scrollBy(0,Math.max(350,scroller.clientHeight*0.85))
+   else window.scrollBy(0,Math.max(350,window.innerHeight*0.85))
+ }
+ // Allow the full bounded startup window. Only count stalled passes after the first row.
  let idle=0
  for(let pass=0;pass<55 && idle<7;pass++){
    await pause(350)
    if(!matches()) return []
    const root=document.querySelector('main,[role="main"]')
-   if(!root) continue
+   if(!root){
+     if(entries.size) idle++
+     scrollForMore(null)
+     continue
+   }
    const anchors=[...root.querySelectorAll('a[href]')].filter(a=>!a.closest('aside') &&
      a.href.startsWith(target+'edit/forms/') && !/\/new\/?$/.test(a.pathname))
-   if(!anchors.length) continue
+   if(!anchors.length){
+     if(entries.size) idle++
+     scrollForMore(root)
+     continue
+   }
    const section=anchors[0].closest('section')
    if(!section) return []
    await expand(section)
@@ -137,7 +152,7 @@ const detailScript = `async (target,count) => {` + expandDescriptions + `
      if(text && (!entries.has(a.pathname) || text.length>entries.get(a.pathname).length)) entries.set(a.pathname,text)
    }
    if(count && entries.size>=count) break
-   idle=before===entries.size?idle+1:0
+   idle=before && before===entries.size?idle+1:0
    anchors[anchors.length-1].scrollIntoView({block:'center'})
  }
  return matches()?[...entries.values()]:[]

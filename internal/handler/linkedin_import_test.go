@@ -32,7 +32,7 @@ func TestConnectedMemberSections(t *testing.T) {
 	if !ok {
 		t.Skip("Chrome not installed")
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 40*time.Second)
 	defer cancel()
 	l := launcher.New().Bin(bin).Context(ctx).Headless(true).NoSandbox(true)
 	control, err := l.Launch()
@@ -45,8 +45,15 @@ func TestConnectedMemberSections(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		if r.URL.Path == "/in/alex/details/skills/" {
-			_, _ = io.WriteString(w, `<main><section><div>Go<a href="/in/alex/details/skills/edit/forms/1/"></a></div>
-            <script>setTimeout(()=>document.querySelector("section").insertAdjacentHTML("beforeend",'<div>SQL<a href="/in/alex/details/skills/edit/forms/2/"></a></div>'),650)</script>
+			_, _ = io.WriteString(w, `<main style="height:2000px"><section>
+            <script>
+              window.addEventListener('scroll', () => {
+                const section = document.querySelector('section')
+                // The first row arrives after the normal seven idle polls.
+                setTimeout(() => section.insertAdjacentHTML('beforeend', '<div>Go<a href="/in/alex/details/skills/edit/forms/1/"></a></div>'), 3000)
+                setTimeout(() => section.insertAdjacentHTML('beforeend', '<div>SQL<a href="/in/alex/details/skills/edit/forms/2/"></a></div>'), 3400)
+              }, { once: true })
+            </script>
             <a href="/in/alex/details/skills/edit/forms/new/">Add</a>
             <a href="/in/bob/details/skills/edit/forms/3/">Other</a></section></main>`)
 			return
