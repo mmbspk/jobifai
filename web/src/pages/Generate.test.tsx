@@ -25,9 +25,12 @@ vi.mock('../api/settings', () => ({ settingsApi: {
 vi.mock('../state/generationStore', () => ({
   generationStore: { setForm: vi.fn() }, STEPS: {},
   useGenerationState: () => ({
-    form: { jobUrl: '', jobDesc: '', market: '', promptHint: '', linkedinUrl: '', githubUrl: '', resumeFile: null, questions: [] },
+    form: { jobUrl: '', jobDesc: '', market: '', promptHint: '', linkedinUrl: '', githubUrl: '', resumeFile: null, questions: [], salaryLocation: '' },
     inFlight: {}, errors: {}, urlAlerts: {},
-    outputs: { resume: { pdfUrl: 'blob:saved-resume' }, cover: { pdfUrl: 'blob:saved-cover' } },
+    outputs: {
+      resume: { pdfUrl: 'blob:saved-resume' }, cover: { pdfUrl: 'blob:saved-cover' },
+      salary: { currency: 'AUD', pay_period: 'year', posted_range: 'A$95,000-A$105,000', company_comparison: 'Evidence insufficient', market_range: 'A$90,000-A$120,000', reasoning: 'Market estimate for the location.', confidence: 'medium' },
+    },
   }),
 }))
 
@@ -116,7 +119,7 @@ describe('AI Apply retries and background work', () => {
       <Link to="/elsewhere">Leave Generate</Link>
       <Routes><Route path="/generate" element={<Generate />} /><Route path="/elsewhere" element={<Link to="/generate">Return to Generate</Link>} /></Routes>
     </MemoryRouter></QueryClientProvider>)
-    for (const tab of ['Resume', 'Cover Letter', 'Questions', 'Job Fit']) {
+    for (const tab of ['Resume', 'Cover Letter', 'Questions', 'Job Fit', 'Suggested Salary']) {
       await user.click(screen.getByRole('button', { name: tab }))
       await user.click(screen.getByText('Leave Generate'))
       await user.click(screen.getByText('Return to Generate'))
@@ -249,11 +252,31 @@ describe('Generate profile link shortcuts', () => {
     } })
     renderGenerate()
     await screen.findByRole('button', { name: 'Copy LinkedIn profile link' })
-    for (const tab of ['Resume', 'Cover Letter', 'Questions', 'AI Apply', 'Job Fit']) {
+    for (const tab of ['Resume', 'Cover Letter', 'Questions', 'AI Apply', 'Job Fit', 'Suggested Salary']) {
       await user.click(screen.getByRole('button', { name: tab }))
       expect(screen.getByRole('button', { name: 'Copy LinkedIn profile link' })).toHaveAttribute('aria-disabled', 'false')
       expect(screen.getByRole('button', { name: 'Copy GitHub profile link' })).toHaveAttribute('aria-disabled', 'false')
     }
+  })
+
+  it('shows shared job inputs and a location field on the Suggested Salary tab', async () => {
+    const user = userEvent.setup()
+    renderGenerate()
+    await user.click(screen.getByRole('button', { name: 'Suggested Salary' }))
+    expect(screen.getByPlaceholderText('https://linkedin.com/jobs/view/…')).toBeVisible()
+    expect(screen.getByPlaceholderText('Paste the full job description here…')).toBeVisible()
+    expect(screen.getByRole('textbox', { name: /Location for salary comparisons/ })).toBeVisible()
+    expect(screen.getByRole('textbox', { name: /Additional context/ })).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Suggest Salary' })).toBeDisabled()
+  })
+
+  it('displays the salary result as separate posted, company, and market ranges', () => {
+    renderGenerate('salary')
+    expect(screen.getByRole('heading', { name: 'Suggested salary ranges' })).toBeInTheDocument()
+    expect(screen.getByText('A$95,000-A$105,000')).toBeInTheDocument()
+    expect(screen.getByText('Evidence insufficient')).toBeInTheDocument()
+    expect(screen.getByText('A$90,000-A$120,000')).toBeInTheDocument()
+    expect(screen.getByText(/live-verified listings/)).toBeInTheDocument()
   })
 })
 

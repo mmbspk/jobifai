@@ -21,7 +21,7 @@ export type RoleGenerationState = {
   pendingKey?: { key: string; fingerprint: string; form?: Pick<FormState, 'promptHint' | 'market' | 'linkedinUrl' | 'githubUrl'> }
 }
 type Session = { state: RoleGenerationState; controller?: AbortController; recovering?: boolean }
-const emptyForm = (): FormState => ({ jobUrl: '', jobDesc: '', market: '', promptHint: '', linkedinUrl: '', githubUrl: '', resumeFile: null, questions: [] })
+const emptyForm = (): FormState => ({ jobUrl: '', jobDesc: '', market: '', promptHint: '', linkedinUrl: '', githubUrl: '', resumeFile: null, questions: [], salaryLocation: '' })
 const blank: RoleGenerationState = { context: null, form: emptyForm(), loading: false, attachment: 'none' }
 const sessions = new Map<string, Session>()
 const listeners = new Set<() => void>()

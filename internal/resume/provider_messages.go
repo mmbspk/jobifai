@@ -50,7 +50,9 @@ func ProviderMessages(task string, input json.RawMessage) ([]llm.Message, error)
 	case domain.TaskFormVision:
 		return []llm.Message{{Role: "user", Content: FormVisionIdentifyPrompt}}, nil
 	case domain.TaskResumeExtract:
-		var in struct{ ResumeText string `json:"resume_text"` }
+		var in struct {
+			ResumeText string `json:"resume_text"`
+		}
 		if err := json.Unmarshal(input, &in); err != nil {
 			return nil, err
 		}
@@ -100,6 +102,17 @@ func ProviderMessages(task string, input json.RawMessage) ([]llm.Message, error)
 			return nil, err
 		}
 		return []llm.Message{{Role: "system", Content: sys}, {Role: "user", Content: user}}, nil
+	case domain.TaskSalaryResearch:
+		var in struct {
+			JobContext   string `json:"job_context"`
+			Location     string `json:"location"`
+			Market       string `json:"market"`
+			Instructions string `json:"instructions"`
+		}
+		if err := json.Unmarshal(input, &in); err != nil {
+			return nil, err
+		}
+		return []llm.Message{{Role: "user", Content: BuildSalaryResearchPrompt(in.JobContext, in.Location, in.Market, in.Instructions)}}, nil
 	default:
 		return nil, fmt.Errorf("unsupported task %q", task)
 	}
@@ -108,7 +121,9 @@ func ProviderMessages(task string, input json.RawMessage) ([]llm.Message, error)
 func applicationQuestionTexts(raw []json.RawMessage) []string {
 	qs := make([]string, 0, len(raw))
 	for _, q := range raw {
-		var obj struct{ Text string `json:"text"` }
+		var obj struct {
+			Text string `json:"text"`
+		}
 		if json.Unmarshal(q, &obj) == nil && obj.Text != "" {
 			qs = append(qs, obj.Text)
 			continue

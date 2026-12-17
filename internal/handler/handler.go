@@ -85,6 +85,8 @@ type Services struct {
 	// QuestionAnswererFactory builds a fresh QuestionAnswerer for the given user.
 	// Returns nil if no API key is configured.
 	QuestionAnswererFactory func(userID string) JobQuestionAnswerer
+	// SalaryResearcherFactory builds a fresh salary researcher for the given user.
+	SalaryResearcherFactory func(userID string) JobSalaryResearcher
 	// UsageStore accumulates per-user LLM token usage for the lifetime of the process.
 	UsageStore UsageStore
 	// Quota enforces cost-based trial and subscription AI limits (nil disables enforcement wiring).
@@ -181,6 +183,11 @@ type JobHalalChecker interface {
 // JobQuestionAnswerer answers a list of application/interview questions using the candidate's profile.
 type JobQuestionAnswerer interface {
 	AnswerQuestions(ctx context.Context, profile *domain.ResumeProfile, jobContext string, questions []string) ([]domain.QuestionAnswer, error)
+}
+
+// JobSalaryResearcher estimates salary ranges using supplied job and location context.
+type JobSalaryResearcher interface {
+	SuggestSalary(ctx context.Context, jobContext, location, market, instructions string) (domain.SalarySuggestion, error)
 }
 
 // ResumeRenderer turns a profile into a PDF byte slice.

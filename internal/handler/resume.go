@@ -429,6 +429,61 @@ func (h *ResumeHandlers) CheckHalal(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, verdict)
 }
 
+// POST /api/resume/suggest-salary
+func (h *ResumeHandlers) SuggestSalary(w http.ResponseWriter, r *http.Request) {
+	userID := auth.UserIDFromCtx(r.Context())
+	if err := r.ParseMultipartForm(4 << 20); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"message": msgBadMultipart})
+		return
+	}
+
+	jobURL := strings.TrimSpace(r.FormValue("job_url"))
+	jobDesc := strings.TrimSpace(r.FormValue("job_description"))
+	if jobURL == "" && jobDesc == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"message": "job_url or job_description is required"})
+		return
+	}
+	if h.svc.SalaryResearcherFactory == nil {
+		unprocessable(w, msgNoLLM)
+		return
+	}
+	researcher := h.svc.SalaryResearcherFactory(userID)
+	if researcher == nil {
+		unprocessable(w, msgNoLLM)
+		return
+	}
+
+	if jobDesc == "" && jobURL != "" {
+		fetched, err := h.fetchJobPage(r.Context(), jobURL)
+		if err != nil {
+			writeJobPageFailure(w, err)
+			return
+		}
+		jobDesc = fetched
+	}
+
+	var jobContext strings.Builder
+	if jobURL != "" {
+		jobContext.WriteString("Job URL: " + jobURL + "\n")
+	}
+	if jobDesc != "" {
+		jobContext.WriteString("Job Description:\n" + jobDesc + "\n")
+	}
+
+	result, err := researcher.SuggestSalary(
+		r.Context(),
+		jobContext.String(),
+		r.FormValue("location"),
+		r.FormValue("market"),
+		r.FormValue("prompt_hint"),
+	)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"message": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, result)
+}
+
 // POST /api/resume/answer-questions
 func (h *ResumeHandlers) AnswerQuestions(w http.ResponseWriter, r *http.Request) {
 	userID := auth.UserIDFromCtx(r.Context())

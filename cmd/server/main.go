@@ -420,6 +420,19 @@ func main() {
 			}
 			return resume.NewQuestionAnswerer(qC)
 		},
+		SalaryResearcherFactory: func(userID string) handler.JobSalaryResearcher {
+			_, _, _, client, _ := buildLLMDeps(userID, userTypeChecker, cfgStore, secretsStore, usageStore.For(userID), quotaSvc, usageLedger, policyStore, catalog, llmReuseStore)
+			if client == nil {
+				return nil
+			}
+			isAdmin, isTester := userTypeChecker(userID)
+			gs := config.ResolveOperationalSettings(cfgStore, userID, isAdmin || isTester)
+			salaryC, err := taskApply(client, gs, policyStore, catalog, "salary_research")
+			if err != nil {
+				return nil
+			}
+			return resume.NewSalaryResearcher(salaryC)
+		},
 		LLMConnectionTester: func(ctx context.Context, userID string) (string, string, int64, error) {
 			_, _, _, client, _ := buildLLMDeps(userID, userTypeChecker, cfgStore, secretsStore, usageStore.For(userID), quotaSvc, usageLedger, policyStore, catalog, llmReuseStore)
 			if client == nil {
