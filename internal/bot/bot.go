@@ -754,7 +754,7 @@ func detectAIApplyPlatformFromURL(rawURL string) (domain.Platform, error) {
 	parts := strings.Split(strings.TrimPrefix(strings.TrimSuffix(u.Path, "/"), "/"), "/")
 	switch platform {
 	case domain.PlatformLinkedIn:
-		if len(parts) == 3 && parts[0] == "jobs" && parts[1] == "view" && strings.LastIndex(parts[2], "-") != 0 && searchNumericJobID.MatchString(parts[2][strings.LastIndex(parts[2], "-")+1:]) {
+		if len(parts) == 3 && parts[0] == "jobs" && parts[1] == "view" && linkedInExpectedID(rawURL) != "" {
 			return domain.PlatformLinkedIn, nil
 		}
 	case domain.PlatformSeek:

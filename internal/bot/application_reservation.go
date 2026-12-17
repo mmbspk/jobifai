@@ -2,7 +2,6 @@ package bot
 
 import (
 	"errors"
-	"strings"
 	"sync"
 
 	"github.com/user/jobifai/internal/domain"
@@ -23,9 +22,6 @@ func (b *Bot) reserveApplication(platform domain.Platform, raw, fallback string)
 	id := seekJobIDFromURL(raw)
 	if platform == domain.PlatformLinkedIn {
 		id = linkedInExpectedID(raw)
-		if i := strings.LastIndexByte(id, '-'); i >= 0 {
-			id = id[i+1:]
-		}
 	}
 	if id == "" {
 		id = fallback

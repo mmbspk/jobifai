@@ -11,6 +11,8 @@ import { inputClassName } from '../ui/input'
 import { Button } from '../ui/button'
 import { useQuota } from '../../hooks/useQuota'
 import { ApplicationInputBanner } from '../applicationInput/ApplicationInputBanner'
+import { useApplicationInputRequests } from '../../hooks/useApplicationInput'
+import { mergeApplicationInput, useApplicationInputOutcomes } from '../../state/applicationInputStore'
 
 function supportedApplySite(raw: string): 'seek' | 'linkedin' | null {
   try {
@@ -158,12 +160,26 @@ export function AIApplyPanel() {
     setApplyResponse(null)
   }
   const taskInput = applyTask?.input_request_id || applyTask?.response?.input_request_id
-  const applyInputRequestId = applyLoading ? taskInput
-    : applyResponse?.input_request_id || (applyTask?.url === applyUrl.trim() ? taskInput : undefined)
+  const taskMatchesDraft = applyTask?.url === applyUrl.trim() && dismissedApplyTask.current !== applyTask?.id
+  const resultStatus = applyLoading ? applyTask?.response?.status
+    : applyResponse?.status ?? (taskMatchesDraft ? applyTask?.response?.status : undefined)
+  const inputCandidate = applyLoading ? taskInput
+    : applyResponse?.input_request_id || (taskMatchesDraft ? taskInput : undefined)
+  const pendingQuestionId = (applyLoading || resultStatus === 'awaiting_input' || resultStatus === 'input_deferred') && resultStatus !== 'skipped'
+    ? inputCandidate : undefined
+  const questions = useApplicationInputRequests(!!pendingQuestionId)
+  const questionOutcomes = useApplicationInputOutcomes(user?.id ?? '')
+  const currentQuestion = mergeApplicationInput(questions.data?.items ?? [], questionOutcomes).find(entry => entry.item.id === pendingQuestionId)
+  const questionNeedsAnswer = currentQuestion && !currentQuestion.outcome && (currentQuestion.item.state === 'waiting' || currentQuestion.item.state === 'deferred')
+  const applyInputRequestId = pendingQuestionId && !questions.isError && questionNeedsAnswer ? pendingQuestionId : undefined
+  const inputSkipped = resultStatus === 'skipped' || currentQuestion?.item.state === 'skipped' || currentQuestion?.outcome?.kind === 'skipped'
+  const readyToRetry = currentQuestion?.item.state === 'answered' && currentQuestion.outcome?.kind !== 'retried'
   const applySite = supportedApplySite(applyUrl)
   const canStartApply = !aiDisabled && !applyLoading && !applyTaskPending && !applyTaskUnavailable && !!applySite
 
-  const status = applyInputRequestId ? 'Action needed' : applyLoading ? 'Running'
+  const status = inputSkipped ? 'Skipped' : pendingQuestionId && questions.isPending ? 'Checking questions'
+    : applyInputRequestId ? 'Action needed' : applyLoading ? 'Running'
+    : resultStatus === 'input_deferred' ? readyToRetry ? 'Ready to retry' : 'Deferred'
     : applyError && applyTask?.state === 'cancelled' ? 'Cancelled'
     : applyError ? 'Failed' : applyResponse?.status === 'applied' ? 'Applied'
     : applyResponse?.status === 'score_warning' ? 'Review score' : ''
@@ -224,6 +240,10 @@ export function AIApplyPanel() {
         {!!applyUrl.trim() && !applySite && !applyLoading && <p role="alert" className="text-sm text-[var(--color-warn)]">Enter a direct HTTPS Seek job URL or LinkedIn job URL. Other sites and search-page URLs are not supported.</p>}
         {cancelError && applyLoading && <p role="alert">{cancelError}</p>}
         {aiDisabled && !applyLoading && <p className="text-sm">AI credits used up.</p>}
+        {pendingQuestionId && questions.isError && <div role="alert" className="text-sm text-[var(--color-warn)]">
+          Could not check this application's question status.
+          <button type="button" onClick={() => void questions.refetch()} className="ml-2 underline">Refresh questions</button>
+        </div>}
         {applyTaskUnavailable && (
           <div role="alert" className="text-sm text-[var(--color-warn)]">
             Could not restore AI Apply status. Check it before starting another application.
@@ -242,6 +262,17 @@ export function AIApplyPanel() {
           </div>
         )}
 
+        {inputSkipped && !applyLoading && (
+          <div className="rounded-xl border border-slate-500/30 bg-slate-500/5 p-5">
+            <p className="text-sm font-medium">Application skipped</p>
+            <p className="mt-1 text-sm text-[var(--color-text-muted)]">You skipped this application. No answer is needed.</p>
+          </div>
+        )}
+        {applyResponse?.status === 'input_deferred' && !inputSkipped && !applyLoading && (
+          <p className="text-sm text-[var(--color-text-muted)]">{readyToRetry
+            ? 'Your answer is saved. Open View questions to retry this application.'
+            : 'This application is deferred. Open View questions to review it.'}</p>
+        )}
         {applyResponse?.status === 'already_applied' && !applyLoading && (
           <div className="relative rounded-xl border border-sky-500/30 bg-sky-500/5 p-5">
             <button aria-label="Dismiss result" onClick={() => setApplyResponse(null)}

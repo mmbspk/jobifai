@@ -6,11 +6,49 @@ import (
 	"github.com/stretchr/testify/require"
 	appdb "github.com/user/jobifai/internal/db"
 	"github.com/user/jobifai/internal/llm"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 )
+
+func TestLinkedInSlugRedirectKeepsNumericIdentity(t *testing.T) {
+	br := launchTestBrowser(t)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.Contains(r.URL.Path, "coordinator-at-company-123") && r.URL.Query().Get("stable") != "1" {
+			id := "123"
+			if r.URL.Query().Get("drift") == "1" {
+				id = "999"
+			}
+			http.Redirect(w, r, "/jobs/view/"+id, http.StatusFound)
+			return
+		}
+		id := linkedInExpectedID(r.URL.Path)
+		w.Header().Set("Content-Type", "text/html")
+		_, _ = fmt.Fprintf(w, `<main data-job-id="%s"><h1>Coordinator at Company</h1><button>Easy Apply</button></main>`, id)
+	}))
+	t.Cleanup(server.Close)
+	for _, query := range []string{"", "?stable=1", "?drift=1"} {
+		raw := server.URL + "/jobs/view/coordinator-at-company-123"
+		raw += query
+		drift := query == "?drift=1"
+		page := navigateAndWait(t, br, raw)
+		expectedID := linkedInExpectedID(raw)
+		require.Equal(t, "123", expectedID)
+		resolved, err := resolveLinkedInJob(page, expectedID, false)
+		require.NoError(t, err)
+		require.Equal(t, !drift, resolved.IdentityVerified, "%+v", resolved)
+		err = verifyJobIdentity(page, linkedInJobPath(raw))
+		if drift {
+			require.ErrorIs(t, err, errLinkedInIdentity)
+		} else {
+			require.NoError(t, err)
+			require.Equal(t, "native", resolved.Kind)
+		}
+	}
+}
 
 func refreshedControlFixture(mutation string) string {
 	return `<main data-job-id="123"><h1>Role at Company</h1><button id="cta">Easy Apply</button><div data-job-description>` + strings.Repeat("Verified job responsibilities and requirements. ", 8) + `<button onclick="` + mutation + `;this.remove()">Show more</button></div></main>`

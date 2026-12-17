@@ -1298,10 +1298,16 @@ func (b *Bot) processTopMatchesQuickApply(ctx context.Context, br *rod.Browser, 
 		}
 		_ = page.Close()
 
+		release, reserveErr := b.reserveApplication(domain.PlatformSeek, p.link, p.jobID)
+		if reserveErr != nil {
+			b.log.Info().Err(reserveErr).Msgf("seek: top-matches recheck: application reservation denied for %q", p.role)
+			continue
+		}
 		job := seekJob{ID: p.jobID, Company: p.company, Title: p.role, Location: p.location, URL: p.link, EasyApply: true}
 		lazy := &lazyDocGen{b: b, ctx: ctx, job: linkedInJob{ID: p.jobID, Company: p.company, Title: p.role, URL: p.link, Location: p.location}, jobDesc: jobDetails.Description}
 
 		outcome := b.submitSeekApplication(ctx, br, job, lazy, p.score, "", p.halalVerdict, b.llmSnapshot())
+		release()
 		switch outcome {
 		case seekSubmitHeld:
 			return applied

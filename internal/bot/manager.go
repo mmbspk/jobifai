@@ -506,6 +506,13 @@ func (m *Manager) runSubmit(ctx context.Context, userID string, req SubmitReques
 		finishAttempt(m.db, ac, OutcomeFailed, "setup", "bot_setup_failed", err.Error())
 		return err
 	}
+	release, err := b.reserveApplication(domain.Platform(req.Platform), req.Link, req.JobID)
+	if err != nil {
+		log.Warn().Err(err).Str("job_id", req.JobID).Msg("approve: application reservation denied")
+		finishAttempt(m.db, ac, OutcomeBlocked, "intake", "application_busy", err.Error())
+		return err
+	}
+	defer release()
 
 	// Wire the run log sink. acquireRun atomically reserves or inherits the active run
 	// registration, preventing a concurrent Start from wiping this operation's logs.
@@ -1428,11 +1435,12 @@ func (m *Manager) setupBot(userID string, platform domain.Platform, market strin
 			}
 			return &latest
 		},
-		MarketDir:  m.marketDir,
-		LLMTracker: tracker,
-		Sessions:   m.sessions,
-		Documents:  m.documents,
-		Logger:     &runLogger,
+		MarketDir:    m.marketDir,
+		LLMTracker:   tracker,
+		Sessions:     m.sessions,
+		Documents:    m.documents,
+		Logger:       &runLogger,
+		applications: &m.applications,
 	}
 
 	m.configureApplyEngine(&cfg, formAnswerC)
@@ -1552,7 +1560,6 @@ func (m *Manager) ApplyFromURL(ctx context.Context, userID, jobURL, market strin
 	b.log = log.Logger.With().Str("user_id", userID).Str("automation_run_id", runID).
 		Str("workflow", "ai_apply").Str("apply_task_id", domain.ApplyTaskID(ctx)).Logger().Hook(logIDHook{})
 	b.cfg.Logger = &b.log
-	b.cfg.applications = &m.applications
 	b.log.Info().Str("event", "ai_apply_start").Msg("AI Apply: starting")
 	release, err := b.reserveApplication(platform, jobURL, "")
 	if err != nil {

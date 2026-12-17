@@ -231,9 +231,9 @@ func (h *BotHandlers) runApplyTask(ctx context.Context, userID string, t ApplyTa
 	if saveErr != nil || count != 1 {
 		return
 	}
-	if state == "succeeded" && !heldForInput {
-		// Only a completed, classified attempt replaces the old Cannot Apply diagnostic.
-		// Opening the retry form or a failed/interrupted run preserves the listing.
+	if state == "succeeded" && !heldForInput && !errors.Is(err, bot.ErrNotEasyApply) {
+		// Eligibility rejection has no replacement record; keep manual listings.
+		// Opening the retry form or a failed/interrupted run also preserves them.
 		if _, cleanupErr := tx.Exec("DELETE FROM jobs_skipped WHERE user_id=? AND link=? AND "+sqlCannotApplyFilter, userID, t.URL); cleanupErr != nil {
 			log.Error().Err(cleanupErr).Str("task_id", t.ID).Msg("AI Apply diagnostic cleanup failed")
 			return

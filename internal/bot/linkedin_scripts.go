@@ -9,7 +9,7 @@ const jsLinkedInResolve = `(expectedID, click = false, expandDescription = false
    description:'', description_source:'', description_candidates:0, description_incomplete:true, header_text:'', company:'', action:''};
  const finish = () => controlOnly || descriptionControlOnly ? null : JSON.stringify(out);
  if(readOnlyIdentity && (click || controlOnly || descriptionControlOnly))return finish();
- const pathID = u => { const m = u.pathname.match(/^\/jobs\/view\/([^/]+)/); return m ? m[1] : ''; };
+ const pathID = u => { const m = u.pathname.match(/^\/jobs\/view\/(?:[^/]+-)?([0-9]+)(?:\/|$)/); return m ? m[1] : ''; };
  const current = new URL(location.href);
  if(!/(^|\.)linkedin\.com$/i.test(current.hostname) && !['localhost','127.0.0.1','[::1]'].includes(current.hostname)) {out.reason='unexpected_origin';return finish();}
  let currentID = pathID(current);

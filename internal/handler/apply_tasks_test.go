@@ -71,6 +71,12 @@ func TestApplyTask_NonNativeResultNamesTheProvidedSite(t *testing.T) {
 			svc.Bot = b
 			router := handler.NewRouter(svc)
 			token := registerAndLogin(t, router, "eligibility@example.com", "password123")
+			var me map[string]any
+			require.NoError(t, json.NewDecoder(authGet(t, router, "/api/me", token).Body).Decode(&me))
+			_, seedErr := db.Exec("INSERT INTO jobs_skipped(id,user_id,platform,company,role,link,skip_reason,viewed_at) VALUES('manual-job',?,'seek','Company','Coordinator',?,'seek apply: old failure',datetime('now'))", me["id"], tc.url)
+			require.NoError(t, seedErr)
+			_, seedErr = db.Exec("INSERT INTO jobs_approved_queue(job_id,user_id,platform,company,role,link,approved_at) VALUES('manual-job',?,'seek','Company','Coordinator',?,datetime('now'))", me["id"], tc.url)
+			require.NoError(t, seedErr)
 			id := uuid.NewString()
 			require.Equal(t, 202, authPost(t, router, "/api/bot/apply-tasks", token, map[string]any{"id": id, "url": tc.url}).Code)
 			require.Eventually(t, func() bool {
@@ -82,6 +88,11 @@ func TestApplyTask_NonNativeResultNamesTheProvidedSite(t *testing.T) {
 			require.Contains(t, string(task.Response), "not_easy_apply")
 			require.Contains(t, string(task.Response), tc.message)
 			require.NotContains(t, string(task.Response), "Top Matches")
+			for _, table := range []string{"jobs_skipped", "jobs_approved_queue"} {
+				var count int
+				require.NoError(t, db.QueryRow("SELECT count(*) FROM "+table+" WHERE user_id=? AND link=?", me["id"], tc.url).Scan(&count))
+				require.Equal(t, 1, count, "nonnative classification must preserve "+table)
+			}
 		})
 	}
 }

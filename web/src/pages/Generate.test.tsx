@@ -1,5 +1,5 @@
 import { AIApplyPanel } from '../components/automation/AIApplyPanel'
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { Link, MemoryRouter, Route, Routes } from 'react-router-dom'
@@ -11,6 +11,7 @@ import { lastGenerateTab, rememberGenerateTab } from '../state/generateNavigatio
 import { applicationInputApi } from '../api/applicationInput'
 import { ApplicationInputPanel } from '../components/applicationInput/ApplicationInputPanel'
 import { applicationInputStore } from '../state/applicationInputStore'
+import type { ApplicationInputRequest } from '../types'
 
 vi.mock('../components/documents/DocumentCreation', () => ({ DocumentCreation: ({ kind }: { kind: string }) => <p>Document creation: {kind}</p> }))
 
@@ -38,6 +39,13 @@ vi.mock('../state/generationStore', () => ({
   }),
 }))
 
+const aiQuestion: ApplicationInputRequest = {
+  id: 'ai-question', review_id: 'review-1', kind: 'missing_information',
+  state: 'waiting', live: true, question: 'When can you start?', reason: 'Your availability is missing.',
+  field: { version: 1, type: 'text' }, revision: 1, created_at: '', updated_at: '',
+  jobs: [{ job_id: 'job-1', title: 'Coordinator', employer: 'Company', link: 'https://au.seek.com/job/123', source: 'ai_apply' }],
+}
+
 beforeEach(() => {
   vi.clearAllMocks()
   localStorage.clear()
@@ -53,13 +61,10 @@ describe('AI Apply retries and background work', () => {
   it.each(['running', 'succeeded'] as const)('opens %s AI Apply questions in the shared side panel instead of inline', async state => {
     const user = userEvent.setup()
     const url = 'https://au.seek.com/job/123'
+    localStorage.setItem('jobifai:ai-apply:test-user', JSON.stringify({ url }))
     vi.mocked(applicationInputApi.summary).mockResolvedValue({ waiting: state === 'running' ? 1 : 0, deferred: state === 'succeeded' ? 1 : 0, intake_paused: false })
-    vi.mocked(applicationInputApi.requests).mockResolvedValue({ items: [{
-      id: 'ai-question', review_id: 'review-1', kind: 'missing_information',
+    vi.mocked(applicationInputApi.requests).mockResolvedValue({ items: [{ ...aiQuestion,
       state: state === 'running' ? 'waiting' : 'deferred', live: state === 'running',
-      question: 'When can you start?', reason: 'Your availability is missing.',
-      field: { version: 1, type: 'text' }, revision: 1, created_at: '', updated_at: '',
-      jobs: [{ job_id: 'job-1', title: 'Coordinator', employer: 'Company', link: url, source: 'ai_apply' }],
     }] })
     vi.mocked(botApi.currentApplyTask).mockResolvedValue({ task: {
       id: 'needs-answer', url, market: '', force: false, state, started_at: '',
@@ -67,7 +72,7 @@ describe('AI Apply retries and background work', () => {
       response: state === 'succeeded' ? { status: 'input_deferred', input_request_id: 'ai-question' } : undefined,
     } })
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-    render(<QueryClientProvider client={qc}><MemoryRouter initialEntries={['/?tab=apply&url=' + encodeURIComponent(url)]}>
+    render(<QueryClientProvider client={qc}><MemoryRouter initialEntries={['/?tab=apply']}>
       <AIApplyPanel /><ApplicationInputPanel />
     </MemoryRouter></QueryClientProvider>)
     await screen.findByRole('button', { name: 'AI Apply Action needed' })
@@ -84,6 +89,55 @@ describe('AI Apply retries and background work', () => {
     await user.click(opener)
     expect(await screen.findByRole('textbox', { name: 'Your answer' })).toHaveValue('Next month')
     expect(botApi.startApplyTask).not.toHaveBeenCalled()
+  })
+  it.each([
+    ['skipped', 'skipped', 'Skipped'],
+    ['input_deferred', 'skipped', 'Skipped'],
+    ['input_deferred', 'answered', 'Ready to retry'],
+    ['input_deferred', null, 'Deferred'],
+    ['awaiting_input', 'answered', 'Running'],
+  ] as const)('clears Action needed for %s with question state %s', async (result, questionState, label) => {
+    const url = 'https://au.seek.com/job/123'
+    localStorage.setItem('jobifai:ai-apply:test-user', JSON.stringify({ url }))
+    vi.mocked(applicationInputApi.requests).mockResolvedValue({ items: questionState ? [{ ...aiQuestion, state: questionState, live: false }] : [] })
+    vi.mocked(botApi.currentApplyTask).mockResolvedValue({ task: {
+      id: 'finished-input', url, market: '', force: false, state: result === 'awaiting_input' ? 'running' : 'succeeded',
+      started_at: '', input_request_id: aiQuestion.id, response: { status: result, input_request_id: aiQuestion.id },
+    } })
+    renderGenerate('apply')
+    expect(await screen.findByRole('button', { name: 'AI Apply ' + label })).toBeVisible()
+    expect(screen.queryByRole('button', { name: 'AI Apply Action needed' })).not.toBeInTheDocument()
+    expect(screen.queryByText('AI Apply needs your answer')).not.toBeInTheDocument()
+    if (label === 'Skipped') expect(screen.getByText('Application skipped')).toBeVisible()
+  })
+  it('updates a deferred result from live answer outcomes without waiting for the task to change', async () => {
+    const url = 'https://au.seek.com/job/123'
+    localStorage.setItem('jobifai:ai-apply:test-user', JSON.stringify({ url }))
+    vi.mocked(applicationInputApi.requests).mockResolvedValue({ items: [{ ...aiQuestion, state: 'deferred', live: false }] })
+    vi.mocked(botApi.currentApplyTask).mockResolvedValue({ task: {
+      id: 'deferred-input', url, market: '', force: false, state: 'succeeded', started_at: '',
+      input_request_id: aiQuestion.id, response: { status: 'input_deferred', input_request_id: aiQuestion.id },
+    } })
+    renderGenerate('apply')
+    await screen.findByRole('button', { name: 'AI Apply Action needed' })
+    act(() => applicationInputStore.setOutcome('test-user', {
+      request: { ...aiQuestion, state: 'skipped', live: false, revision: 2 }, kind: 'skipped',
+    }))
+    expect(await screen.findByRole('button', { name: 'AI Apply Skipped' })).toBeVisible()
+    expect(screen.queryByRole('button', { name: 'AI Apply Action needed' })).not.toBeInTheDocument()
+  })
+  it('reports unavailable question state instead of a stale Action needed indicator', async () => {
+    const url = 'https://au.seek.com/job/123'
+    localStorage.setItem('jobifai:ai-apply:test-user', JSON.stringify({ url }))
+    vi.mocked(applicationInputApi.requests).mockRejectedValue(new Error('Questions unavailable'))
+    vi.mocked(botApi.currentApplyTask).mockResolvedValue({ task: {
+      id: 'deferred-input', url, market: '', force: false, state: 'succeeded', started_at: '',
+      input_request_id: aiQuestion.id, response: { status: 'input_deferred', input_request_id: aiQuestion.id },
+    } })
+    renderGenerate('apply')
+    expect(await screen.findByText("Could not check this application's question status.")).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Refresh questions' })).toBeVisible()
+    expect(screen.queryByRole('button', { name: 'AI Apply Action needed' })).not.toBeInTheDocument()
   })
   it('disables Apply now for unsupported sites and non-listing URLs', async () => {
     const user = userEvent.setup()

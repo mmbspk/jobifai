@@ -20,6 +20,14 @@ type is checked before scoring or document preparation; external applications
 are rejected with a site-specific message, even when the external ATS pilot is
 enabled. Eligibility cannot be inferred from the URL alone.
 
+An ineligible AI Apply retry keeps existing Cannot Apply and approved queue
+records so the listing remains available for manual application.
+
+Search, approved queue processing, immediate review submission, Seek Top Matches
+rechecks and AI Apply share per-user application reservations. A job already
+being processed cannot enter a second submission, and active reservations count
+toward the daily application limit. Reservations are released when work finishes.
+
 Seek Connect sessions preserve origin-scoped SPA authentication storage together
 with cookies in the encrypted session store. AI Apply restores that state into
 its separate Chrome profile before Seek loads, without taking over the bot's
@@ -32,6 +40,9 @@ LinkedIn listing titles may be truncated and include preserved trailing spaces.
 Title comparison normalizes that presentation without bypassing listing identity
 checks. Verified external listings are scored before routing: qualifying manual
 applications go to Top Matches; below-threshold listings remain skipped.
+LinkedIn numeric and title-slug URLs use the same numeric job ID for reservations
+and identity checks. A canonical redirect is allowed only when that ID and the
+displayed listing still match.
 
 The resolver reads the active application, resolves simple candidate fields
 locally, then looks up verified question mappings. It sends unresolved controls

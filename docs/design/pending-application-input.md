@@ -79,6 +79,11 @@ Errors: 404 not found or other user's; 409 stale revision or invalid state; 400 
 
 The AI Apply result includes `input_request_id` (string, optional) when the application is waiting for input instead of failing. AI Apply shows an **Action needed** status and the shared **View questions** banner. Questions are answered in the same side panel used by the Automation Bot, not inline in the AI Apply card. Closing the side panel keeps answer drafts.
 
+The request ID is correlation, not proof that an answer is still needed. The
+indicator uses the current request state and recent answer outcomes. Completed
+skips show **Skipped**; a deferred application with a saved answer shows
+**Ready to retry** rather than retaining **Action needed**.
+
 ## Defaults
 
 Response window 3 minutes; at most 3 live waiting applications, further limited by browser capacity. The window starts when the questions are persisted and the tab is held, not when the bot run starts. At the ceiling, new applications are not started (intake paused) and resume automatically when an answer or timeout frees a slot.
