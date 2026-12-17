@@ -60,12 +60,10 @@ func (stubQuestionAnswerer) AnswerQuestions(_ context.Context, _ *domain.ResumeP
 
 type stubSalaryResearcher struct{}
 
-func (stubSalaryResearcher) SuggestSalary(_ context.Context, _, location, market, _ string) (domain.SalarySuggestion, error) {
+func (stubSalaryResearcher) SuggestSalary(_ context.Context, _, market, _ string) (domain.SalarySuggestion, error) {
 	return domain.SalarySuggestion{
-		Currency: "AUD", PayPeriod: "year", PostedRange: "Not stated in the supplied posting",
-		CompanyComparison: "Comparable roles are estimated around A$90,000-A$110,000.",
-		MarketRange:       "A$85,000-A$115,000", Reasoning: "Based on the role and location " + location + " in " + market + ".",
-		Confidence: "low",
+		Range: "85,000 - 115,000", Currency: "AUD", PayPeriod: "year",
+		Reasoning: "Estimated for the role in " + market + ".", Confidence: "low",
 	}, nil
 }
 

@@ -238,15 +238,13 @@ type JobScore struct {
 	Reasoning string `json:"reasoning"`
 }
 
-// SalarySuggestion separates a posted salary from contextual market estimates.
+// SalarySuggestion is a single suggested pay range for a role with its reasoning.
 type SalarySuggestion struct {
-	Currency          string `json:"currency"`
-	PayPeriod         string `json:"pay_period"`
-	PostedRange       string `json:"posted_range"`
-	CompanyComparison string `json:"company_comparison"`
-	MarketRange       string `json:"market_range"`
-	Reasoning         string `json:"reasoning"`
-	Confidence        string `json:"confidence"`
+	Range      string `json:"range"`
+	Currency   string `json:"currency"`
+	PayPeriod  string `json:"pay_period"`
+	Reasoning  string `json:"reasoning"`
+	Confidence string `json:"confidence"`
 }
 
 // ─── Bot ───────────────────────────────────────────────────────────────────

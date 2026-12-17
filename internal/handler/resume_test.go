@@ -111,20 +111,18 @@ func TestResume_CheckHalal_ReturnsVerdict(t *testing.T) {
 	assert.Equal(t, "HALAL", verdict.Verdict)
 }
 
-func TestResume_SuggestSalary_ReturnsRangesAndUsesLocation(t *testing.T) {
+func TestResume_SuggestSalary_ReturnsSingleRange(t *testing.T) {
 	router, _, token := newResumeRouter(t)
 	w := authPostMultipart(t, router, "/api/resume/suggest-salary", token, map[string]string{
 		"job_description": "Operations manager role.",
-		"location":        "Melbourne, Australia",
 		"market":          "Australia",
 	})
 	require.Equal(t, http.StatusOK, w.Code)
 
 	var suggestion domain.SalarySuggestion
 	require.NoError(t, json.NewDecoder(w.Body).Decode(&suggestion))
-	assert.Equal(t, "Not stated in the supplied posting", suggestion.PostedRange)
-	assert.Contains(t, suggestion.MarketRange, "A$85,000")
-	assert.Contains(t, suggestion.Reasoning, "Melbourne, Australia")
+	assert.Equal(t, "85,000 - 115,000", suggestion.Range)
+	assert.Contains(t, suggestion.Reasoning, "Australia")
 }
 
 func TestResume_SuggestSalary_RequiresJobContext(t *testing.T) {
@@ -192,16 +190,15 @@ func newResumeRouterWithMockLLM(t *testing.T, llmResponse string) (http.Handler,
 }
 
 func TestResume_SuggestSalary_MockLLMProductionFactoryShape(t *testing.T) {
-	response := `{"currency":"AUD","pay_period":"year","posted_range":"A$95,000-A$105,000","company_comparison":"Evidence insufficient","market_range":"A$90,000-A$120,000","reasoning":"The posting states the range; market figure is an estimate.","confidence":"medium"}`
+	response := `{"range":"95,000 - 105,000","currency":"AUD","pay_period":"year","reasoning":"The posting states the range.","confidence":"high"}`
 	router, _, token := newResumeRouterWithMockLLM(t, response)
 	w := authPostMultipart(t, router, "/api/resume/suggest-salary", token, map[string]string{
 		"job_description": "Salary: A$95,000-A$105,000. Operations role.",
-		"location":        "Melbourne, Australia",
 	})
 	require.Equal(t, http.StatusOK, w.Code)
 	var suggestion domain.SalarySuggestion
 	require.NoError(t, json.NewDecoder(w.Body).Decode(&suggestion))
-	assert.Equal(t, "A$95,000-A$105,000", suggestion.PostedRange)
+	assert.Equal(t, "95,000 - 105,000", suggestion.Range)
 }
 
 func TestResume_Evaluate_MockLLMHTTP_ProductionFactoryShape(t *testing.T) {

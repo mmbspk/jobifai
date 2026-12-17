@@ -69,7 +69,7 @@ function marketsByRegion(markets: ResumeMarket[]): { group: string; label: strin
   return out
 }
 const LOADING_PANEL = 'rounded-[var(--radius-lg)] border border-[var(--color-accent)]/20 bg-[var(--color-accent-soft)]/50 p-6 text-center space-y-3'
-const EMPTY_ROLE_FORM = { jobUrl: '', jobDesc: '', market: '', promptHint: '', linkedinUrl: '', githubUrl: '', resumeFile: null, questions: [], salaryLocation: '' }
+const EMPTY_ROLE_FORM = { jobUrl: '', jobDesc: '', market: '', promptHint: '', linkedinUrl: '', githubUrl: '', resumeFile: null, questions: [] }
 
 export function Generate() {
   const [params] = useSearchParams()
@@ -583,12 +583,6 @@ function GenerateTools() {
             {tab === 'salary' && (
               <>
                 <label className="block text-xs text-[var(--color-text-dim)]">
-                  Location for salary comparisons (optional)
-                  <input value={f.salaryLocation} onChange={e => formStore.setForm({ salaryLocation: e.target.value })} maxLength={200}
-                    placeholder="City, region, or country (e.g. Sydney, Australia)"
-                    className={inputClassName + ' mt-2'} />
-                </label>
-                <label className="block text-xs text-[var(--color-text-dim)]">
                   Additional context (optional)
                   <textarea value={f.promptHint} onChange={e => formStore.setForm({ promptHint: e.target.value })} maxLength={8000} rows={3}
                     placeholder="Seniority, employment type, or other relevant details"
@@ -883,19 +877,17 @@ function GenerateTools() {
       )}
 
       {salarySuggestion && !loading && (
-        <section className="rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] p-6 space-y-4" aria-label="Suggested salary ranges">
+        <section className="rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] p-6 space-y-4" aria-label="Suggested salary">
           <div className="flex flex-wrap items-baseline justify-between gap-2">
-            <h2 className="text-lg font-semibold text-[var(--color-text)]">Suggested salary ranges</h2>
+            <h2 className="text-lg font-semibold text-[var(--color-text)]">Suggested salary range</h2>
             <span className="text-xs text-[var(--color-text-dim)]">Confidence: {salarySuggestion.confidence || 'not provided'}</span>
           </div>
-          {(salarySuggestion.currency || salarySuggestion.pay_period) && <p className="text-xs text-[var(--color-text-dim)]">{[salarySuggestion.currency, salarySuggestion.pay_period].filter(Boolean).join(' / ')}</p>}
-          <div className="grid gap-3 sm:grid-cols-3">
-            <div className="rounded-lg bg-[var(--color-surface-2)] p-4"><h3 className="text-xs font-medium text-[var(--color-text-dim)]">Range in supplied posting</h3><p className="mt-2 text-sm text-[var(--color-text)]">{salarySuggestion.posted_range || 'Not enough evidence'}</p></div>
-            <div className="rounded-lg bg-[var(--color-surface-2)] p-4"><h3 className="text-xs font-medium text-[var(--color-text-dim)]">Comparable roles at this company</h3><p className="mt-2 text-sm text-[var(--color-text)]">{salarySuggestion.company_comparison || 'Not enough evidence'}</p></div>
-            <div className="rounded-lg bg-[var(--color-surface-2)] p-4"><h3 className="text-xs font-medium text-[var(--color-text-dim)]">Local market range</h3><p className="mt-2 text-sm text-[var(--color-text)]">{salarySuggestion.market_range || 'Not enough evidence'}</p></div>
-          </div>
+          <p className="text-2xl font-semibold text-[var(--color-text)]">
+            {salarySuggestion.range || 'Not enough information'}
+            {(salarySuggestion.currency || salarySuggestion.pay_period) && <span className="ml-2 text-sm font-normal text-[var(--color-text-dim)]">{[salarySuggestion.currency, salarySuggestion.pay_period && `per ${salarySuggestion.pay_period}`].filter(Boolean).join(' ')}</span>}
+          </p>
           <p className="text-sm text-[var(--color-text-muted)] leading-relaxed whitespace-pre-wrap">{salarySuggestion.reasoning}</p>
-          <p className="text-xs text-[var(--color-text-dim)]">The posting range is based only on the supplied job details. Other ranges are LLM estimates, not live-verified listings; confirm current figures with the employer and local sources.</p>
+          <p className="text-xs text-[var(--color-text-dim)]">This is an LLM estimate, not a live-verified listing. Confirm current figures with the employer and local sources.</p>
         </section>
       )}
 

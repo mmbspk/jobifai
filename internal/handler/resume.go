@@ -473,7 +473,6 @@ func (h *ResumeHandlers) SuggestSalary(w http.ResponseWriter, r *http.Request) {
 	result, err := researcher.SuggestSalary(
 		r.Context(),
 		jobContext.String(),
-		r.FormValue("location"),
 		r.FormValue("market"),
 		r.FormValue("prompt_hint"),
 	)

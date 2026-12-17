@@ -105,14 +105,13 @@ func ProviderMessages(task string, input json.RawMessage) ([]llm.Message, error)
 	case domain.TaskSalaryResearch:
 		var in struct {
 			JobContext   string `json:"job_context"`
-			Location     string `json:"location"`
 			Market       string `json:"market"`
 			Instructions string `json:"instructions"`
 		}
 		if err := json.Unmarshal(input, &in); err != nil {
 			return nil, err
 		}
-		return []llm.Message{{Role: "user", Content: BuildSalaryResearchPrompt(in.JobContext, in.Location, in.Market, in.Instructions)}}, nil
+		return []llm.Message{{Role: "user", Content: BuildSalaryResearchPrompt(in.JobContext, in.Market, in.Instructions)}}, nil
 	default:
 		return nil, fmt.Errorf("unsupported task %q", task)
 	}

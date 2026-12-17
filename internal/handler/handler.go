@@ -185,9 +185,9 @@ type JobQuestionAnswerer interface {
 	AnswerQuestions(ctx context.Context, profile *domain.ResumeProfile, jobContext string, questions []string) ([]domain.QuestionAnswer, error)
 }
 
-// JobSalaryResearcher estimates salary ranges using supplied job and location context.
+// JobSalaryResearcher suggests one appropriate salary range for a job.
 type JobSalaryResearcher interface {
-	SuggestSalary(ctx context.Context, jobContext, location, market, instructions string) (domain.SalarySuggestion, error)
+	SuggestSalary(ctx context.Context, jobContext, market, instructions string) (domain.SalarySuggestion, error)
 }
 
 // ResumeRenderer turns a profile into a PDF byte slice.

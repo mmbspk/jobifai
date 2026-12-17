@@ -33,8 +33,7 @@ vi.mock('../api/resume', () => ({
     generateCoverLetter: vi.fn(() => new Promise(() => {})),
     answerQuestions: vi.fn(() => new Promise(() => {})),
     suggestSalary: vi.fn(async () => ({
-      currency: 'AUD', pay_period: 'year', posted_range: 'A$95,000-A$105,000',
-      company_comparison: 'Evidence insufficient', market_range: 'A$90,000-A$120,000',
+      range: '95,000 - 110,000', currency: 'AUD', pay_period: 'year',
       reasoning: 'Estimate', confidence: 'medium',
     })),
     evaluate: vi.fn(() => new Promise(() => {})),
@@ -60,7 +59,6 @@ const BLANK_FORM = {
   githubUrl: '',
   resumeFile: null,
   questions: [{ id: 0, value: '' }],
-  salaryLocation: '',
 }
 
 function resetStore() {
@@ -317,24 +315,22 @@ describe('computeFingerprint covers all material inputs', () => {
     expect(getPendingKey('questions')).toBeUndefined()
   })
 
-  it('uses the shared job context and requested location for salary research', async () => {
+  it('uses the shared job context for salary research', async () => {
     generationStore.setForm({
       jobUrl: 'https://example.com/jobs/123',
       jobDesc: 'Operations manager role.',
       market: 'Australia',
       promptHint: 'Senior-level role',
-      salaryLocation: 'Melbourne, Australia',
     })
     await generationStore.startGenerate('salary', false, false)
     expect(resumeApi.suggestSalary).toHaveBeenCalledWith(expect.objectContaining({
       jobUrl: 'https://example.com/jobs/123',
       jobDescription: 'Operations manager role.',
-      location: 'Melbourne, Australia',
       market: 'Australia',
       promptHint: 'Senior-level role',
       signal: expect.any(AbortSignal),
     }))
-    expect(generationStore.getSnapshot().outputs.salary?.posted_range).toBe('A$95,000-A$105,000')
+    expect(generationStore.getSnapshot().outputs.salary?.range).toBe('95,000 - 110,000')
   })
 
 })

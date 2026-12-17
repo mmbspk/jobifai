@@ -27,7 +27,6 @@ export type FormState = {
   githubUrl: string
   resumeFile: File | null
   questions: Array<{ id: number; value: string }>
-  salaryLocation: string
 }
 
 export type InFlight = { step: number; activeStepKey: string }
@@ -51,7 +50,6 @@ const initialForm = (): FormState => ({
   promptHint: '', linkedinUrl: '', githubUrl: '',
   resumeFile: null,
   questions: [{ id: 0, value: '' }],
-  salaryLocation: '',
 })
 
 let state: GenerationState = {
@@ -251,7 +249,6 @@ export const generationStore = {
         const salary = await resumeApi.suggestSalary({
           jobUrl: f.jobUrl || undefined,
           jobDescription: f.jobDesc || undefined,
-          location: f.salaryLocation || undefined,
           market: f.market || undefined,
           promptHint: f.promptHint || undefined,
           signal,
