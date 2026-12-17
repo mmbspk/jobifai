@@ -137,9 +137,10 @@ func (s *Store) link(ctx context.Context, tx *sql.Tx, userID string, item Item, 
 		}
 		return "", err
 	}
-	var id, oldField string
+	var id, oldField, oldKind, oldQuestion, oldCountry, oldEmployer string
+	var oldReviewRevision int64
 	var alreadyLinked bool
-	err := tx.QueryRowContext(ctx, `SELECT id,field_json,EXISTS(SELECT 1 FROM application_input_jobs j WHERE j.request_id=q.id AND j.user_id=q.user_id AND j.job_id=?) FROM application_input_requests q WHERE user_id=? AND review_id=? AND closed_at IS NULL AND state IN ('waiting','deferred')`, job.JobID, userID, item.ReviewID).Scan(&id, &oldField, &alreadyLinked)
+	err := tx.QueryRowContext(ctx, `SELECT id,field_json,kind,question,country,employer_scope,review_revision,EXISTS(SELECT 1 FROM application_input_jobs j WHERE j.request_id=q.id AND j.user_id=q.user_id AND j.job_id=?) FROM application_input_requests q WHERE user_id=? AND review_id=? AND closed_at IS NULL AND state IN ('waiting','deferred')`, job.JobID, userID, item.ReviewID).Scan(&id, &oldField, &oldKind, &oldQuestion, &oldCountry, &oldEmployer, &oldReviewRevision, &alreadyLinked)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		id = uuid.NewString()
@@ -155,11 +156,11 @@ func (s *Store) link(ctx context.Context, tx *sql.Tx, userID string, item Item, 
 		// control is a new question for anyone holding the old revision.
 		bump := 0
 		// A new linked job changes the set the candidate is answering for.
-		if !alreadyLinked || oldField != fieldJSON {
+		if !alreadyLinked || oldField != fieldJSON || oldReviewRevision != reviewRevision || oldKind != string(item.Kind) || oldQuestion != clean(item.Question, 2000) || oldCountry != clean(item.Country, 120) || oldEmployer != clean(item.EmployerScope, 240) {
 			bump = 1
 		}
-		if _, err := tx.ExecContext(ctx, `UPDATE application_input_requests SET question=?,reason=?,field_json=?,review_revision=?,profile_revision=?,revision=revision+?,updated_at=? WHERE id=? AND user_id=?`,
-			clean(item.Question, 2000), clean(item.Reason, 500), fieldJSON, reviewRevision, item.ProfileRevision, bump, now, id, userID); err != nil {
+		if _, err := tx.ExecContext(ctx, `UPDATE application_input_requests SET question=?,reason=?,field_json=?,kind=?,country=?,employer_scope=?,review_revision=?,profile_revision=?,revision=revision+?,updated_at=? WHERE id=? AND user_id=?`,
+			clean(item.Question, 2000), clean(item.Reason, 500), fieldJSON, string(item.Kind), clean(item.Country, 120), clean(item.EmployerScope, 240), reviewRevision, item.ProfileRevision, bump, now, id, userID); err != nil {
 			return "", err
 		}
 	}
@@ -223,14 +224,16 @@ func (s *Store) release(ctx context.Context, userID, jobID string, ids []string,
 		all := len(ids) > 0
 		for _, id := range ids {
 			var state string
-			if err := tx.QueryRowContext(ctx, `SELECT state FROM application_input_requests WHERE id=? AND user_id=?`, id, userID).Scan(&state); err != nil {
+			if err := tx.QueryRowContext(ctx, `SELECT q.state FROM application_input_requests q JOIN application_input_jobs j ON j.request_id=q.id AND j.user_id=q.user_id WHERE q.id=? AND q.user_id=? AND j.job_id=? AND q.closed_at IS NULL AND j.state IN ('waiting','answered')`, id, userID, jobID).Scan(&state); errors.Is(err, sql.ErrNoRows) {
+				all = false
+			} else if err != nil {
 				return err
 			}
 			all = all && state == string(domain.ApplicationInputAnswered)
 		}
 		resume = all && allowResume
 		for _, id := range ids {
-			if _, err := tx.ExecContext(ctx, `UPDATE application_input_jobs SET live=0,deadline=NULL,state=CASE WHEN (SELECT state FROM application_input_requests r WHERE r.id=application_input_jobs.request_id)='answered' THEN 'answered' WHEN state IN ('skipped','resumed','retried') THEN state ELSE 'deferred' END,updated_at=? WHERE request_id=? AND user_id=? AND job_id=?`, now, id, userID, jobID); err != nil {
+			if _, err := tx.ExecContext(ctx, `UPDATE application_input_jobs SET live=0,deadline=NULL,state=CASE WHEN (SELECT state FROM application_input_requests r WHERE r.id=application_input_jobs.request_id)='answered' THEN 'answered' ELSE 'deferred' END,updated_at=? WHERE request_id=? AND user_id=? AND job_id=? AND state IN ('waiting','deferred','answered')`, now, id, userID, jobID); err != nil {
 				return err
 			}
 			if err := refreshState(ctx, tx, userID, id, now); err != nil {
@@ -399,16 +402,19 @@ const effectiveState = `CASE WHEN q.state='deferred' AND r.lifecycle IN ('resolv
 const requestColumns = `q.id,q.review_id,q.kind,` + effectiveState + `,q.question,q.reason,q.field_json,q.country,q.employer_scope,q.revision,q.created_at,q.updated_at,
  EXISTS (SELECT 1 FROM application_input_jobs j WHERE j.request_id=q.id AND j.user_id=q.user_id AND j.live=1),
  COALESCE((SELECT MIN(j.deadline) FROM application_input_jobs j WHERE j.request_id=q.id AND j.user_id=q.user_id AND j.live=1),''),
- COALESCE((SELECT e.evidence_json FROM application_answer_encounters e WHERE e.user_id=q.user_id AND e.review_id=q.review_id ORDER BY e.seq DESC LIMIT 1),'[]')
- FROM application_input_requests q LEFT JOIN application_answer_reviews r ON r.id=q.review_id AND r.user_id=q.user_id`
+ COALESCE(e.evidence_json,'[]'),
+ CASE WHEN r.revision=q.review_revision AND r.lifecycle='active' AND r.status='required'
+   AND r.question=q.question AND r.employer=q.employer_scope AND r.country=q.country THEN COALESCE(e.reason,'') ELSE '' END
+ FROM application_input_requests q LEFT JOIN application_answer_reviews r ON r.id=q.review_id AND r.user_id=q.user_id
+ LEFT JOIN application_answer_encounters e ON e.seq=(SELECT MAX(latest.seq) FROM application_answer_encounters latest WHERE latest.user_id=q.user_id AND latest.review_id=q.review_id)`
 
 // maxEvidence bounds the saved-information quotes shown with a question.
 const maxEvidence = 5
 
-func scanRequest(row interface{ Scan(...any) error }) (domain.ApplicationInputRequest, error) {
+func (s *Store) scanRequest(row interface{ Scan(...any) error }) (domain.ApplicationInputRequest, error) {
 	var r domain.ApplicationInputRequest
 	var kind, state, field, evidence string
-	err := row.Scan(&r.ID, &r.ReviewID, &kind, &state, &r.Question, &r.Reason, &field, &r.Country, &r.EmployerScope, &r.Revision, &r.CreatedAt, &r.UpdatedAt, &r.Live, &r.Deadline, &evidence)
+	err := row.Scan(&r.ID, &r.ReviewID, &kind, &state, &r.Question, &r.Reason, &field, &r.Country, &r.EmployerScope, &r.Revision, &r.CreatedAt, &r.UpdatedAt, &r.Live, &r.Deadline, &evidence, &r.ReviewReason)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			err = domain.ErrNotFound
@@ -437,7 +443,7 @@ func scanRequest(row interface{ Scan(...any) error }) (domain.ApplicationInputRe
 		r.Deadline = ""
 	} else if t, err := time.Parse(time.RFC3339Nano, r.Deadline); err == nil {
 		r.Deadline = t.UTC().Format(time.RFC3339)
-		left := int(math.Ceil(time.Until(t).Seconds()))
+		left := int(math.Ceil(t.Sub(s.now()).Seconds()))
 		if left < 0 {
 			left = 0
 		}
@@ -477,7 +483,7 @@ func (s *Store) attachJobs(ctx context.Context, q queryer, userID string, items 
 
 // Get returns one request owned by userID, open or not.
 func (s *Store) Get(ctx context.Context, userID, id string) (domain.ApplicationInputRequest, error) {
-	r, err := scanRequest(s.DB.QueryRowContext(ctx, `SELECT `+requestColumns+` WHERE q.id=? AND q.user_id=?`, id, userID))
+	r, err := s.scanRequest(s.DB.QueryRowContext(ctx, `SELECT `+requestColumns+` WHERE q.id=? AND q.user_id=?`, id, userID))
 	if err != nil {
 		return r, err
 	}
@@ -494,7 +500,7 @@ func (s *Store) List(ctx context.Context, userID string) ([]domain.ApplicationIn
 	}
 	items := []domain.ApplicationInputRequest{}
 	for rows.Next() {
-		r, err := scanRequest(rows)
+		r, err := s.scanRequest(rows)
 		if err != nil {
 			_ = rows.Close()
 			return nil, err

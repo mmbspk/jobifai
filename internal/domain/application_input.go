@@ -44,10 +44,19 @@ type ApplicationInputJob struct {
 	Source   string `json:"source"`
 }
 
+type ApplicationInputGroup struct {
+	Key         string   `json:"key"`
+	Options     []string `json:"options,omitempty"`
+	CanRemember bool     `json:"can_remember,omitempty"`
+}
+
 // ApplicationInputRequest asks the candidate for one required answer. It is
 // linked to the existing application answer review, which stays the only
 // authority for the saved answer.
 type ApplicationInputRequest struct {
+	Group               *ApplicationInputGroup  `json:"group,omitempty"`
+	LiveAtAnswer        *bool                   `json:"live_at_answer,omitempty"`
+	ReviewReason        string                  `json:"-"`
 	EmployerScope       string                  `json:"-"`
 	PermissionDecisions []string                `json:"permission_decisions,omitempty"`
 	VerificationMethod  string                  `json:"verification_method,omitempty"`

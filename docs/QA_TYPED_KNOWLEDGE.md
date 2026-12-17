@@ -76,3 +76,17 @@ WHERE status='active' AND json_extract(meaning_json, '$.policy_version') IS NOT 
 ```
 
 Synthetic fixtures cover cross-employer replay and revocation (`TestStandingPermissionReplayAndRevocation`), live changed and hidden notices (`TestStandingPermissionPrivacyControlChanges`), matching queue and Settings validation (`TestStandingPermissionAPIs`), and policy precedence (`TestPermissionScopeAndExceptions`).
+
+## Phase 5 grouped application questions (#247)
+
+Grouping changes the queue presentation. It never merges live holds or creates a batch submission. For new supported controls, even two vacancies at the same employer retain independent review records. Existing reviews already linked to multiple jobs retain their original atomic behavior and are excluded from new groups.
+
+The server includes an optional `group` hint for an active, current missing-fact review with one linked job. Its key includes the owner, semantic interpretation version, country, control constraints and complete choice meanings. Radio and select controls can share a key when all meanings match uniquely, even with reordered choices, different private IDs or labels such as “Three months” and “3 months”. Choice tokens map to the original labels in each control's order. Unknown wording, unsupported conversions, missing numeric units, ranges, duplicate meanings, permission requests, conflicts, and unverified or contextual questions stay separate. A group key conveys no authority.
+
+Each selected request uses the original authenticated answer endpoint with its revision, original literal answer and optional `group` object containing the group key, target job ID, choice token when applicable and explicit employer-memory preference. One-time use is the default. The coordinator recomputes eligibility, matches the choice and checks the link inside the review transaction. Existing profile, confirmation, permission and revision checks still apply. The response includes `live_at_answer` for grouped saves. A timeout does not invalidate an otherwise unchanged draft. A released application needs an explicit retry. A rejected request does not undo any successful saves.
+
+The queue freezes the selected IDs and revisions once editing begins. New and changed targets require selection. An individual draft takes priority, and rejected answers return to individual cards for correction. The original actions remain available through “Answer, defer or skip individually”. Queue counts, wait limits, worker capacity, intake metering and automatic failure stops still operate on applications or requests independently of card count.
+
+No schema migration, shared-catalog write or training authorization is introduced. Deploy the server first. For rollback restore the Phase 4 client before the server (8316186), as older handlers reject extra JSON fields. Existing job-scoped reviews and literal answers remain readable. Do not combine their histories or rewrite linked jobs.
+
+Synthetic regression evidence includes `TestGroupedStaggeredDeadlinesAndRetry`. Three jobs start 20 seconds apart. At the first deadline, the fourth can enter and the remaining timers still show 20 and 40 seconds. Answering the original preview resumes two jobs, and only the released job requires retry. This runs at the three-minute default and with a five-minute window and a worker cap of three. `TestGroupedLateAnswersRespectRelease` covers stop, disconnect, skip and confirmed submission. The mobile Playwright fixture exercises a partial conflict and retries only the corrected field.

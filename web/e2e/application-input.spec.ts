@@ -69,3 +69,47 @@ test('mobile: Jobs menu opens the full-screen queue', async ({ page }) => {
   const scrollWidth = await page.evaluate(() => document.documentElement.scrollWidth)
   expect(scrollWidth).toBeLessThanOrEqual(320)
 })
+
+test('mobile keyboard: preview two applications, then correct only the stale answer', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 700 })
+  await stub(page)
+  const answered = new Set<string>()
+  const submitted: { id: string; answer: string; group?: { remember: boolean } }[] = []
+  const rows = ['a', 'b'].map((id, i) => ({
+    id, review_id: 'review-' + id, kind: 'missing_information', state: 'waiting', live: true,
+    revision: 1, question: i ? 'Notice period' : 'What is your notice period?', seconds_left: i ? 90 : 150,
+    field: { version: 1, type: i ? 'radio' : 'select', options: i ? ['3 months', '1 month'] : ['One month', 'Three months'] },
+    jobs: [{ job_id: id, title: 'Engineer', employer: i ? 'Beta' : 'Alpha', source: 'bot' }],
+    group: { key: 'notice', options: i ? ['three', 'one'] : ['one', 'three'], can_remember: true },
+  }))
+  await page.route('**/api/application-input/requests**', async route => {
+    const path = new URL(route.request().url()).pathname
+    if (path.endsWith('/requests')) return route.fulfill({ json: { items: rows.filter(row => !answered.has(row.id)) } })
+    const id = path.split('/').at(-2)!
+    const body = route.request().postDataJSON()
+    submitted.push({ id, ...body })
+    if (id === 'b' && body.group) return route.fulfill({ status: 409, json: { message: 'Changed' } })
+    answered.add(id)
+    return route.fulfill({ json: { ...rows.find(row => row.id === id), state: 'answered', live_at_answer: true, revision: 2 } })
+  })
+  await page.goto('/settings/application')
+  await page.getByRole('button', { name: /^Jobs, 1 application needs your input/ }).click()
+  await page.getByRole('button', { name: 'Needs your input · 1' }).click()
+  const panel = page.getByRole('dialog', { name: 'Questions for your applications' })
+  await panel.getByRole('combobox', { name: 'Your answer' }).selectOption('Three months')
+  const beta = panel.getByRole('checkbox', { name: /Engineer at Beta/ })
+  await beta.press('Space')
+  await expect(beta).not.toBeChecked()
+  await beta.press('Space')
+  await expect(panel.getByText('radio · 3 months')).toBeVisible()
+  expect(await panel.evaluate(el => el.scrollWidth)).toBeLessThanOrEqual(320)
+  await panel.getByRole('button', { name: /Save for selected applications/ }).press('Enter')
+  await expect(panel.getByText(/Saved 1 of 2.*Beta/)).toBeVisible()
+  await expect(panel.getByRole('radio', { name: '3 months' })).toBeChecked()
+  await panel.getByRole('radio', { name: '1 month' }).press('Space')
+  await panel.getByRole('button', { name: 'Answer and continue' }).press('Enter')
+  await expect(panel.getByText('Answer saved. The application is continuing.')).toBeVisible()
+  expect(submitted.filter(r => r.id === 'a')).toHaveLength(1)
+  expect(submitted.filter(r => r.id === 'b').map(r => r.answer)).toEqual(['3 months', '1 month'])
+  expect(submitted.every(r => !r.group?.remember)).toBe(true)
+})

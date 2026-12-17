@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/user/jobifai/internal/applicationinput"
 	"github.com/user/jobifai/internal/domain"
 	"github.com/user/jobifai/internal/recovery"
 )
@@ -296,6 +297,10 @@ func reviewEncounterIdentity(lazy *lazyDocGen, snap StepSnapshot, f SnapField, p
 		if fact := missingCatalogFact(f); fact != "" && jurisdictionKnown && simpleCandidateQuestion(strings.ToLower(f.Label)) && f.Group == "" && f.HelpText == "" && !isJobDependentQuestion(f.Label) {
 			encounter.GroupKey = "catalog:" + fact + ":" + sponsorshipTiming(f) + ":" + string(f.Type)
 			encounter.JobScope = ""
+		}
+		if encounter.JobID != "" && applicationinput.IndependentReview(encounter.Question, encounter.Field) {
+			// Group only in the queue. Confirmation must still be independently selectable.
+			encounter.JobScope = encounter.JobID
 		}
 	}
 	return encounter

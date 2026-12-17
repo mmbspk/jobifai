@@ -86,6 +86,8 @@ type Coordinator struct {
 
 	// window overrides the response window in tests.
 	window time.Duration
+	// Tests can drive staggered deadlines without sleeping.
+	deadlineTimer func(time.Time) (<-chan time.Time, func())
 
 	mu      sync.Mutex
 	waiters map[string]map[*waiter]bool // request ID
@@ -357,8 +359,16 @@ func (c *Coordinator) Await(ctx context.Context, req WaitRequest) (WaitResult, e
 			}
 		}
 	}
-	timer := time.NewTimer(time.Until(deadline))
-	defer timer.Stop()
+	var timeout <-chan time.Time
+	if c.deadlineTimer != nil {
+		ch, stop := c.deadlineTimer(deadline)
+		defer stop()
+		timeout = ch
+	} else {
+		timer := time.NewTimer(deadline.Sub(c.Store.now()))
+		defer timer.Stop()
+		timeout = timer.C
+	}
 	reason := ReasonAnswered
 	for len(pending) > 0 && reason == ReasonAnswered {
 		select {
@@ -369,7 +379,7 @@ func (c *Coordinator) Await(ctx context.Context, req WaitRequest) (WaitResult, e
 			default:
 				reason = d.kind
 			}
-		case <-timer.C:
+		case <-timeout:
 			reason = ReasonTimeout
 		case <-ctx.Done():
 			reason = ReasonStopped
@@ -435,6 +445,7 @@ func (c *Coordinator) List(ctx context.Context, userID string) ([]domain.Applica
 		return nil, err
 	}
 	for i, r := range items {
+		items[i].Group = answerGroup(userID, r)
 		items[i].PermissionDecisions, err = permissionPreview(ctx, c.Store.DB, userID, r)
 		if err != nil {
 			return nil, err
@@ -445,6 +456,7 @@ func (c *Coordinator) List(ctx context.Context, userID string) ([]domain.Applica
 
 // AnswerRequest is the body of an answer.
 type AnswerRequest struct {
+	Group               *GroupTarget                      `json:"group,omitempty"`
 	Selections          []string                          `json:"selections,omitempty"`
 	PermissionDecisions []string                          `json:"permission_decisions,omitempty"`
 	Answer              string                            `json:"answer"`
@@ -461,6 +473,12 @@ func (c *Coordinator) Answer(ctx context.Context, userID, id string, body Answer
 	}
 	if current.Revision != body.Revision {
 		return current, ErrConflict
+	}
+	if body.Group != nil {
+		body.Reuse, err = groupedConfirmation(userID, current, body)
+		if err != nil {
+			return current, err
+		}
 	}
 	// Older clients may only remember the original employer shortcut.
 	if body.Reuse != nil && body.Reuse.Meaning.PolicyVersion != 0 {
@@ -492,7 +510,15 @@ func (c *Coordinator) Answer(ctx context.Context, userID, id string, body Answer
 		return current, err
 	}
 	confirmation := domain.ApplicationAnswerConfirmation{Answer: body.Answer, Revision: reviewRevision, Reuse: body.Reuse, AnswerOnly: body.Reuse == nil}
+	var liveAtAnswer bool
 	_, err = c.Answers.ConfirmWithin(ctx, userID, current.ReviewID, confirmation, func(tx *sql.Tx) error {
+		if body.Group != nil {
+			live, err := checkGroupLink(ctx, tx, userID, id, body.Group)
+			if err != nil {
+				return err
+			}
+			liveAtAnswer = live
+		}
 		if err := validateSelections(ctx, tx, userID, current, body); err != nil {
 			return err
 		}
@@ -503,7 +529,11 @@ func (c *Coordinator) Answer(ctx context.Context, userID, id string, body Answer
 	}
 	c.deliver(id, ReasonAnswered)
 	log.Info().Str("user_id", userID).Str("request_id", id).Msg("application input: answer saved")
-	return c.Store.Get(ctx, userID, id)
+	out, err := c.Store.Get(ctx, userID, id)
+	if body.Group != nil {
+		out.LiveAtAnswer = &liveAtAnswer
+	}
+	return out, err
 }
 
 // ReviewConfirmed resumes waiting applications after the same review was

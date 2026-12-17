@@ -516,3 +516,60 @@ describe('settings', () => {
     expect(boundedInputSettings({})).toEqual({ response_minutes: 3, max_waiting: 3 })
   })
 })
+
+describe('equivalent questions', () => {
+  const first = { ...waiting, id: 'first', group: { key: 'notice', options: ['two', 'one'], can_remember: true } }
+  const second: ApplicationInputRequest = { ...first, id: 'second', revision: 7, question: 'Notice period', jobs: [job('Second employer', 'second-job')], seconds_left: 65,
+    field: { version: 1, type: 'radio', options: ['1 month', '2 weeks'] }, group: { key: 'notice', options: ['one', 'two'], can_remember: true } }
+  const third = { ...second, id: 'third', jobs: [job('Third employer', 'third-job')], revision: 3 }
+  const answer = () => screen.getByRole('combobox', { name: 'Your answer' })
+  const submit = () => screen.getByRole('button', { name: /Save for selected/ })
+  function openGroup() {
+    act(() => applicationInputStore.open())
+    return mount(<ApplicationInputPanel />)
+  }
+  it('renders each local label, keeps the original recipients and lets the candidate exclude jobs', async () => {
+    const user = userEvent.setup()
+    items = [first, second]
+    const { qc } = openGroup()
+    await screen.findByText(/Earliest deadline in 1:05/)
+    await user.selectOptions(answer(), 'One month')
+    expect(screen.getByText('radio · 1 month')).toBeVisible()
+    items = [third, second, first]
+    await act(() => qc.invalidateQueries({ queryKey: ['application-input-requests'] }))
+    await waitFor(() => expect(screen.getByRole('checkbox', { name: /Third employer/ })).not.toBeChecked())
+    await user.click(screen.getByRole('checkbox', { name: /Harbour Clinic/ }))
+    api.answer.mockResolvedValueOnce({ ...second, state: 'answered', revision: 8, live_at_answer: true })
+    await user.click(submit())
+    await screen.findByText(/Saved 1 of 1/)
+    expect(api.answer).toHaveBeenCalledTimes(1)
+    expect(api.answer).toHaveBeenCalledWith('second', { answer: '1 month', revision: 7, group: { key: 'notice', option: 'one', job_id: 'second-job', remember: false } })
+  })
+  it('retains a failed answer for individual correction and offers retry only for the released job', async () => {
+    const user = userEvent.setup()
+    items = [first, second, third]
+    api.answer.mockImplementation(async id => {
+      if (id === 'second') throw new ApiError(409, 'Changed')
+      const item = id === 'first' ? first : third
+      return { ...item, revision: item.revision + 1, state: 'answered', live_at_answer: id === 'third' }
+    })
+    openGroup()
+    await screen.findByText(/Earliest deadline/)
+    await user.selectOptions(answer(), 'One month')
+    await user.click(submit())
+    expect(await screen.findByText(/Saved 2 of 3.*Second employer/)).toBeVisible()
+    expect(screen.getAllByRole('button', { name: 'Retry application' })).toHaveLength(1)
+    expect(screen.getByRole('radio', { name: '1 month' })).toBeChecked()
+    expect(api.retry).not.toHaveBeenCalled()
+    api.answer.mockResolvedValueOnce({ ...second, state: 'answered', revision: 8 })
+    await user.click(screen.getByRole('radio', { name: '2 weeks' }))
+    await user.click(screen.getByRole('button', { name: 'Answer and continue' }))
+    await waitFor(() => expect(api.answer).toHaveBeenLastCalledWith('second', { answer: '2 weeks', revision: 7 }))
+  })
+  it('keeps permission requests separate even with an unexpected group hint', async () => {
+    items = [first, { ...permission, group: first.group }]
+    openGroup()
+    await screen.findByText(permission.question)
+    expect(screen.queryByRole('button', { name: /Save for selected/ })).toBeNull()
+  })
+})

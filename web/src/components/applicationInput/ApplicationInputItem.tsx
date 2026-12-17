@@ -166,7 +166,7 @@ export function ApplicationInputItem({ item, outcome, receivedAt = 0, headingLev
   if (outcome && outcome.kind !== 'saved') {
     return <article className={card} aria-labelledby={id + '-title'}>
       <Heading id={id + '-title'} className="text-sm font-semibold break-words">{title}</Heading>
-      <p role="status" className="text-sm text-[var(--color-text-muted)]">{OUTCOME_TEXT[outcome.kind]}</p>
+      <p role="status" className="text-sm text-[var(--color-text-muted)]">{outcome.kind === 'continuing' && outcome.message || OUTCOME_TEXT[outcome.kind]}</p>
     </article>
   }
 
