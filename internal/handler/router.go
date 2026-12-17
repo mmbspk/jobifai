@@ -203,6 +203,7 @@ func NewRouter(svc *Services) *chi.Mux {
 			r.Post("/evaluate", resume.EvaluateJob)
 			r.Post("/check-halal", resume.CheckHalal)
 			r.Post("/answer-questions", resume.AnswerQuestions)
+			r.Post("/suggest-salary", resume.SuggestSalary)
 		})
 
 		// ── Settings ─────────────────────────────────────────────────
@@ -224,6 +225,7 @@ func NewRouter(svc *Services) *chi.Mux {
 			r.Delete("/form-mappings/{id}", settings.InvalidateFormMapping)
 			r.Post("/resume", settings.ResumeSet)
 			r.Post("/resume/upload", settings.ResumeUpload)
+			r.Post("/resume/linkedin", settings.LinkedInImport)
 			r.Get("/resume/download", settings.ResumeDownload)
 			r.Get("/general", settings.GeneralGet)
 			r.Post("/general", settings.GeneralSet)

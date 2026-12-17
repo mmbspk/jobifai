@@ -238,6 +238,15 @@ type JobScore struct {
 	Reasoning string `json:"reasoning"`
 }
 
+// SalarySuggestion is a single suggested pay range for a role with its reasoning.
+type SalarySuggestion struct {
+	Range      string `json:"range"`
+	Currency   string `json:"currency"`
+	PayPeriod  string `json:"pay_period"`
+	Reasoning  string `json:"reasoning"`
+	Confidence string `json:"confidence"`
+}
+
 // ─── Bot ───────────────────────────────────────────────────────────────────
 
 type JobSummary struct {

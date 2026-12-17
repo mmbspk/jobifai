@@ -21,6 +21,14 @@ export interface TailoredOptions {
   idempotencyKey?: string
 }
 
+export interface SalarySuggestion {
+  range: string
+  currency: string
+  pay_period: string
+  reasoning: string
+  confidence: 'low' | 'medium' | 'high' | string
+}
+
 function buildTailoredForm(opts: TailoredOptions): FormData {
   const form = new FormData()
   if (opts.documentTitle) form.set('document_title', opts.documentTitle)
@@ -89,4 +97,13 @@ export const resumeApi = {
       job_description: opts.jobDescription ?? '',
       questions: opts.questions,
     }, formOpts(opts.signal)),
+
+  suggestSalary: (opts: { jobUrl?: string; jobDescription?: string; market?: string; promptHint?: string; signal?: AbortSignal }) => {
+    const form = new FormData()
+    if (opts.jobUrl) form.set('job_url', opts.jobUrl)
+    if (opts.jobDescription) form.set('job_description', opts.jobDescription)
+    if (opts.market) form.set('market', opts.market)
+    if (opts.promptHint) form.set('prompt_hint', opts.promptHint)
+    return apiPostForm<SalarySuggestion>('/resume/suggest-salary', form, formOpts(opts.signal))
+  },
 }

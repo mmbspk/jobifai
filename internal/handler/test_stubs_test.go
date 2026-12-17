@@ -58,6 +58,15 @@ func (stubQuestionAnswerer) AnswerQuestions(_ context.Context, _ *domain.ResumeP
 	return out, nil
 }
 
+type stubSalaryResearcher struct{}
+
+func (stubSalaryResearcher) SuggestSalary(_ context.Context, jobContext, market, _ string) (domain.SalarySuggestion, error) {
+	return domain.SalarySuggestion{
+		Range: "85,000 - 115,000", Currency: "AUD", PayPeriod: "year",
+		Reasoning: "Estimated for the role in " + market + ". Context: " + jobContext, Confidence: "low",
+	}, nil
+}
+
 func stubLLMFactories() (func(string) (handler.ResumeExtractor, handler.ResumeTailor), func(string) handler.JobEvaluator, func(string) handler.JobHalalChecker, func(string) handler.JobQuestionAnswerer) {
 	ext := stubExtractor{}
 	tailor := stubTailor{}
@@ -113,8 +122,8 @@ func (b *recordingBot) Status(_ string) domain.BotStatus {
 func (b *recordingBot) SubmitNow(_ string, _ bot.SubmitRequest) {}
 
 func (b *recordingBot) PrepareReviewDocuments(_ context.Context, _, _, _ string) error { return nil }
-func (b *recordingBot) TryBeginPrepare(_, _, _ string) bool                             { return true }
-func (b *recordingBot) EndPrepare(_, _, _ string)                                       {}
+func (b *recordingBot) TryBeginPrepare(_, _, _ string) bool                            { return true }
+func (b *recordingBot) EndPrepare(_, _, _ string)                                      {}
 
 func (b *recordingBot) SubmitSync(_ context.Context, _ string, _ bot.SubmitRequest) error {
 	return nil

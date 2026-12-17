@@ -30,6 +30,7 @@ const TABS: { key: Tab; label: string; desc: string }[] = [
   { key: 'resume',    label: 'Resume',        desc: '' },
   { key: 'cover',     label: 'Cover Letter',  desc: 'AI-written cover letter' },
   { key: 'questions', label: 'Questions',     desc: 'Answer application or interview questions for a job' },
+  { key: 'salary',    label: 'Suggested Salary', desc: 'Research posted salary and comparable market ranges' },
 ]
 
 const TAB_ACTIVE = 'bg-[var(--color-accent-soft)] text-[var(--color-accent)] border border-[var(--color-accent)]/30'
@@ -105,6 +106,7 @@ function GenerateTools() {
   const scoreResult = tab === 'evaluate' ? state.outputs.evaluate?.scoreResult ?? null : null
   const halalResult = tab === 'evaluate' ? state.outputs.evaluate?.halalResult ?? null : null
   const questionAnswers = tab === 'questions' ? state.outputs.questions?.answers ?? null : null
+  const salarySuggestion = tab === 'salary' ? state.outputs.salary ?? null : null
   const error = roleRequested ? roleEntryError ?? (roleReady ? roleState.error ?? null : null) : genTab ? state.errors[genTab] ?? null : null
   const urlAlert = genTab ? !!state.urlAlerts[genTab] : false
 
@@ -187,7 +189,7 @@ function GenerateTools() {
     void generationStore.startGenerate(tab, skipUrlFetch, !!generalSettings?.halal_job_filter)
   }
 
-  const needsUrl = tab === 'evaluate' || tab === 'questions'
+  const needsUrl = tab === 'evaluate' || tab === 'questions' || tab === 'salary'
   const hasJobInput = f.jobUrl.trim().startsWith('http') || f.jobDesc.trim().length > 20
   const hasQuestions = f.questions.some(q => q.value.trim().length > 0)
   const canGenerate =
@@ -276,7 +278,7 @@ function GenerateTools() {
     </div>
   )
 
-  const GENERATE_LABEL: Record<Tab, string> = { evaluate: 'Evaluate', questions: 'Answer Questions', resume: hasJobInput ? 'Generate' : 'Generate Base', cover: hasJobInput ? 'Generate' : 'Generate Base' }
+  const GENERATE_LABEL: Record<Tab, string> = { evaluate: 'Evaluate', questions: 'Answer Questions', salary: 'Suggest Salary', resume: hasJobInput ? 'Generate' : 'Generate Base', cover: hasJobInput ? 'Generate' : 'Generate Base' }
   const generateLabel = roleRequested ? roleKind === 'resume' ? 'Generate resume' : 'Generate cover letter' : GENERATE_LABEL[tab]
 
   const inFlightHere = genTab ? state.inFlight[genTab] : undefined
@@ -287,7 +289,7 @@ function GenerateTools() {
     <div className="workspace-page generate-page">
       <PageHeader
         title="Generate"
-        description="Evaluate fit, tailor documents, and answer questions."
+        description="Evaluate fit, tailor documents, answer questions, and explore salary ranges."
         actions={<CopyProfileLinks linkedin={profile?.personal_information?.linkedin} github={profile?.personal_information?.github} />}
       />
 
@@ -314,6 +316,7 @@ function GenerateTools() {
       </div>}
 
       <div className="text-sm text-[var(--color-text-muted)]">{tabDesc}</div>
+      {tab === 'salary' && <p className="text-xs text-[var(--color-text-dim)]">Estimates use the supplied job details and LLM knowledge; live web searches are not performed.</p>}
 
       {/* Target Market, not relevant for Job Fit evaluation */}
       {markets.length > 0 && (tab === 'resume' || tab === 'cover') && (
@@ -430,13 +433,13 @@ function GenerateTools() {
                 <AlertTriangle size={16} className="text-amber-400 mt-0.5 shrink-0" />
                 <div className="space-y-1">
                   <p className="text-sm font-medium text-amber-300">Could not access the job posting</p>
-                  <p className="text-xs text-amber-400/80">The page may require login or be temporarily unavailable (e.g. LinkedIn, Indeed). Paste the job description below, or generate using your saved profile only.</p>
+                  <p className="text-xs text-amber-400/80">{tab === 'salary' ? 'The page may require login or be temporarily unavailable. Paste the job description below to continue.' : 'The page may require login or be temporarily unavailable (e.g. LinkedIn, Indeed). Paste the job description below, or generate using your saved profile only.'}</p>
                 </div>
               </div>
-              <button onClick={() => generate(true)}
+              {tab !== 'salary' && <button onClick={() => generate(true)}
                 className="px-3 py-1.5 rounded-lg text-xs border border-amber-500/40 text-amber-300 hover:bg-amber-500/10 transition-colors">
                 Generate without job details
-              </button>
+              </button>}
             </div>
           )}
 
@@ -450,7 +453,18 @@ function GenerateTools() {
               className={cn(inputClassName, 'resize-none', urlAlert && 'border-amber-500/50 focus:border-amber-400')} />
           </div>
 
-          {/* Questions input — only shown for the questions tab */}
+            {tab === 'salary' && (
+              <>
+                <label className="block text-xs text-[var(--color-text-dim)]">
+                  Additional context (optional)
+                  <textarea value={f.promptHint} onChange={e => formStore.setForm({ promptHint: e.target.value })} maxLength={8000} rows={3}
+                    placeholder="Seniority, employment type, or other relevant details"
+                    className={cn(inputClassName, 'mt-2 resize-y')} />
+                </label>
+              </>
+            )}
+
+            {/* Questions input — only shown for the questions tab */}
           {tab === 'questions' && (
             <div className="space-y-2">
               <p className="text-xs text-[var(--color-text-dim)]">Questions</p>
@@ -585,6 +599,21 @@ function GenerateTools() {
             </div>
           ))}
         </div>
+      )}
+
+      {salarySuggestion && !loading && (
+        <section className="rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] p-6 space-y-4" aria-label="Suggested salary">
+          <div className="flex flex-wrap items-baseline justify-between gap-2">
+            <h2 className="text-lg font-semibold text-[var(--color-text)]">Suggested salary range</h2>
+            <span className="text-xs text-[var(--color-text-dim)]">Confidence: {salarySuggestion.confidence || 'not provided'}</span>
+          </div>
+          <p className="text-2xl font-semibold text-[var(--color-text)]">
+            {salarySuggestion.range || 'Not enough information'}
+            {(salarySuggestion.currency || salarySuggestion.pay_period) && <span className="ml-2 text-sm font-normal text-[var(--color-text-dim)]">{[salarySuggestion.currency, salarySuggestion.pay_period && `per ${salarySuggestion.pay_period}`].filter(Boolean).join(' ')}</span>}
+          </p>
+          <p className="text-sm text-[var(--color-text-muted)] leading-relaxed whitespace-pre-wrap">{salarySuggestion.reasoning}</p>
+          <p className="text-xs text-[var(--color-text-dim)]">This is an LLM estimate, not a live-verified listing. Confirm current figures with the employer and local sources.</p>
+        </section>
       )}
 
       {/* PDF result */}

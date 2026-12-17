@@ -63,7 +63,7 @@ func (h *AdminHandlers) Overview(w http.ResponseWriter, r *http.Request) {
 	tasks := []string{
 		domain.TaskJobScoring, domain.TaskEmploymentEthics, domain.TaskResumeExtract,
 		domain.TaskResumeTailoring, domain.TaskCoverLetter, domain.TaskFormAnswer,
-		domain.TaskFormVision, domain.TaskApplicationQuestions,
+		domain.TaskFormVision, domain.TaskApplicationQuestions, domain.TaskSalaryResearch,
 	}
 	type modelRow struct {
 		Task           string `json:"task"`

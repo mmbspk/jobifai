@@ -85,6 +85,8 @@ type Services struct {
 	// QuestionAnswererFactory builds a fresh QuestionAnswerer for the given user.
 	// Returns nil if no API key is configured.
 	QuestionAnswererFactory func(userID string) JobQuestionAnswerer
+	// SalaryResearcherFactory builds a fresh salary researcher for the given user.
+	SalaryResearcherFactory func(userID string) JobSalaryResearcher
 	// UsageStore accumulates per-user LLM token usage for the lifetime of the process.
 	UsageStore UsageStore
 	// Quota enforces cost-based trial and subscription AI limits (nil disables enforcement wiring).
@@ -101,6 +103,8 @@ type Services struct {
 	FileToText func(r io.Reader, filename string) (string, error)
 	// FetchJobPage retrieves the text content of a job posting URL.
 	FetchJobPage func(ctx context.Context, url string) (string, error)
+	// FetchJobLocation returns the posted location of a job URL (best effort, may be empty).
+	FetchJobLocation func(ctx context.Context, url string) (string, error)
 	// MarketLoader loads market metadata from a YAML file path.
 	// Returns the domain.ResumeMarket (Name, YAMLFile, HasCSS) or an error.
 	MarketLoader func(path, yamlFile string) (*domain.ResumeMarket, error)
@@ -183,6 +187,11 @@ type JobQuestionAnswerer interface {
 	AnswerQuestions(ctx context.Context, profile *domain.ResumeProfile, jobContext string, questions []string) ([]domain.QuestionAnswer, error)
 }
 
+// JobSalaryResearcher suggests one appropriate salary range for a job.
+type JobSalaryResearcher interface {
+	SuggestSalary(ctx context.Context, jobContext, market, instructions string) (domain.SalarySuggestion, error)
+}
+
 // ResumeRenderer turns a profile into a PDF byte slice.
 type ResumeRenderer interface {
 	RenderResume(ctx context.Context, profile *domain.ResumeProfile, styleName, cssOverride string, opts *resume.RenderOptions) ([]byte, error)
@@ -213,7 +222,7 @@ type ApplicationAnswersService interface {
 	MarkRead(context.Context, string) error
 	SaveProfile(context.Context, string, *domain.ResumeProfile, string) error
 	SaveProfileWithImport(context.Context, string, *domain.ResumeProfile, string, string) error
-	CaptureImport(context.Context, string, *domain.ResumeProfile, []domain.CVAnswerPrefill) (string, error)
+	CaptureImport(context.Context, string, *domain.ResumeProfile, []domain.CVAnswerPrefill, string) (string, error)
 }
 
 // ApplicationInputService asks the candidate for required answers while an

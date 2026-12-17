@@ -35,7 +35,10 @@ vi.mock('../state/generationStore', () => ({
   useGenerationState: () => ({
     form: { jobUrl: '', jobDesc: '', market: '', promptHint: '', linkedinUrl: '', githubUrl: '', resumeFile: null, questions: [] },
     inFlight: {}, errors: {}, urlAlerts: {},
-    outputs: { resume: { pdfUrl: 'blob:saved-resume' }, cover: { pdfUrl: 'blob:saved-cover' } },
+    outputs: {
+      resume: { pdfUrl: 'blob:saved-resume' }, cover: { pdfUrl: 'blob:saved-cover' },
+      salary: { range: '95,000 - 110,000', currency: 'AUD', pay_period: 'year', reasoning: 'Typical pay for this role in the region.', confidence: 'medium' },
+    },
   }),
 }))
 
@@ -243,7 +246,7 @@ describe('AI Apply retries and background work', () => {
       <Link to="/elsewhere">Leave Generate</Link>
       <Routes><Route path="/generate" element={<Generate />} /><Route path="/elsewhere" element={<Link to="/generate">Return to Generate</Link>} /></Routes>
     </MemoryRouter></QueryClientProvider>)
-    for (const tab of ['Resume', 'Cover Letter', 'Questions', 'Job Fit']) {
+    for (const tab of ['Resume', 'Cover Letter', 'Questions', 'Job Fit', 'Suggested Salary']) {
       await user.click(screen.getByRole('button', { name: tab }))
       await user.click(screen.getByText('Leave Generate'))
       await user.click(screen.getByText('Return to Generate'))
@@ -376,11 +379,30 @@ describe('Generate profile link shortcuts', () => {
     } })
     renderGenerate()
     await screen.findByRole('button', { name: 'Copy LinkedIn profile link' })
-    for (const tab of ['Resume', 'Cover Letter', 'Questions', 'Job Fit']) {
+    for (const tab of ['Resume', 'Cover Letter', 'Questions', 'Job Fit', 'Suggested Salary']) {
       await user.click(screen.getByRole('button', { name: tab }))
       expect(screen.getByRole('button', { name: 'Copy LinkedIn profile link' })).toHaveAttribute('aria-disabled', 'false')
       expect(screen.getByRole('button', { name: 'Copy GitHub profile link' })).toHaveAttribute('aria-disabled', 'false')
     }
+  })
+
+  it('shows only the shared job inputs and extra context on the Suggested Salary tab', async () => {
+    const user = userEvent.setup()
+    renderGenerate()
+    await user.click(screen.getByRole('button', { name: 'Suggested Salary' }))
+    expect(screen.getByPlaceholderText('https://linkedin.com/jobs/view/…')).toBeVisible()
+    expect(screen.getByPlaceholderText('Paste the full job description here…')).toBeVisible()
+    expect(screen.queryByRole('textbox', { name: /Location/ })).not.toBeInTheDocument()
+    expect(screen.getByRole('textbox', { name: /Additional context/ })).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Suggest Salary' })).toBeDisabled()
+  })
+
+  it('displays one suggested salary range with its reasoning', () => {
+    renderGenerate('salary')
+    expect(screen.getByRole('heading', { name: 'Suggested salary range' })).toBeInTheDocument()
+    expect(screen.getByText(/95,000 - 110,000/)).toBeInTheDocument()
+    expect(screen.getByText('Typical pay for this role in the region.')).toBeInTheDocument()
+    expect(screen.getByText(/live-verified listing/)).toBeInTheDocument()
   })
 })
 

@@ -32,6 +32,10 @@ vi.mock('../api/resume', () => ({
     generateTailored: vi.fn(() => new Promise(() => {})),
     generateCoverLetter: vi.fn(() => new Promise(() => {})),
     answerQuestions: vi.fn(() => new Promise(() => {})),
+    suggestSalary: vi.fn(async () => ({
+      range: '95,000 - 110,000', currency: 'AUD', pay_period: 'year',
+      reasoning: 'Estimate', confidence: 'medium',
+    })),
     evaluate: vi.fn(() => new Promise(() => {})),
     checkHalal: vi.fn(() => new Promise(() => {})),
   },
@@ -42,6 +46,7 @@ globalThis.URL.createObjectURL = vi.fn(() => 'blob:stub-url')
 globalThis.URL.revokeObjectURL = vi.fn()
 
 import { generationStore, clearPendingKeys, getPendingKey } from './generationStore'
+import { resumeApi } from '../api/resume'
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 
@@ -308,6 +313,24 @@ describe('computeFingerprint covers all material inputs', () => {
     // evaluate and questions tabs must never have a pending key stored.
     expect(getPendingKey('evaluate')).toBeUndefined()
     expect(getPendingKey('questions')).toBeUndefined()
+  })
+
+  it('uses the shared job context for salary research', async () => {
+    generationStore.setForm({
+      jobUrl: 'https://example.com/jobs/123',
+      jobDesc: 'Operations manager role.',
+      market: 'Australia',
+      promptHint: 'Senior-level role',
+    })
+    await generationStore.startGenerate('salary', false, false)
+    expect(resumeApi.suggestSalary).toHaveBeenCalledWith(expect.objectContaining({
+      jobUrl: 'https://example.com/jobs/123',
+      jobDescription: 'Operations manager role.',
+      market: 'Australia',
+      promptHint: 'Senior-level role',
+      signal: expect.any(AbortSignal),
+    }))
+    expect(generationStore.getSnapshot().outputs.salary?.range).toBe('95,000 - 110,000')
   })
 
 })

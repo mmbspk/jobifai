@@ -1,9 +1,9 @@
 import { useSyncExternalStore } from 'react'
-import { resumeApi, type TailoredOptions } from '../api/resume'
+import { resumeApi, type SalarySuggestion, type TailoredOptions } from '../api/resume'
 import { ApiError, isAbortError } from '../api/client'
 import type { HalalVerdict, QuestionAnswer } from '../types'
 
-export type GenTab = 'resume' | 'cover' | 'evaluate' | 'questions'
+export type GenTab = 'resume' | 'cover' | 'evaluate' | 'questions' | 'salary'
 
 /** Held per-tab between network attempts so retries reuse the same billing key. */
 type PendingKey = { key: string; fingerprint: string }
@@ -15,6 +15,7 @@ export const STEPS: Record<string, string[]> = {
   cover_base:      ['Loading profile…', 'Writing cover letter…', 'Rendering PDF…'],
   evaluate:        ['Fetching job description…', 'Evaluating fit…'],
   questions:       ['Fetching job description…', 'Answering questions…'],
+  salary:          ['Fetching job description…', 'Researching salary ranges…'],
 }
 
 export type FormState = {
@@ -38,6 +39,7 @@ export type GenerationState = {
     cover?: { pdfUrl: string }
     evaluate?: { scoreResult: { score: number; reasoning: string }; halalResult: HalalVerdict | null }
     questions?: { answers: QuestionAnswer[] }
+    salary?: SalarySuggestion
   }
   errors: Partial<Record<GenTab, string>>
   urlAlerts: Partial<Record<GenTab, boolean>>
@@ -242,6 +244,16 @@ export const generationStore = {
           signal,
         })
         state.outputs = { ...state.outputs, questions: { answers } }
+        succeeded = true
+      } else if (tab === 'salary') {
+        const salary = await resumeApi.suggestSalary({
+          jobUrl: f.jobUrl || undefined,
+          jobDescription: f.jobDesc || undefined,
+          market: f.market || undefined,
+          promptHint: f.promptHint || undefined,
+          signal,
+        })
+        state.outputs = { ...state.outputs, salary }
         succeeded = true
       } else {
         const halalOpts = {

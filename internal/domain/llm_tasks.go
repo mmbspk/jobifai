@@ -10,6 +10,7 @@ const (
 	TaskFormAnswer           = "form_answer"
 	TaskFormVision           = "form_vision"
 	TaskApplicationQuestions = "application_questions"
+	TaskSalaryResearch       = "salary_research"
 	TaskJobPageReading       = "job_page_reading"
 	// TaskBackgroundAnswer answers saved application questions outside an
 	// application, on the user's own credits within a daily cap.
@@ -18,7 +19,7 @@ const (
 
 // LegacyTaskModelKeys are keys stored in general_settings.llm.task_models JSON.
 var LegacyTaskModelKeys = []string{
-	"scoring", "halal", "tailoring", "cover_letter", "form_filling", "questions",
+	"scoring", "halal", "tailoring", "cover_letter", "form_filling", "questions", TaskSalaryResearch,
 }
 
 // LegacyToStableTask maps legacy settings keys and log labels to stable task IDs.
@@ -38,6 +39,8 @@ func LegacyToStableTask(key string) string {
 		return TaskFormVision
 	case "questions", "answer questions":
 		return TaskApplicationQuestions
+	case "salary research", "salary_research":
+		return TaskSalaryResearch
 	case "extract resume", "resume_extract":
 		return TaskResumeExtract
 	default:
@@ -65,6 +68,8 @@ func StableToLegacyTaskModelKey(task string) string {
 		return "form_vision"
 	case TaskApplicationQuestions:
 		return "questions"
+	case TaskSalaryResearch:
+		return TaskSalaryResearch
 	case TaskResumeExtract:
 		return "" // no legacy task_models key
 	default:

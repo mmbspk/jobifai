@@ -62,7 +62,7 @@ function CardHeader({ index, label, onRemove }: { index: number; label: string; 
   )
 }
 
-const EXTRACT_STEPS = ['Reading file…', 'Sending to AI…', 'Parsing response…']
+const EXTRACT_STEPS = ['Reading profile…', 'Sending to AI…', 'Parsing response…']
 
 function genKeys(n: number): string[] {
   return Array.from({ length: n }, () => crypto.randomUUID())
@@ -106,6 +106,8 @@ export function Resume() {
   const [langKeys, setLangKeys] = useState<string[]>([])
   const [skillKeys, setSkillKeys] = useState<string[]>([])
 
+  const [linkedIn, setLinkedIn] = useState('')
+  const [profileText, setProfileText] = useState('')
   const [selectedFile, setSelectedFile] = useState<File | null>(null)
   const [extracting, setExtracting] = useState(false)
   const [extractStep, setExtractStep] = useState(0)
@@ -333,12 +335,15 @@ export function Resume() {
   }
 
   async function handleExtract() {
-    if (!selectedFile) return
+    if (!selectedFile && !linkedIn.trim()) return
     const started = form
     setExtracting(true); setExtractError(null); setExtractSuccess(false); setExtractStep(0)
     stepTimerRef.current = setInterval(() => { setExtractStep(s => Math.min(s + 1, EXTRACT_STEPS.length - 1)) }, 1200)
     try {
-      const { application_answer_prefill, profile_revision, import_id, ...profile } = await settingsApi.resume.upload(selectedFile)
+      const { application_answer_prefill, profile_revision, import_id, ...profile } = selectedFile
+        ? await settingsApi.resume.upload(selectedFile)
+        : await settingsApi.resume.linkedIn(linkedIn.trim(), profileText.trim())
+      if (!selectedFile) { setLinkedIn(''); setProfileText('') }
       if (profile_revision) setProfileRevision(current => current || profile_revision)
       setImportId(import_id)
       setPrefill(application_answer_prefill ?? [])
@@ -398,6 +403,22 @@ export function Resume() {
             <span className="text-sm">Choose file or drag &amp; drop</span>
             <span className="text-xs opacity-50">PDF, DOCX, TXT, YAML</span>
           </button>
+        )}
+        {!selectedFile && !extracting && (
+          <div className="space-y-2">
+            <label htmlFor="linkedin-import" className="text-sm font-medium">Or import your LinkedIn profile</label>
+            <div className="flex flex-wrap gap-2">
+              <input id="linkedin-import" type="url" placeholder="https://www.linkedin.com/in/your-name/"
+                className="min-w-0 flex-auto rounded-lg border border-[var(--color-border)] bg-transparent px-3 py-2 text-sm"
+                value={linkedIn} onChange={e => { setLinkedIn(e.target.value); setExtractError(null); setExtractSuccess(false) }} />
+              <Button disabled={!linkedIn.trim()} onClick={handleExtract}>Import from LinkedIn</Button>
+            </div>
+            <p className="text-xs text-[var(--color-text-dim)]">AI reads your own profile using your connected LinkedIn account or public profile. Review the imported fields before saving.</p>
+            {linkedIn.trim() && <textarea aria-label="LinkedIn profile text" rows={3} maxLength={50000}
+              placeholder="If LinkedIn requires sign-in, paste your name, experience, education and skills here instead."
+              className="w-full rounded-lg border border-[var(--color-border)] bg-transparent p-3 text-sm"
+              value={profileText} onChange={e => setProfileText(e.target.value)} />}
+          </div>
         )}
         <input ref={fileRef} type="file" accept=".pdf,.doc,.docx,.txt,.yaml,.yml" className="hidden"
           onChange={e => { const f = e.target.files?.[0]; if (f) { setSelectedFile(f); setExtractError(null); setExtractSuccess(false) } }} />

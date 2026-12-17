@@ -14,7 +14,7 @@ const optional = [{ id: 'relocation', label: 'Relocation' }, { id: 'travel', lab
 
 function sourceLabel(source?: ApplicationAnswerSource) {
   if (source?.label) return source.label
-  return { cv: 'From CV', profile: 'From profile', preferences: 'From preferences', candidate: 'Saved', confirmed: 'Confirmed' }[source?.source ?? 'candidate']
+  return { cv: 'From CV', linkedin: 'From LinkedIn', profile: 'From profile', preferences: 'From preferences', candidate: 'Saved', confirmed: 'Confirmed' }[source?.source ?? 'candidate']
 }
 function filledSummary(id: string, value: ApplicationDefaults, catalog: ApplicationAnswerTopic[]): string {
   const right = value.work_rights?.filter(r => r.status?.trim()).map(r => [r.country, r.status].filter(Boolean).join(': ')).join('; ')
