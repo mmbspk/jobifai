@@ -237,6 +237,9 @@ func scanReview(row scanner) (domain.ApplicationAnswerReview, error) {
 		err = json.Unmarshal([]byte(evidence), &r.Evidence)
 		if err == nil {
 			r.Field, err = decodeReviewField(schema, originalContext)
+			if r.Category == "permission" {
+				r.VerificationMethod = domain.PermissionMethod(r.Question, r.Field)
+			}
 		}
 	}
 	if errors.Is(err, sql.ErrNoRows) {
@@ -427,7 +430,11 @@ func (s *Service) ConfirmWithin(ctx context.Context, userID, id string, request 
 		}
 		// Settings can also resolve a live permission review. Never let
 		// its legacy quick-confirm path teach a mapping or profile fact.
-		if reason == domain.ApplicationAnswerPermissionReason && within == nil {
+		standing := request.Reuse != nil && request.Reuse.Meaning.PolicyVersion != 0
+		if standing && (within == nil && reason != domain.ApplicationAnswerPermissionReason || len(request.Topics) > 0 || request.AnswerOnly || request.Reuse.Scope == "question") {
+			return invalidInput("choose an explicit reusable permission scope without profile changes")
+		}
+		if reason == domain.ApplicationAnswerPermissionReason && within == nil && !standing {
 			if request.Reuse != nil || len(request.Topics) > 0 {
 				return invalidInput("answer this permission for the current application only")
 			}
@@ -469,7 +476,7 @@ func (s *Service) ConfirmWithin(ctx context.Context, userID, id string, request 
 				}
 			}
 		}
-		if !request.AnswerOnly {
+		if !request.AnswerOnly && !standing {
 			rows, err := tx.QueryContext(ctx, `SELECT DISTINCT mapping_id FROM application_answer_encounters WHERE review_id=? AND user_id=? AND mapping_id<>''`, id, userID)
 			if err != nil {
 				return err

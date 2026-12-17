@@ -117,34 +117,35 @@ type ApplicationAnswerEncounter struct {
 }
 
 type ApplicationAnswerReview struct {
-	ConfirmedAnswer string                       `json:"confirmed_answer,omitempty"`
-	Confirmation    *ConfirmedApplicationAnswer  `json:"confirmation,omitempty"`
-	Field           *ApplicationAnswerField      `json:"field,omitempty"`
-	ID              string                       `json:"id"`
-	Question        string                       `json:"question"`
-	Status          string                       `json:"status"`
-	AnswerUsed      string                       `json:"answer_used,omitempty"`
-	SuggestedAnswer string                       `json:"suggested_answer,omitempty"`
-	Revision        int64                        `json:"revision"`
-	ProfileRevision string                       `json:"profile_revision"`
-	TopicID         string                       `json:"topic_id,omitempty"`
-	Country         string                       `json:"country,omitempty"`
-	Employer        string                       `json:"employer,omitempty"`
-	Platform        string                       `json:"platform,omitempty"`
-	JobTitle        string                       `json:"job_title,omitempty"`
-	JobID           string                       `json:"job_id,omitempty"`
-	JobURL          string                       `json:"job_url,omitempty"`
-	JobCompany      string                       `json:"job_company,omitempty"`
-	Evidence        []string                     `json:"evidence,omitempty"`
-	Reason          string                       `json:"reason"`
-	Category        string                       `json:"category,omitempty"` // from ApplicationAnswerCategory
-	Source          string                       `json:"source"`
-	OccurrenceCount int                          `json:"occurrence_count"`
-	Lifecycle       string                       `json:"lifecycle"`
-	UseStatus       string                       `json:"use_status"`
-	CreatedAt       string                       `json:"created_at"`
-	UpdatedAt       string                       `json:"updated_at"`
-	Encounters      []ApplicationAnswerEncounter `json:"encounters,omitempty"`
+	VerificationMethod string                       `json:"verification_method,omitempty"`
+	ConfirmedAnswer    string                       `json:"confirmed_answer,omitempty"`
+	Confirmation       *ConfirmedApplicationAnswer  `json:"confirmation,omitempty"`
+	Field              *ApplicationAnswerField      `json:"field,omitempty"`
+	ID                 string                       `json:"id"`
+	Question           string                       `json:"question"`
+	Status             string                       `json:"status"`
+	AnswerUsed         string                       `json:"answer_used,omitempty"`
+	SuggestedAnswer    string                       `json:"suggested_answer,omitempty"`
+	Revision           int64                        `json:"revision"`
+	ProfileRevision    string                       `json:"profile_revision"`
+	TopicID            string                       `json:"topic_id,omitempty"`
+	Country            string                       `json:"country,omitempty"`
+	Employer           string                       `json:"employer,omitempty"`
+	Platform           string                       `json:"platform,omitempty"`
+	JobTitle           string                       `json:"job_title,omitempty"`
+	JobID              string                       `json:"job_id,omitempty"`
+	JobURL             string                       `json:"job_url,omitempty"`
+	JobCompany         string                       `json:"job_company,omitempty"`
+	Evidence           []string                     `json:"evidence,omitempty"`
+	Reason             string                       `json:"reason"`
+	Category           string                       `json:"category,omitempty"` // from ApplicationAnswerCategory
+	Source             string                       `json:"source"`
+	OccurrenceCount    int                          `json:"occurrence_count"`
+	Lifecycle          string                       `json:"lifecycle"`
+	UseStatus          string                       `json:"use_status"`
+	CreatedAt          string                       `json:"created_at"`
+	UpdatedAt          string                       `json:"updated_at"`
+	Encounters         []ApplicationAnswerEncounter `json:"encounters,omitempty"`
 }
 
 type ApplicationAnswerReviewPage struct {

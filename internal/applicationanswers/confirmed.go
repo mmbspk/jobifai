@@ -15,6 +15,12 @@ import (
 var verificationMethods = map[string]bool{"identity_document": true, "facial_biometrics": true, "background_check": true, "reference_check": true}
 
 func validateMeaning(m domain.AnswerMeaning, level string, original domain.ConfirmedAnswerOriginal) error {
+	if m.PolicyVersion != 0 {
+		if !domain.ValidPermission(m, level, original) {
+			return invalidInput("this decision does not match the original permission and scope")
+		}
+		return nil
+	}
 	if strings.TrimSpace(m.Statement) == "" || len(m.Statement) > 2000 || len(m.Conditions) > 2000 {
 		return invalidInput("provide confirmed meaning of 1–2000 characters")
 	}
@@ -76,6 +82,15 @@ func (s *Service) confirmMeaningTx(ctx context.Context, tx *sql.Tx, userID, revi
 	// or imported profile can create a broader declaration through this fallback.
 	m := domain.AnswerMeaning{Kind: "fact", Statement: answer}
 	level := "question"
+	if reuse == nil {
+		previous, err := confirmationTx(ctx, tx, userID, reviewID)
+		if err != nil {
+			return err
+		}
+		if previous != nil && previous.Status == "active" && previous.Scope.Level != "question" && (previous.Meaning.Kind == "verification_consent" || previous.Meaning.Kind == "privacy_consent") {
+			return invalidInput("revoke the existing standing permission before replacing it with a one-time answer")
+		}
+	}
 	if reuse != nil {
 		m = reuse.Meaning
 		m.Statement = strings.TrimSpace(m.Statement)
@@ -242,6 +257,12 @@ func (s *Service) UpdateConfirmedAnswer(ctx context.Context, userID, id string, 
 			}
 			if request.Meaning == nil {
 				return invalidInput("provide corrected meaning")
+			}
+			if a.Meaning.PolicyVersion != 0 || request.Meaning.PolicyVersion != 0 {
+				rank := map[string]int{"question": 1, "employer": 2, "equivalent": 3}
+				if a.Meaning.PolicyVersion != request.Meaning.PolicyVersion || rank[request.Scope] > rank[a.Scope.Level] || a.Meaning.ValidUntil != "" && (request.Meaning.ValidUntil == "" || request.Meaning.ValidUntil > a.Meaning.ValidUntil) {
+					return invalidInput("a saved instruction can only be narrowed or revoked")
+				}
 			}
 			a.Meaning = *request.Meaning
 			if err := validateMeaning(a.Meaning, request.Scope, a.Original); err != nil {

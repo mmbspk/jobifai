@@ -30,43 +30,40 @@ func permissionPreview(ctx context.Context, q queryer, user string, r domain.App
 		}
 		indices[method] = i
 	}
-	rows, err := q.QueryContext(ctx, `SELECT original_json,meaning_json,scope_json FROM confirmed_application_answers WHERE user_id=? AND status='active' AND review_id<>?`, user, r.ReviewID)
+	rows, err := q.QueryContext(ctx, `SELECT id,revision,original_json,meaning_json,scope_json FROM confirmed_application_answers WHERE user_id=? AND status='active' AND review_id<>?`, user, r.ReviewID)
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = rows.Close() }()
 	decisions := make([]string, len(indices))
-	today := time.Now().UTC().Format(time.DateOnly)
+	var records []domain.ConfirmedApplicationAnswer
 	for rows.Next() {
 		var original, meaning, scope []byte
-		if err := rows.Scan(&original, &meaning, &scope); err != nil {
+		a := domain.ConfirmedApplicationAnswer{Status: "active"}
+		if err := rows.Scan(&a.ID, &a.Revision, &original, &meaning, &scope); err != nil {
 			return nil, err
 		}
-		var o domain.ConfirmedAnswerOriginal
-		var m domain.AnswerMeaning
-		var s domain.AnswerReuseScope
-		if json.Unmarshal(original, &o) != nil || json.Unmarshal(meaning, &m) != nil || json.Unmarshal(scope, &s) != nil {
-			continue
+		if err := json.Unmarshal(original, &a.Original); err != nil {
+			return nil, err
 		}
-		if s.Level != "employer" || s.Employer != r.EmployerScope || s.Employer != o.Employer || s.Country != r.Country || s.Country != o.Country || s.JobID != "" || len(s.ExactJobs) > 0 || s.Platform != "" {
-			continue
+		if err := json.Unmarshal(meaning, &a.Meaning); err != nil {
+			return nil, err
 		}
-		if m.Kind != "verification_consent" || m.Conditions != "" || len(m.Methods) != 1 || m.Statement != "Question: "+o.Question+"\nConfirmed answer: "+o.Answer {
-			continue
+		if err := json.Unmarshal(scope, &a.Scope); err != nil {
+			return nil, err
 		}
-		if m.ValidUntil != "" {
-			if _, err := time.Parse(time.DateOnly, m.ValidUntil); err != nil || m.ValidUntil < today {
-				continue
-			}
+		// Existing single-method employer shortcuts may still be previewed.
+		// This local copy never grants runtime authority or changes stored scope.
+		if a.Meaning.PolicyVersion == 0 && a.Scope.Level == "employer" && a.Meaning.Kind == "verification_consent" {
+			a.Meaning.PolicyVersion = domain.PermissionVersion
 		}
-		method := verificationShortcut(domain.ApplicationInputRequest{Kind: r.Kind, Question: o.Question, Field: o.Field})
-		i, ok := indices[method]
-		if !ok || method != m.Methods[0] || m.Decision == "" || map[string]string{"Yes": "allow", "No": "decline"}[o.Answer] != m.Decision {
-			continue
-		}
-		// A saved refusal always blocks a positive preselection.
-		if decisions[i] != "decline" {
-			decisions[i] = m.Decision
+		records = append(records, a)
+	}
+	now := time.Now()
+	for method, i := range indices {
+		d := domain.ResolvePermission(domain.PermissionTarget{Method: method, Employer: r.EmployerScope, Country: r.Country}, records, now)
+		if d.Decision != "ask" {
+			decisions[i] = d.Decision
 		}
 	}
 	return decisions, rows.Err()

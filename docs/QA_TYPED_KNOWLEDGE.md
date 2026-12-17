@@ -53,3 +53,26 @@ The application input API accepts optional ordered `selections` alongside the le
 For recognized independent verification groups the server returns an ordered `permission_decisions` preview. Only unqualified single-method confirmations from the same employer and country with the original explicit Yes/No statement qualify. Empty entries require a decision. The user confirms the selection for the linked jobs only. The server rechecks the preview in the confirmation transaction. Declines block selection. A bundled agreement, unknown wording or changed terms cannot inherit individual approvals.
 
 Synthetic regression coverage includes `TestTypedConfirmationReplayAndClarification` (three months, with no exact day conversion), `TestTypedCheckboxReplay` (reordered form with replacement IDs and a comma in a label), `TestAdaptiveControl_MultipleRejectsStaleOptions` (browser mutation before fill), and `TestIndependentPermissionPreview` (two approvals, one refusal and one unresolved method). No live applications or candidate data are needed.
+
+## Phase 4 standing permission policy v1 (#246)
+
+The application queue and Settings use the same server recognition and confirmation checks. A one-time answer remains the default and can only be used on the linked jobs. Neither a one-time response nor a profile import creates a standing rule. If a one-time save would overwrite an active broader permission on the same review, the transaction rejects it. The candidate can revoke that rule in Settings.
+
+The optional JSON field `meaning.policy_version` identifies explicit instructions. Version 1 requires an affirmative Yes/No radio or dropdown, one recognized method, the original question and answer, a matching allow/decline decision, and explicit scope. It accepts no free-form conditions. A saved country stays binding even across employers. The method identifies a check by the recruiting employer for that application. A named third party, changed purpose, current-employer contact, combined request, negation or additional conditions fall outside this vocabulary. A declined combination is never evidence for an individual refusal. Independent checkbox decisions remain previews requiring confirmation.
+
+For privacy, the question must be “Do you agree to our privacy policy?” and the complete normalized helper text must match this reviewed template exactly.
+
+> We use your application data only to assess this application. Only our recruiting team can access it. We delete it after recruitment ends.
+
+Employer scope binds acceptance to that employer and text. All-future scope is a separate instruction for this standard template wherever the retained country restriction permits. Both ask again on changes. The scanner rejects hidden or linked terms and extra notice text. A link alone, claims of personal review and general terms of service never qualify. Supporting another template requires review and versioning.
+
+The resolver checks exact application, employer and equivalent scopes in decreasing specificity. Within a scope a matching country takes precedence. Conflicts at equal priority ask again. The result records policy version, decision, reason and supporting confirmation ID and revision when available. The executor reloads owned records before filling and advancing, rechecks the current control after filling, and checks the accumulated permissions again before persisting submit intent. Missing authority stops execution. Standing instructions are excluded from model evidence and do not authorize training.
+
+No SQL migration is needed. Existing records without a policy version retain the legacy path. Deploy the backend before the web client. For rollback stop intake and drain workers, revoke active versioned instructions via Settings before deploying the Phase 3 backend (afc7013) and web bundle. Earlier readers do not enforce the new constraints. Preserve the confirmation history. Check for remaining active instructions with this read-only query.
+
+```sql
+SELECT count(*) FROM confirmed_application_answers
+WHERE status='active' AND json_extract(meaning_json, '$.policy_version') IS NOT NULL;
+```
+
+Synthetic fixtures cover cross-employer replay and revocation (`TestStandingPermissionReplayAndRevocation`), live changed and hidden notices (`TestStandingPermissionPrivacyControlChanges`), matching queue and Settings validation (`TestStandingPermissionAPIs`), and policy precedence (`TestPermissionScopeAndExceptions`).

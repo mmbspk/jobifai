@@ -179,6 +179,7 @@ func (b *Bot) adaptiveEasyApply(ctx context.Context, page *rod.Page, lazy *lazyD
 		UserID:    b.cfg.UserID,
 	}
 	se := NewStepExecutor(DefaultStepExecBounds(), guard)
+	se.permissionLoader = b.cfg.ProfileLoader
 	se.BeforeSideEffect = func(ctx context.Context) error {
 		if err := b.ensureAnswerFactsCurrent(lazy); err != nil {
 			return err
@@ -927,6 +928,7 @@ func (b *Bot) adaptiveSeekApply(ctx context.Context, page *rod.Page, lazy *lazyD
 		UserID:    b.cfg.UserID,
 	}
 	se := NewStepExecutor(DefaultStepExecBounds(), guard)
+	se.permissionLoader = b.cfg.ProfileLoader
 	se.BeforeSideEffect = func(ctx context.Context) error {
 		if err := b.ensureAnswerFactsCurrent(lazy); err != nil {
 			return err

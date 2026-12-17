@@ -4,6 +4,8 @@ import { Check } from 'lucide-react'
 import { settingsApi, type ApplicationAnswerReview, type AnswerMeaningConfirmation } from '../../api/settings'
 import { ApiError } from '../../api/client'
 import { Button } from '../Button'
+import { PermissionScope } from './PermissionScope'
+import { permissionInstruction } from '../../lib/applicationInput'
 import { OriginalAnswerControl } from './OriginalAnswerControl'
 import { AnswerMeaningControl } from './AnswerMeaningControl'
 import { answerJobContext, answerMeaningDraft } from '../../lib/applicationAnswerContext'
@@ -23,7 +25,7 @@ function requiredState(item: ApplicationAnswerReview) {
 
 function requiredHint(item: ApplicationAnswerReview) {
   switch (item.category) {
-    case 'permission': return 'Your decision applies only to this question in the linked applications.'
+    case 'permission': return item.verification_method ? 'Only this application by default.' : 'Your decision applies only to this question in the linked applications.'
     case 'conflict': return 'Your saved information allows more than one answer. Choose the answer to use.'
     case 'composition': return 'Write the answer you want to give.'
     case 'verification': return 'Check the answer for future use.'
@@ -50,7 +52,9 @@ export function ApplicationAnswerReviewRow({ item }: { item: ApplicationAnswerRe
     setReuse(permission ? undefined : answerMeaningDraft(item.question, original))
     setEditing(true)
   }
+  const instruction = permission && editVersion.revision === item.revision ? permissionInstruction(editQuestion, item.verification_method, answer) : undefined
   const changeAnswer = (value: string) => {
+    if (permission) { setReuse(undefined); setAnswer(value); return }
     if (reuse?.meaning.statement === answerMeaningDraft(editQuestion, answer).meaning.statement) {
       setReuse({ ...reuse, meaning: { ...reuse.meaning, statement: answerMeaningDraft(editQuestion, value).meaning.statement } })
     }
@@ -72,7 +76,8 @@ export function ApplicationAnswerReviewRow({ item }: { item: ApplicationAnswerRe
     onSuccess: async fresh => {
       setEditVersion({ revision: fresh.revision, profile_revision: fresh.profile_revision })
       setEditField(fresh.field)
-      if (reuse?.meaning.statement === answerMeaningDraft(editQuestion, answer).meaning.statement) {
+      if (permission) setReuse(undefined)
+      else if (reuse?.meaning.statement === answerMeaningDraft(editQuestion, answer).meaning.statement) {
         setReuse({ ...reuse, meaning: { ...reuse.meaning, statement: answerMeaningDraft(fresh.question, answer).meaning.statement } })
       }
       setEditQuestion(fresh.question)
@@ -102,7 +107,8 @@ export function ApplicationAnswerReviewRow({ item }: { item: ApplicationAnswerRe
     {item.evidence?.length ? <details className="text-xs text-[var(--color-text-dim)]"><summary className="min-h-8 cursor-pointer text-[var(--color-accent)] focus-visible:outline-2 focus-visible:outline-[var(--color-accent)]">View context and evidence</summary><ul className="list-disc space-y-1 pl-4">{item.evidence.map((e, i) => <li key={i}>{e}</li>)}</ul></details> : null}
     {actionable && (editing ? <form className="space-y-3" onSubmit={e => { e.preventDefault(); if (!conflict && !fieldUnavailable && !invalidChoice && !invalidMeaning) save.mutate({ value: answer, version: editVersion }) }}>
       <OriginalAnswerControl field={editField} value={answer} onChange={changeAnswer} />
-      {reuse && <AnswerMeaningControl value={reuse} onChange={setReuse} employer={context.employer} country={item.country} />}
+      {instruction && <PermissionScope instruction={instruction} scope={reuse?.scope ?? 'question'} employer={context.employer} country={item.country} onChange={scope => setReuse(scope === 'question' ? undefined : { ...instruction, scope })} />}
+      {!permission && reuse && <AnswerMeaningControl value={reuse} onChange={setReuse} employer={context.employer} country={item.country} />}
       {!permission && <p className="text-xs text-[var(--color-text-dim)]">Confirm the information once. Jobifai can form answers to equivalent questions using different wording or input choices within your selected scope.</p>}
       <div className="flex flex-wrap gap-2">
         <Button type="submit" disabled={!answer.trim() || conflict || !!fieldUnavailable || !!invalidChoice || !!invalidMeaning} loading={save.isPending}>{permission ? 'Save decision' : 'Save and confirm for future use'}</Button>

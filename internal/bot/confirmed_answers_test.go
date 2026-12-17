@@ -465,3 +465,55 @@ func TestApplicationOnlyAnswerIsLiteralAndJobBound(t *testing.T) {
 		})
 	}
 }
+
+func TestStandingPermissionReplayAndRevocation(t *testing.T) {
+	for _, tc := range []struct{ question, method, kind, terms string }{
+		{"Do you consent to a background check?", "background_check", "verification_consent", ""},
+		{"Do you agree to our privacy policy?", domain.PrivacyMethod, "privacy_consent", domain.RecruitmentTerms},
+	} {
+		t.Run(tc.method, func(t *testing.T) {
+			f := SnapField{Ref: "f0", Label: tc.question, HelpText: tc.terms, Type: SnapTypeSelect, Options: []string{"No", "Yes"}, Required: true}
+			snap := makeSnap(f)
+			snap.EmployerKey = "Other"
+			p := basicProfile()
+			a := domain.ConfirmedApplicationAnswer{ID: "rule", Revision: 1, Status: "active", Scope: domain.AnswerReuseScope{Level: "equivalent"}, Original: domain.ConfirmedAnswerOriginal{Question: f.Label, Answer: "Yes", Employer: "Acme", Field: &domain.ApplicationAnswerField{Version: 1, Type: "radio", Options: []string{"Yes", "No"}, HelpText: tc.terms}}, Meaning: domain.AnswerMeaning{Kind: tc.kind, PolicyVersion: 1, Methods: []string{tc.method}, Decision: "allow", Statement: "Question: " + f.Label + "\nConfirmed answer: Yes"}}
+			p.ConfirmedAnswers = []domain.ConfirmedApplicationAnswer{a}
+			model := &stubLLM{}
+			si := &StepInterpreter{LLM: model}
+			r := interpretOne(t, si, snap, p)
+			require.Equal(t, "Yes", r.Value)
+			require.NotNil(t, r.permission)
+			data, err := marshalGroundedProfile(p)
+			require.NoError(t, err)
+			require.NotContains(t, string(data), tc.question)
+			se := StepExecutor{permissionLoader: func() *domain.ResumeProfile { return p }, permissions: []permissionCheck{{snap, f, *r.permission, r.Value}}}
+			require.NoError(t, se.checkPermissions())
+			changed := f
+			changed.HelpText += " We may use this for marketing."
+			r = interpretOne(t, si, makeSnap(changed), p)
+			require.True(t, r.Pending)
+			require.Empty(t, r.Value)
+			if tc.terms != "" {
+				changed.HelpText = ""
+				require.True(t, interpretOne(t, si, makeSnap(changed), p).Pending)
+			}
+			p.ConfirmedAnswers = nil
+			require.ErrorIs(t, se.checkPermissions(), errAdaptiveQuestionReview)
+			require.Zero(t, model.calls)
+		})
+	}
+}
+
+func TestStandingPermissionDoesNotDisplaceUnrelatedLegacyRule(t *testing.T) {
+	p := confirmedFixtureProfile()
+	p.ConfirmedAnswers[0].Meaning.Methods = []string{"identity_document"}
+	p.ConfirmedAnswers = append(p.ConfirmedAnswers, domain.ConfirmedApplicationAnswer{
+		ID: "new", Status: "active", Meaning: domain.AnswerMeaning{Kind: "verification_consent", PolicyVersion: 1, Methods: []string{"background_check"}, Decision: "allow"},
+	})
+	f := SnapField{Ref: "id", Label: "Do you consent to a government-issued ID check?", Type: SnapTypeRadio, Options: []string{"Yes", "No"}, Required: true}
+	snap := makeSnap(f)
+	snap.EmployerKey = "Other"
+	_, handled := standingPermission(p, snap, f)
+	require.False(t, handled)
+	require.True(t, hasConfirmedDeclaration(p, snap, f))
+}

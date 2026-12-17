@@ -311,7 +311,20 @@ const jsScanFieldsInner = `
 				'.artdeco-form-element__helper-text, [class*="helper-text"], ' +
 				'[class*="hint-text"], [class*="help-text"], small'
 			);
-			if (hint) return hint.textContent.trim().replace(/\s+/g, ' ');
+			if (hint) {
+				const text = hint.textContent.trim().replace(/\s+/g, ' ');
+				// A single helper is insufficient evidence for linked, hidden or
+				// multi-part privacy terms. Retain the warning with the encounter.
+				if (/privacy policy/i.test(formEl.textContent)) {
+					const copy = formEl.cloneNode(true);
+					copy.querySelectorAll('label,legend,select,input,textarea').forEach(n => n.remove());
+					const extra = copy.textContent.trim().replace(/\s+/g, ' ') !== text;
+					if (extra || !isVisible(hint) || formEl.querySelector('a,iframe,details') || el.hasAttribute('aria-describedby')) {
+						return 'Full privacy terms could not be verified.';
+					}
+				}
+				return text;
+			}
 		}
 		return '';
 	}

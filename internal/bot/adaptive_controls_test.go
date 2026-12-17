@@ -390,3 +390,22 @@ func TestAdaptiveControl_MultipleRejectsStaleOptions(t *testing.T) {
 	require.Error(t, result.Err)
 	require.Zero(t, page.MustEval(`()=>document.querySelector('select').selectedOptions.length`).Int())
 }
+
+func TestStandingPermissionPrivacyControlChanges(t *testing.T) {
+	page := adaptiveControlTestPage(t, `<form data-testid="quick-apply-form"><div data-test-form-element><label for="privacy">Do you agree to our privacy policy?</label><small>`+domain.RecruitmentTerms+`</small><select required id="privacy"><option value="">Choose</option><option value="y">Yes</option><option value="n">No</option></select></div></form>`)
+	b := newTestBot(t)
+	fields, _, err := b.scanAdaptiveStep(t.Context(), page)
+	require.NoError(t, err)
+	snap := captureStepSnapshot(fields, nil, "seek", 0, "Application")
+	require.Len(t, snap.Fields, 1)
+	f := snap.Fields[0]
+	require.Equal(t, domain.PrivacyMethod, permissionMethod(f))
+	filler := &seekRodFiller{page: page, bot: b}
+	fill := filler.Fill(t.Context(), f, FieldResolution{Action: ActionFill, Value: "Yes"})
+	require.NoError(t, fill.Err)
+	require.NoError(t, filler.checkPermissionControl(t.Context(), f))
+	page.MustEval(`()=>document.querySelector('small').insertAdjacentHTML('afterend','<small>Also for marketing</small>')`)
+	require.Error(t, filler.checkPermissionControl(t.Context(), f))
+	page.MustEval(`()=>{document.querySelectorAll('small')[1].remove();document.querySelector('small').hidden=true}`)
+	require.Error(t, filler.checkPermissionControl(t.Context(), f))
+}

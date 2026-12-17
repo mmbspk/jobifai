@@ -129,6 +129,7 @@ func (b *Bot) prepareAnswerReviews(ctx context.Context, lazy *lazyDocGen, snap S
 		// to the catalog entry that interpreted the question.
 		factUse := r.Source == SourceFact && !r.Pending && r.Action == ActionFill && len(r.factEvidence) > 0
 		confirmedUse := confirmedResolutionUsed(profile, snap, f, r)
+
 		if !candidatePending(r) && !provisional && !factUse && !confirmedUse && !r.optionalGap {
 			continue
 		}
@@ -148,6 +149,9 @@ func (b *Bot) prepareAnswerReviews(ctx context.Context, lazy *lazyDocGen, snap S
 				encounter.Reason = "Answered from your current profile information"
 			}
 			encounter.Evidence = append(encounter.Evidence, r.factEvidence...)
+		}
+		if r.permission != nil {
+			encounter.Evidence = append(encounter.Evidence, fmt.Sprintf("Permission policy v%d: %s (%s), evidence %s revision %d", r.permission.Version, r.permission.Decision, r.permission.Reason, r.permission.EvidenceID, r.permission.Revision))
 		}
 		if confirmedUse {
 			encounter.Source = "confirmed_information"

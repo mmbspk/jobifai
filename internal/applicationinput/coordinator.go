@@ -462,9 +462,13 @@ func (c *Coordinator) Answer(ctx context.Context, userID, id string, body Answer
 	if current.Revision != body.Revision {
 		return current, ErrConflict
 	}
-	// A permission is saved as a scoped permission, never as a plain fact
-	// and never for every employer.
-	if current.Kind == domain.ApplicationInputPermission && body.Reuse != nil {
+	// Older clients may only remember the original employer shortcut.
+	if body.Reuse != nil && body.Reuse.Meaning.PolicyVersion != 0 {
+		original := domain.ConfirmedAnswerOriginal{Question: current.Question, Answer: body.Answer, Field: current.Field, Employer: current.EmployerScope}
+		if current.Kind != domain.ApplicationInputPermission || !domain.ValidPermission(body.Reuse.Meaning, body.Reuse.Scope, original) {
+			return current, ErrInvalidInput
+		}
+	} else if current.Kind == domain.ApplicationInputPermission && body.Reuse != nil {
 		if body.Reuse.Meaning.Kind == "fact" {
 			return current, fmt.Errorf("%w: a permission must be saved as a permission, not as general information", ErrInvalidInput)
 		}
@@ -473,7 +477,7 @@ func (c *Coordinator) Answer(ctx context.Context, userID, id string, body Answer
 		}
 		m := body.Reuse.Meaning
 		decision := map[string]string{"Yes": "allow", "No": "decline"}[body.Answer]
-		if current.VerificationMethod == "" || len(m.Methods) != 1 || m.Methods[0] != current.VerificationMethod || decision == "" || decision != m.Decision {
+		if current.VerificationMethod == domain.PrivacyMethod || current.VerificationMethod == "" || len(m.Methods) != 1 || m.Methods[0] != current.VerificationMethod || decision == "" || decision != m.Decision {
 			return current, fmt.Errorf("%w: this decision cannot be remembered for that verification method", ErrInvalidInput)
 		}
 	}

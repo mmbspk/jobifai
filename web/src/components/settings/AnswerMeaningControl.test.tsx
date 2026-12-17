@@ -22,6 +22,22 @@ describe('Review labels', () => {
     expect(screen.queryByRole('button', { name: 'Edit confirmed information' })).not.toBeInTheDocument()
   })
 
+  it('offers explicit future reuse in Settings for a supported permission', async () => {
+    const user = userEvent.setup()
+    const question = 'Do you consent to a background check?'
+    render(wrap({ ...item, question, category: 'permission', verification_method: 'background_check', field: { version: 1, type: 'radio', options: ['Yes', 'No'] } }))
+    await user.click(screen.getByRole('button', { name: 'Answer question' }))
+    await user.click(screen.getByRole('radio', { name: 'Yes' }))
+    const scope = screen.getByRole('combobox', { name: /Where to use/ })
+    expect(scope).toHaveValue('question')
+    await user.selectOptions(scope, 'equivalent')
+    expect(screen.getByText(/Applies only in Australia/)).toBeVisible()
+    await user.click(screen.getByRole('button', { name: 'Save decision' }))
+    await waitFor(() => expect(settingsApi.applicationAnswers.confirm).toHaveBeenCalledWith(item.id, expect.objectContaining({
+      answer: 'Yes', reuse: { scope: 'equivalent', meaning: { policy_version: 1, kind: 'verification_consent', decision: 'allow', methods: ['background_check'], statement: 'Question: ' + question + '\nConfirmed answer: Yes' } },
+    })))
+  })
+
   it('answers a permission without promoting it to a reusable fact', async () => {
     const user = userEvent.setup()
     render(wrap({ ...item, category: 'permission' }))

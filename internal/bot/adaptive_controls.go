@@ -508,3 +508,27 @@ const jsAdaptiveFillControl = `(field, value, checkboxSelection) => {` + jsLinke
  setter.call(el,next);fire(el);
  return el.value===next && el.checkValidity();
 }`
+
+type permissionControlChecker interface {
+	checkPermissionControl(context.Context, SnapField) error
+}
+
+func (f *linkedInRodFiller) checkPermissionControl(ctx context.Context, field SnapField) error {
+	return checkPermissionControl(ctx, f.page, field)
+}
+func (f *seekRodFiller) checkPermissionControl(ctx context.Context, field SnapField) error {
+	return checkPermissionControl(ctx, f.page, field)
+}
+func (f *greenhouseRodFiller) checkPermissionControl(ctx context.Context, field SnapField) error {
+	return checkPermissionControl(ctx, f.page, field)
+}
+func checkPermissionControl(ctx context.Context, page *rod.Page, field SnapField) error {
+	current, err := currentAdaptiveControl(ctx, page, field)
+	if err != nil {
+		return err
+	}
+	if current.ValidationErr != "" || current.HelpText != field.HelpText {
+		return errAdaptiveQuestionReview
+	}
+	return nil
+}

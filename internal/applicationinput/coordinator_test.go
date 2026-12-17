@@ -818,3 +818,53 @@ func TestIndependentPermissionPreview(t *testing.T) {
 		require.Nil(t, preview)
 	}
 }
+
+func TestStandingPermissionAPIs(t *testing.T) {
+	for _, settings := range []bool{true, false} {
+		t.Run(fmt.Sprintf("settings=%v", settings), func(t *testing.T) {
+			f := newFixture(t)
+			ctx := t.Context()
+			item := f.review(t, "Do you consent to a background check?", "Acme")
+			item.Kind = domain.ApplicationInputPermission
+			_, err := f.db.Exec("UPDATE application_answer_encounters SET reason=?,job_id='linked' WHERE review_id=?", domain.ApplicationAnswerPermissionReason, item.ReviewID)
+			require.NoError(t, err)
+			_, err = f.coord.Await(ctx, WaitRequest{UserID: "candidate", Job: job("linked"), Items: []Item{item}})
+			require.NoError(t, err)
+			r := f.only(t, "candidate")
+			reuse := &domain.AnswerMeaningConfirmation{Scope: "equivalent", Meaning: domain.AnswerMeaning{PolicyVersion: 1, Kind: "verification_consent", Methods: []string{"background_check"}, Decision: "allow", Statement: "Question: " + item.Question + "\nConfirmed answer: Yes"}}
+			submit := func() error {
+				if settings {
+					_, err := f.answers.Confirm(ctx, "candidate", item.ReviewID, domain.ApplicationAnswerConfirmation{Revision: 1, Answer: "Yes", Reuse: reuse})
+					return err
+				}
+				_, err := f.coord.Answer(ctx, "candidate", r.ID, AnswerRequest{Answer: "Yes", Revision: r.Revision, Reuse: reuse})
+				return err
+			}
+			reuse.Meaning.Methods = []string{"facial_biometrics"}
+			require.Error(t, submit())
+			reuse.Meaning.Methods = []string{"background_check"}
+			reuse.Meaning.Decision = "decline"
+			require.Error(t, submit())
+			reuse.Meaning.Decision = "allow"
+			require.NoError(t, submit())
+			records, err := f.answers.LoadConfirmedAnswers(ctx, "candidate")
+			require.NoError(t, err)
+			require.Len(t, records, 1)
+			a := records[0]
+			require.Empty(t, a.Scope.Employer)
+			require.Equal(t, "allow", domain.ResolvePermission(domain.PermissionTarget{Method: "background_check", Employer: "Other"}, records, time.Now()).Decision)
+			m := a.Meaning
+			m.ValidUntil = "2030-12-31"
+			a, err = f.answers.UpdateConfirmedAnswer(ctx, "candidate", a.ID, domain.ConfirmedAnswerUpdate{Revision: a.Revision, Scope: "employer", Meaning: &m})
+			require.NoError(t, err)
+			require.Equal(t, "Acme", a.Scope.Employer)
+			_, err = f.answers.UpdateConfirmedAnswer(ctx, "candidate", a.ID, domain.ConfirmedAnswerUpdate{Revision: a.Revision, Scope: "equivalent", Meaning: &m})
+			require.Error(t, err)
+			_, err = f.answers.UpdateConfirmedAnswer(ctx, "candidate", a.ID, domain.ConfirmedAnswerUpdate{Revision: a.Revision, Revoke: true})
+			require.NoError(t, err)
+			records, err = f.answers.LoadConfirmedAnswers(ctx, "candidate")
+			require.NoError(t, err)
+			require.Empty(t, records)
+		})
+	}
+}

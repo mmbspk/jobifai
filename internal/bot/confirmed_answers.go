@@ -20,6 +20,12 @@ func marshalGroundedProfile(p *domain.ResumeProfile) ([]byte, error) {
 	}
 	confirmed := append([]domain.ConfirmedApplicationAnswer(nil), p.ConfirmedAnswers...)
 	for i := range confirmed {
+		if confirmed[i].Meaning.PolicyVersion != 0 {
+			// Retain revision identity for invalidation, never offer standing rules as model evidence.
+			a := confirmed[i]
+			confirmed[i] = domain.ConfirmedApplicationAnswer{ID: a.ID, Revision: a.Revision, Status: a.Status}
+			continue
+		}
 		if len(confirmed[i].Scope.ExactJobs) > 0 {
 			// Preserve evidence indices without exposing literal decisions to the model.
 			confirmed[i] = domain.ConfirmedApplicationAnswer{}
@@ -117,7 +123,7 @@ func confirmedScopeCompatible(p *domain.ResumeProfile, snap StepSnapshot, f Snap
 	}
 	for i := range referenced {
 		a := p.ConfirmedAnswers[i]
-		if !statements[i] || a.Status != "active" || strings.TrimSpace(a.Meaning.Statement) == "" {
+		if a.Meaning.PolicyVersion != 0 || !statements[i] || a.Status != "active" || strings.TrimSpace(a.Meaning.Statement) == "" {
 			return false
 		}
 		if a.Meaning.ValidUntil != "" {
@@ -250,7 +256,7 @@ func exactConfirmationAllows(p *domain.ResumeProfile, snap StepSnapshot, f SnapF
 		return false
 	}
 	for i, a := range p.ConfirmedAnswers {
-		if a.Original.FieldSignature != f.FieldSignature(snap.Platform) || a.Original.Answer != value {
+		if a.Meaning.PolicyVersion != 0 || a.Original.FieldSignature != f.FieldSignature(snap.Platform) || a.Original.Answer != value {
 			continue
 		}
 		if manualDeclaration(f) && a.Scope.Level != "question" {
@@ -295,4 +301,64 @@ func confirmedResolutionUsed(p *domain.ResumeProfile, snap StepSnapshot, f SnapF
 		}
 	}
 	return false
+}
+
+func permissionMethod(f SnapField) string {
+	return domain.PermissionMethod(f.Label, &domain.ApplicationAnswerField{Version: 1, Type: string(f.Type), Options: f.Options, Group: f.Group, HelpText: f.HelpText, Truncated: f.Truncated})
+}
+
+// New instructions never enter the model path, even as fallback evidence.
+func standingPermission(p *domain.ResumeProfile, snap StepSnapshot, f SnapField) (FieldResolution, bool) {
+	if p == nil {
+		return FieldResolution{}, false
+	}
+	active := false
+	for _, a := range p.ConfirmedAnswers {
+		if a.Meaning.PolicyVersion != 0 {
+			active = true
+			break
+		}
+	}
+	if !active {
+		return FieldResolution{}, false
+	}
+	method := permissionMethod(f)
+	if method == "" && !manualDeclaration(f) {
+		return FieldResolution{}, false
+	}
+	// Preserve independent legacy approvals for unrelated methods.
+	methods, _ := requestedVerificationMethods(f)
+	related := false
+	for _, a := range p.ConfirmedAnswers {
+		if a.Meaning.PolicyVersion == 0 {
+			continue
+		}
+		for _, m := range a.Meaning.Methods {
+			if m == method || containsExact(methods, m) || m == domain.PrivacyMethod && policyAgreement(f) {
+				related = true
+			}
+		}
+	}
+	if !related {
+		return FieldResolution{}, false
+	}
+	// An explicit answer for exactly this application may override a default.
+	if prior, ok := priorExactConfirmation(p, snap, f); ok {
+		for i := range p.ConfirmedAnswers {
+			a := &p.ConfirmedAnswers[i]
+			if prior.confirmedID == a.ID && exactJobControl(a, snap, f) {
+				return prior, true
+			}
+		}
+	}
+	e := reviewEncounterIdentity(nil, snap, f, p, false)
+	d := domain.ResolvePermission(domain.PermissionTarget{Method: method, Employer: snap.EmployerKey, Country: e.Country, Platform: snap.Platform, JobID: f.JobID, Signature: e.FieldSignature}, p.ConfirmedAnswers, time.Now())
+	if f.ValidationErr != "" || !accessibleIdentityAgrees(f) || f.Truncated {
+		d.Decision = "ask"
+		d.Reason = "control needs review"
+	}
+	if d.Decision == "ask" {
+		return FieldResolution{Ref: f.Ref, Source: SourceReview, Action: ActionSkip, Pending: true, Reason: PendingNeedsPermission, permission: &d}, true
+	}
+	return FieldResolution{Ref: f.Ref, Source: SourceMapping, Action: ActionFill, Value: map[string]string{"allow": "Yes", "decline": "No"}[d.Decision], Provenance: ProvenanceConfirmedByReviewer, confirmedID: d.EvidenceID, permission: &d}, true
 }

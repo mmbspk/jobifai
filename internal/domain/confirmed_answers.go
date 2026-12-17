@@ -3,12 +3,13 @@ package domain
 // AnswerMeaning is an explicit candidate statement, separate from the physical
 // answer. Verification preferences name each method the candidate approves.
 type AnswerMeaning struct {
-	Statement  string   `json:"statement"`
-	Kind       string   `json:"kind"`               // fact|verification_consent|answer_only (server only)
-	Decision   string   `json:"decision,omitempty"` // allow|decline
-	Methods    []string `json:"methods,omitempty"`
-	Conditions string   `json:"conditions,omitempty"`
-	ValidUntil string   `json:"valid_until,omitempty"`
+	PolicyVersion int      `json:"policy_version,omitempty"`
+	Statement     string   `json:"statement"`
+	Kind          string   `json:"kind"`               // fact|verification_consent|answer_only (server only)
+	Decision      string   `json:"decision,omitempty"` // allow|decline
+	Methods       []string `json:"methods,omitempty"`
+	Conditions    string   `json:"conditions,omitempty"`
+	ValidUntil    string   `json:"valid_until,omitempty"`
 }
 
 type AnswerReuseScope struct {

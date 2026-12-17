@@ -4,9 +4,18 @@ import type { AnswerMeaningConfirmation } from '../../api/settings'
 const methods = [['identity_document', 'Government-issued ID'], ['facial_biometrics', 'Facial or biometric verification'], ['background_check', 'Background checks'], ['reference_check', 'Reference checks']]
 const inputClass = 'w-full rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] p-2 text-sm'
 
-export function AnswerMeaningControl({ value, onChange, employer, country, applicationInput = false }: { value: AnswerMeaningConfirmation; onChange: (v: AnswerMeaningConfirmation) => void; employer?: string; country?: string; applicationInput?: boolean }) {
+export function AnswerMeaningControl({ value, onChange, employer, country, applicationInput = false, original }: { original?: AnswerMeaningConfirmation; value: AnswerMeaningConfirmation; onChange: (v: AnswerMeaningConfirmation) => void; employer?: string; country?: string; applicationInput?: boolean }) {
   const id = useId()
   const change = (patch: Partial<typeof value.meaning>) => onChange({ ...value, meaning: { ...value.meaning, ...patch } })
+  if (value.meaning.policy_version) return <fieldset className="space-y-3 text-sm">
+    <legend>Saved permission</legend>
+    <label className="block">Where to reuse it<select className={inputClass} value={value.scope} onChange={e => onChange({ ...value, scope: e.target.value as typeof value.scope })}>
+      <option value="question">Only this application</option>
+      {original?.scope !== 'question' && <option value="employer" disabled={!employer}>Only {employer || 'this employer'}</option>}
+      {original?.scope === 'equivalent' && <option value="equivalent">All future applications</option>}
+    </select></label>
+    <label className="block">Valid until<input type="date" className={inputClass} required={!!original?.meaning.valid_until} max={original?.meaning.valid_until} value={value.meaning.valid_until || ''} onChange={e => change({ valid_until: e.target.value })} /></label>
+  </fieldset>
   return <fieldset className="space-y-3 rounded-lg border border-[var(--color-border)] p-3">
     <legend className="px-1 text-sm font-medium">Information to remember</legend>
     <label className="block space-y-1 text-sm" htmlFor={id + '-scope'}><span>Where to reuse it</span><select id={id + '-scope'} className={inputClass} value={value.scope} onChange={e => onChange({ ...value, scope: e.target.value as typeof value.scope })}><option value="question">This question in this application</option><option value="employer" disabled={!employer}>Equivalent questions from {employer || 'this employer'}</option><option value="equivalent">Equivalent questions across applications</option></select></label>

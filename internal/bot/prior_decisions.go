@@ -102,7 +102,7 @@ func priorExactConfirmation(p *domain.ResumeProfile, snap StepSnapshot, f SnapFi
 	for i := range p.ConfirmedAnswers {
 		a := &p.ConfirmedAnswers[i]
 		o := a.Original
-		if a.Status != "active" || a.ID == "" || o.Field == nil || o.Field.Truncated || o.Platform != snap.Platform || !employers[strings.ToLower(o.Employer)] {
+		if a.Meaning.PolicyVersion != 0 || a.Status != "active" || a.ID == "" || o.Field == nil || o.Field.Truncated || o.Platform != snap.Platform || !employers[strings.ToLower(o.Employer)] {
 			continue
 		}
 		if a.Scope.Employer != "" && !employers[strings.ToLower(a.Scope.Employer)] {

@@ -150,6 +150,7 @@ type FieldResolution struct {
 	missingDetail string
 	// confirmedID is the confirmed answer reused by an exact prior decision.
 	confirmedID string
+	permission  *domain.PermissionDecision
 }
 
 // StepInterpretation is the result of interpreting all fields in a snapshot step.
@@ -273,6 +274,12 @@ func (si *StepInterpreter) InterpretStep(ctx context.Context, snap StepSnapshot,
 			}
 			result.Fields = append(result.Fields, FieldResolution{Ref: f.Ref, Source: SourceReview, Action: ActionSkip, Pending: true, Reason: PendingDuplicateControl})
 			continue
+		}
+		if !f.Filled || f.ValidationErr != "" {
+			if r, handled := standingPermission(profile, snap, f); handled {
+				result.Fields = append(result.Fields, r)
+				continue
+			}
 		}
 		if policyAgreement(f) || f.Type == SnapTypeCheckbox && len(f.Options) > 1 && manualDeclaration(f) {
 			if f.Filled && f.ValidationErr == "" {

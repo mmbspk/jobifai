@@ -24,13 +24,17 @@ export function sharedEmployer(item: ApplicationInputRequest) {
   return names.size === 1 ? [...names][0] : undefined
 }
 
-// Only offer employer reuse for a server-recognized, positive Yes/No question.
+// Only the server can identify a supported method.
 export function verificationReuse(item: ApplicationInputRequest, answer: string): AnswerMeaningConfirmation | undefined {
-  const method = item.verification_method
-  if (item.kind !== 'permission' || !method || !sharedEmployer(item) || (answer !== 'Yes' && answer !== 'No')) return
+  if (item.kind !== 'permission' || !sharedEmployer(item)) return
+  return permissionInstruction(item.question, item.verification_method, answer)
+}
+
+export function permissionInstruction(question: string, method: string | undefined, answer: string): AnswerMeaningConfirmation | undefined {
+  if (!method || (answer !== 'Yes' && answer !== 'No')) return
   return {
     scope: 'employer',
-    meaning: { ...answerMeaningDraft(item.question, answer).meaning, kind: 'verification_consent', decision: answer === 'Yes' ? 'allow' : 'decline', methods: [method] },
+    meaning: { ...answerMeaningDraft(question, answer).meaning, policy_version: 1, kind: method === 'recruitment_privacy' ? 'privacy_consent' : 'verification_consent', decision: answer === 'Yes' ? 'allow' : 'decline', methods: [method] },
   }
 }
 
@@ -39,6 +43,7 @@ const METHOD_LABELS: Record<string, string> = { identity_document: 'government-i
 // The permission being saved, in plain words, so a prefilled decision is always visible.
 export function permissionSummary(reuse: AnswerMeaningConfirmation): string | undefined {
   const { kind, decision, methods } = reuse.meaning
+  if (kind === 'privacy_consent') return decision === 'allow' ? 'You accept these recruitment privacy terms.' : 'You decline these recruitment privacy terms.'
   if (kind !== 'verification_consent' || !decision || !methods?.length) return undefined
   const list = methods.map(m => METHOD_LABELS[m] ?? m.replaceAll('_', ' '))
   const joined = list.length > 1 ? list.slice(0, -1).join(', ') + ' and ' + list[list.length - 1] : list[0]
@@ -48,7 +53,7 @@ export function permissionSummary(reuse: AnswerMeaningConfirmation): string | un
 // What is still missing before a reusable meaning can be saved.
 export function meaningProblem(item: ApplicationInputRequest, reuse: AnswerMeaningConfirmation): string | undefined {
   if (!reuse.meaning.statement.trim()) return 'Describe what this answer means.'
-  if (item.kind === 'permission' && reuse.meaning.kind !== 'verification_consent') return 'Save this as a permission, not as a fact or preference.'
+  if (item.kind === 'permission' && reuse.meaning.kind === 'fact') return 'Save this as a permission, not as a fact or preference.'
   if (reuse.meaning.kind === 'verification_consent' && !reuse.meaning.decision) return 'Choose whether you allow or decline.'
   if (reuse.meaning.kind === 'verification_consent' && !reuse.meaning.methods?.length) return 'Choose which methods this permission covers.'
   return undefined

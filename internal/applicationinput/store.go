@@ -405,34 +405,6 @@ const requestColumns = `q.id,q.review_id,q.kind,` + effectiveState + `,q.questio
 // maxEvidence bounds the saved-information quotes shown with a question.
 const maxEvidence = 5
 
-// Offer employer reuse only for an unqualified affirmative question with
-// two literal choices. Other wording (including negation) remains answerable.
-func verificationShortcut(r domain.ApplicationInputRequest) string {
-	f := r.Field
-	if r.Kind != domain.ApplicationInputPermission || f == nil || f.Truncated || f.HelpText != "" || f.Group != "" || (f.Type != "radio" && f.Type != "select") {
-		return ""
-	}
-	if len(f.Options) != 2 || !(f.Options[0] == "Yes" && f.Options[1] == "No" || f.Options[0] == "No" && f.Options[1] == "Yes") {
-		return ""
-	}
-	question := strings.TrimSuffix(strings.ToLower(strings.TrimSpace(r.Question)), "?")
-	for _, prefix := range []string{"do you consent to ", "do you agree to ", "do you authorize ", "do you authorise "} {
-		if method, ok := strings.CutPrefix(question, prefix); ok {
-			switch method {
-			case "a reference check", "reference checks":
-				return "reference_check"
-			case "a background check", "background checks", "background screening":
-				return "background_check"
-			case "biometric verification", "facial verification":
-				return "facial_biometrics"
-			case "a government-issued id check", "government-issued id verification":
-				return "identity_document"
-			}
-		}
-	}
-	return ""
-}
-
 func scanRequest(row interface{ Scan(...any) error }) (domain.ApplicationInputRequest, error) {
 	var r domain.ApplicationInputRequest
 	var kind, state, field, evidence string
@@ -450,7 +422,9 @@ func scanRequest(row interface{ Scan(...any) error }) (domain.ApplicationInputRe
 			r.Field = &f
 		}
 	}
-	r.VerificationMethod = verificationShortcut(r)
+	if r.Kind == domain.ApplicationInputPermission {
+		r.VerificationMethod = domain.PermissionMethod(r.Question, r.Field)
+	}
 	var quotes []string
 	if json.Unmarshal([]byte(evidence), &quotes) == nil {
 		for _, quote := range quotes {

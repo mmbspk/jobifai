@@ -380,9 +380,27 @@ describe('application-only decisions', () => {
     act(() => applicationInputStore.open())
     mount(<ApplicationInputPanel />)
     await user.click(await screen.findByRole('radio', { name: answer }))
-    expect(screen.getByRole('checkbox')).not.toBeChecked()
+    expect(screen.getByRole('combobox', { name: /Where to use/ })).toHaveValue('question')
     await user.click(screen.getByRole('button', { name: 'Answer and continue' }))
     await waitFor(() => expect(api.answer).toHaveBeenCalledWith('req-perm', { answer, revision: 1 }))
+  })
+
+  it('requires explicit opt-in to reuse standard recruitment privacy terms', async () => {
+    const user = userEvent.setup()
+    const question = 'Do you agree to our privacy policy?'
+    items = [{ ...permission, question, verification_method: 'recruitment_privacy' }]
+    api.answer.mockResolvedValue({ ...permission, state: 'answered', revision: 2 })
+    act(() => applicationInputStore.open())
+    mount(<ApplicationInputPanel />)
+    await user.click(await screen.findByRole('radio', { name: 'Yes' }))
+    const scope = screen.getByRole('combobox', { name: /Where to use/ })
+    expect(scope).toHaveValue('question')
+    await user.selectOptions(scope, 'equivalent')
+    expect(screen.getByText(/Changes, extra uses or missing text/)).toBeVisible()
+    await user.click(screen.getByRole('button', { name: 'Answer and continue' }))
+    await waitFor(() => expect(api.answer).toHaveBeenCalledWith('req-perm', { revision: 1, answer: 'Yes', reuse: {
+      scope: 'equivalent', meaning: { policy_version: 1, kind: 'privacy_consent', decision: 'allow', methods: ['recruitment_privacy'], statement: 'Question: ' + question + '\nConfirmed answer: Yes' },
+    } }))
   })
 
   it('requires fresh employer opt-in when the decision changes', async () => {
@@ -392,10 +410,10 @@ describe('application-only decisions', () => {
     act(() => applicationInputStore.open())
     mount(<ApplicationInputPanel />)
     await user.click(await screen.findByRole('radio', { name: 'Yes' }))
-    await user.click(screen.getByRole('checkbox', { name: /Remember this decision for Acme Foods/ }))
+    await user.selectOptions(screen.getByRole('combobox'), 'employer')
     await user.click(screen.getByRole('radio', { name: 'No' }))
-    expect(screen.getByRole('checkbox')).not.toBeChecked()
-    await user.click(screen.getByRole('checkbox', { name: /You decline reference checks/ }))
+    expect(screen.getByRole('combobox', { name: /Where to use/ })).toHaveValue('question')
+    await user.selectOptions(screen.getByRole('combobox'), 'employer')
     await user.click(screen.getByRole('button', { name: 'Answer and continue' }))
     await waitFor(() => expect(api.answer).toHaveBeenCalledWith('req-perm', expect.objectContaining({ answer: 'No', reuse: expect.objectContaining({ scope: 'employer', meaning: expect.objectContaining({ kind: 'verification_consent', decision: 'decline', methods: ['reference_check'] }) }) })))
   })

@@ -48,6 +48,7 @@ export interface ApplicationAnswersResponse {
 }
 
 export interface ApplicationAnswerReview {
+  verification_method?: string
   source?: string
   confirmation?: ConfirmedApplicationAnswer
   confirmed_answer?: string
@@ -81,7 +82,8 @@ export type ApplicationAnswerReviewCategory = 'missing_information' | 'permissio
 
 export interface AnswerMeaning {
   statement: string
-  kind: 'fact' | 'verification_consent'
+  kind: 'fact' | 'verification_consent' | 'privacy_consent'
+  policy_version?: number
   decision?: 'allow' | 'decline'
   methods?: string[]
   conditions?: string

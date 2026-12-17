@@ -8,11 +8,12 @@ import { useAuth } from '../../contexts/AuthContext'
 import { APPLICATION_INPUT_REQUESTS_KEY, APPLICATION_INPUT_SUMMARY_KEY, applicationInputRequestsKey, useCountdown, useOnline } from '../../hooks/useApplicationInput'
 import { applicationInputStore, useApplicationInputDraft, type ApplicationInputOutcome } from '../../state/applicationInputStore'
 import { answerMeaningDraft } from '../../lib/applicationAnswerContext'
-import { KIND_BADGE, KIND_LABEL, verificationReuse, meaningProblem, permissionSummary, reuseSummary, safeLink, sharedEmployer } from '../../lib/applicationInput'
+import { KIND_BADGE, KIND_LABEL, verificationReuse, meaningProblem, reuseSummary, safeLink, sharedEmployer } from '../../lib/applicationInput'
 import { Button } from '../Button'
 import { Badge } from '../ui/badge'
 import { checkboxAnswers, checkboxValue } from '../../lib/checkboxSelections'
 import { OriginalAnswerControl } from '../settings/OriginalAnswerControl'
+import { PermissionScope } from '../settings/PermissionScope'
 import { AnswerMeaningControl } from '../settings/AnswerMeaningControl'
 
 function deadlineText(deadline: string) {
@@ -93,10 +94,11 @@ export function ApplicationInputItem({ item, outcome, receivedAt = 0, headingLev
   const complete = !decisions || (decisions.length === options.length && decisions.every(Boolean))
   const isPermission = item.kind === 'permission'
   const verification = verificationReuse(item, answer)
-  const [rememberRevision, setRememberRevision] = useState<number>()
-  const remember = !!verification && rememberRevision === item.revision
+  const [optIn, setOptIn] = useState<{ key: string; scope: 'question' | 'employer' | 'equivalent' }>()
+  const permissionKey = JSON.stringify([decisionKey, verification, item.country, item.jobs])
+  const scope = optIn?.key === permissionKey ? optIn.scope : 'question'
   const reuse = draft?.reuse ?? answerMeaningDraft(item.question, answer)
-  const requestedReuse = isPermission ? (remember ? verification : undefined) : reuse.scope === 'question' ? undefined : reuse
+  const requestedReuse = isPermission ? (verification && scope !== 'question' ? { ...verification, scope } : undefined) : reuse.scope === 'question' ? undefined : reuse
   const employer = sharedEmployer(item)
 
   const refreshAll = () => {
@@ -214,7 +216,7 @@ export function ApplicationInputItem({ item, outcome, receivedAt = 0, headingLev
       nextReuse = { ...nextReuse, meaning: { ...nextReuse.meaning, statement: answerMeaningDraft(item.question, value).meaning.statement } }
     }
     if (isPermission) {
-      setRememberRevision(undefined)
+      setOptIn(undefined)
       setDraft({ answer: value })
       return
     }
@@ -255,11 +257,8 @@ export function ApplicationInputItem({ item, outcome, receivedAt = 0, headingLev
       </div> : <OriginalAnswerControl field={field} value={answer} onChange={changeAnswer} label="Your answer" />}
       <div className="space-y-2 rounded-lg bg-[var(--color-surface-2)] p-3">
         {isPermission ? <>
-          <p className="text-xs text-[var(--color-text-muted)]">{!remember && item.jobs.length > 1 ? 'Only for this question in the listed applications.' : reuseSummary(item, remember ? 'employer' : 'question')}</p>
-          {verification && <label className="flex items-center gap-2 text-sm">
-            <input type="checkbox" checked={remember} onChange={e => setRememberRevision(e.target.checked ? item.revision : undefined)} />
-            Remember this decision for {employer}. {permissionSummary(verification)}
-          </label>}
+          {verification ? <PermissionScope instruction={verification} scope={scope} onChange={scope => setOptIn({ key: permissionKey, scope })} employer={employer} country={item.country} linked={item.jobs.length > 1} />
+            : <p className="text-xs text-[var(--color-text-muted)]">{item.jobs.length > 1 ? 'Only for this question in the listed applications.' : reuseSummary(item, 'question')}</p>}
         </> : <>
           <p className="text-xs text-[var(--color-text-muted)]">{reuseSummary(item, reuse.scope)}</p>
           {answer.trim() && problem && <p role="status" className="text-xs text-[var(--color-warn)]">{problem}</p>}
