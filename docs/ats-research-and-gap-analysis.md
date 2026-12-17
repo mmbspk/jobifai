@@ -28,7 +28,7 @@ The safe default for generated resumes is selectable text in a conventional PDF 
 | --- | --- | --- |
 | Job fit | `internal/resume/scorer.go` scores skills, years, seniority, industry and location from the profile and job text; `internal/bot/manager.go` uses a configurable threshold. | Useful for choosing applications. It is Jobifai's score, not an employer ATS score. Job descriptions may omit actual knockout rules. |
 | Resume tailoring | `internal/resume/tailor.go` prompts for factual tailoring and relevant experience. It now rejects changes or omissions to job titles, employers, job locations and dates, and to degree, institution, education location, field and dates. | The structural history fields are protected. Rewritten prose and claims still need candidate review. |
-| File rendering | `internal/resume/renderer.go` generates text based PDFs. Earlier output placed company, location and dates together on a dot separated line; education did the same for institution and dates. | New `jobifai-pdf-v3` uses one column and separate labelled lines for these fields. Older versions remain reconstructible. PDFs still need parser round trip tests against representative profiles and styles. |
+| File rendering | `internal/resume/renderer.go` generates text based PDFs. Earlier output placed company, location and dates together on a dot separated line; education did the same for institution and dates. | Current `jobifai-pdf-v3` uses one column and separate labelled lines for these fields. Older v1/v2 artifacts can still be downloaded while retained, but their renderer versions are no longer supported for reconstruction. PDFs still need parser round trip tests against representative profiles and styles. |
 | Original resume import | `internal/resume/file.go` extracts PDF and DOCX text and rejects image only PDFs. | Good input check. It does not validate the output PDF as a downstream ATS would parse it. |
 | Application questions | `internal/applicationanswers/` tracks confirmed facts and uncertain answers; `internal/bot/adaptive_documents.go` holds ambiguous document fields. | Helps prevent incorrect knockout answers and wrong attachments. Destination specific screening rules cannot be known in advance. |
 | Document choice | `docs/document-policies.md` describes site hosted, default and tailored modes plus review holds. | Users can still choose a site hosted or previously uploaded file that the new renderer cannot make parseable. |
@@ -40,7 +40,7 @@ The safe default for generated resumes is selectable text in a conventional PDF 
 - Jobs now render employer, location and dates on separate lines; education renders institution, location, start and completion separately. A country without a city is included in the contact location.
 - The profile schema and editor include an optional institution location. Resume extraction requests it only when the source states it.
 - Tailoring rejects model output that drops or changes the key work and education fields, including locations.
-- Rendering is versioned as `jobifai-pdf-v3`. Previously saved v1 and v2 documents retain their original rendering behavior and remain supported.
+- Rendering is versioned as `jobifai-pdf-v3`; this is the only supported renderer. Previously saved v1/v2 PDFs remain available only while their original artifacts are retained and cannot be reconstructed if those artifacts are missing.
 
 ## Validation needed before claiming broad ATS compatibility
 
