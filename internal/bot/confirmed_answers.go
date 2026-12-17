@@ -183,6 +183,9 @@ func confirmedDeclarationCompatible(p *domain.ResumeProfile, snap StepSnapshot, 
 	if !manualDeclaration(f) {
 		return true
 	}
+	if f.Type == SnapTypeCheckbox && len(f.Options) > 1 {
+		return false
+	}
 	requested, ok := requestedVerificationMethods(f)
 	if !ok || !confirmedScopeCompatible(p, snap, f, evidence) {
 		return false

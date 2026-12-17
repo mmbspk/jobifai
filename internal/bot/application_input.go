@@ -95,7 +95,7 @@ func (l *lazyDocGen) noteInputCandidate(reviewID string, f SnapField, r FieldRes
 // heldFieldKey identifies a question's current control and choices.
 func heldFieldKey(f SnapField) string {
 	options := append([]string(nil), f.Options...)
-	raw, _ := json.Marshal([]any{normalizeLabel(f.Label), strings.ToLower(strings.TrimSpace(f.Group)), string(f.Type), f.OptionSetHash, options, f.OptionValues, f.Required, f.MaxChars, f.InputType})
+	raw, _ := json.Marshal([]any{normalizeLabel(f.Label), strings.ToLower(strings.TrimSpace(f.Group)), string(f.Type), f.OptionSetHash, options, f.OptionValues, f.Required, f.MaxChars, f.InputType, f.HelpText, f.MinValue, f.MaxValue, f.StepValue, f.Pattern, f.Locale, f.DateFormat})
 	return string(raw)
 }
 

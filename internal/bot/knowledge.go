@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -96,8 +97,7 @@ func ControlSpecFor(kind answerkit.ControlKind, required bool, validation string
 
 // SelectedLabels converts rendered option IDs back to the current labels. A
 // single choice is the label itself, commas included ("$80,000 - $99,999").
-// Checkbox groups use the executor's comma-separated form, so there labels
-// containing commas are refused.
+// At the legacy string boundary, require lossless round-trip to the same set.
 func SelectedLabels(result answerkit.Result, options []string, group bool) (string, bool) {
 	if len(result.Selected) == 0 {
 		return result.Text, strings.TrimSpace(result.Text) != ""
@@ -105,16 +105,31 @@ func SelectedLabels(result answerkit.Result, options []string, group bool) (stri
 	labels := make([]string, 0, len(result.Selected))
 	for _, id := range result.Selected {
 		i, err := strconv.Atoi(id)
-		if err != nil || i < 0 || i >= len(options) || group && strings.Contains(options[i], ",") {
+		if err != nil || i < 0 || i >= len(options) {
 			return "", false
 		}
 		labels = append(labels, options[i])
 	}
-	return strings.Join(labels, ","), true
+	if !group {
+		return labels[0], len(labels) == 1
+	}
+	field := &domain.ApplicationAnswerField{Version: 1, Type: "checkbox", Options: options}
+	encoded, err := domain.SelectionValue(labels)
+	if err != nil {
+		return "", false
+	}
+	actual, err := field.SelectionLabels(encoded)
+	if err != nil {
+		return "", false
+	}
+	canonical, err := domain.SelectionValue(actual)
+	slices.Sort(labels)
+	slices.Sort(actual)
+	return canonical, err == nil && slices.Equal(actual, labels)
 }
 
 func (k *knowledgeBase) Resolve(ctx context.Context, user string, snap StepSnapshot, f SnapField) (FieldResolution, bool) {
-	if user == "" || f.Filled || f.ValidationErr != "" || manualDeclaration(f) || writtenResponseField(f) {
+	if user == "" || f.Filled || f.ValidationErr != "" || manualDeclaration(f) || writtenResponseField(f) && questions.Describe(f.Label, f.HelpText).Requirement.Concept != "notice" {
 		return FieldResolution{}, false
 	}
 	shape, ok := questionShape(f)
@@ -125,6 +140,7 @@ func (k *knowledgeBase) Resolve(ctx context.Context, user string, snap StepSnaps
 	if !ok {
 		return FieldResolution{}, false
 	}
+	spec.Locale = f.Locale
 	q := ownedQuestion(snap, f, shape, spec)
 	result, used, meaning, ok := k.base.Answer(ctx, user, q)
 	if result.Outcome == answerkit.Conflict && f.Required {
@@ -220,7 +236,7 @@ func (k *knowledgeBase) Learn(ctx context.Context, user string, profile *domain.
 		return
 	}
 	shape, ok := questionShape(f)
-	if !ok || shape.Kind == answerkit.UploadControl || shape.Kind == answerkit.ChooseMany {
+	if !ok || shape.Kind == answerkit.UploadControl {
 		return
 	}
 	if req.Threshold != nil {
@@ -239,6 +255,14 @@ func (k *knowledgeBase) Learn(ctx context.Context, user string, profile *domain.
 		return
 	}
 	var options []questions.OptionMeaning
+	if shape.Kind == answerkit.ChooseMany {
+		if f.Group != "" || !accessibleIdentityAgrees(f) {
+			return
+		}
+		if options, ok = questions.ManyOptions(shape, req); !ok {
+			return
+		}
+	}
 	if shape.Kind == answerkit.ChooseOne {
 		if options, ok = questions.DeriveOptionMeanings(req, f.Options); !ok {
 			return

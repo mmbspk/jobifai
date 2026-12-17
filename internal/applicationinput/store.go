@@ -396,7 +396,7 @@ func (s *Store) ReleaseAllLive(ctx context.Context) (int64, error) {
 // resolved elsewhere, for example in Settings.
 const effectiveState = `CASE WHEN q.state='deferred' AND r.lifecycle IN ('resolved','outdated') THEN 'answered' ELSE q.state END`
 
-const requestColumns = `q.id,q.review_id,q.kind,` + effectiveState + `,q.question,q.reason,q.field_json,q.country,q.revision,q.created_at,q.updated_at,
+const requestColumns = `q.id,q.review_id,q.kind,` + effectiveState + `,q.question,q.reason,q.field_json,q.country,q.employer_scope,q.revision,q.created_at,q.updated_at,
  EXISTS (SELECT 1 FROM application_input_jobs j WHERE j.request_id=q.id AND j.user_id=q.user_id AND j.live=1),
  COALESCE((SELECT MIN(j.deadline) FROM application_input_jobs j WHERE j.request_id=q.id AND j.user_id=q.user_id AND j.live=1),''),
  COALESCE((SELECT e.evidence_json FROM application_answer_encounters e WHERE e.user_id=q.user_id AND e.review_id=q.review_id ORDER BY e.seq DESC LIMIT 1),'[]')
@@ -436,7 +436,7 @@ func verificationShortcut(r domain.ApplicationInputRequest) string {
 func scanRequest(row interface{ Scan(...any) error }) (domain.ApplicationInputRequest, error) {
 	var r domain.ApplicationInputRequest
 	var kind, state, field, evidence string
-	err := row.Scan(&r.ID, &r.ReviewID, &kind, &state, &r.Question, &r.Reason, &field, &r.Country, &r.Revision, &r.CreatedAt, &r.UpdatedAt, &r.Live, &r.Deadline, &evidence)
+	err := row.Scan(&r.ID, &r.ReviewID, &kind, &state, &r.Question, &r.Reason, &field, &r.Country, &r.EmployerScope, &r.Revision, &r.CreatedAt, &r.UpdatedAt, &r.Live, &r.Deadline, &evidence)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			err = domain.ErrNotFound

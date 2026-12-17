@@ -430,14 +430,26 @@ func (c *Coordinator) Summary(ctx context.Context, userID string) (domain.Applic
 }
 
 func (c *Coordinator) List(ctx context.Context, userID string) ([]domain.ApplicationInputRequest, error) {
-	return c.Store.List(ctx, userID)
+	items, err := c.Store.List(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	for i, r := range items {
+		items[i].PermissionDecisions, err = permissionPreview(ctx, c.Store.DB, userID, r)
+		if err != nil {
+			return nil, err
+		}
+	}
+	return items, nil
 }
 
 // AnswerRequest is the body of an answer.
 type AnswerRequest struct {
-	Answer   string                            `json:"answer"`
-	Revision int64                             `json:"revision"`
-	Reuse    *domain.AnswerMeaningConfirmation `json:"reuse,omitempty"`
+	Selections          []string                          `json:"selections,omitempty"`
+	PermissionDecisions []string                          `json:"permission_decisions,omitempty"`
+	Answer              string                            `json:"answer"`
+	Revision            int64                             `json:"revision"`
+	Reuse               *domain.AnswerMeaningConfirmation `json:"reuse,omitempty"`
 }
 
 // Answer saves the answer through the review confirmation path. The request
@@ -477,6 +489,9 @@ func (c *Coordinator) Answer(ctx context.Context, userID, id string, body Answer
 	}
 	confirmation := domain.ApplicationAnswerConfirmation{Answer: body.Answer, Revision: reviewRevision, Reuse: body.Reuse, AnswerOnly: body.Reuse == nil}
 	_, err = c.Answers.ConfirmWithin(ctx, userID, current.ReviewID, confirmation, func(tx *sql.Tx) error {
+		if err := validateSelections(ctx, tx, userID, current, body); err != nil {
+			return err
+		}
 		return c.Store.markAnswered(ctx, tx, userID, id, body.Revision)
 	})
 	if err != nil {

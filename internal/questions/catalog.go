@@ -171,6 +171,14 @@ func (s *Store) RecordVerified(ctx context.Context, user string, shape Shape, re
 	if err != nil {
 		return errors.Join(ErrNotShareable, err)
 	}
+	if shape.Kind == answerkit.ChooseMany {
+		// Recompute from the public shape. Never persist a supplied selection.
+		derived, ok := ManyOptions(shape, req)
+		if !ok {
+			return ErrNotShareable
+		}
+		options = derived
+	}
 	norm := Normalize(shape)
 	normalized := make([]OptionMeaning, 0, len(options))
 	answers := 0
@@ -347,7 +355,10 @@ func Bind(m Meaning, scope answerkit.Scope, context map[string]string) (answerki
 func Options(m Meaning, current []answerkit.Option) ([]answerkit.Option, bool) {
 	byLabel := make(map[string]OptionMeaning, len(m.Options))
 	for _, o := range m.Options {
-		byLabel[o.Label] = o
+		if _, exists := byLabel[normalize(o.Label)]; exists {
+			return nil, false
+		}
+		byLabel[normalize(o.Label)] = o
 	}
 	// Pay bands are read again from the current labels, so a band stored
 	// before a reading rule was tightened (such as "€100.000" taken as 100)
@@ -362,8 +373,14 @@ func Options(m Meaning, current []answerkit.Option) ([]answerkit.Option, bool) {
 		}
 	}
 	out := make([]answerkit.Option, len(current))
+	seen := map[string]bool{}
 	for i, o := range current {
-		meaning, ok := byLabel[normalize(o.Label)]
+		label := normalize(o.Label)
+		if label == "" || seen[label] {
+			return nil, false
+		}
+		seen[label] = true
+		meaning, ok := byLabel[label]
 		if !ok {
 			return nil, false
 		}

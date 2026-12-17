@@ -604,6 +604,20 @@ func TestTypedConfirmationReplayAndClarification(t *testing.T) {
 	result := interpretOne(t, si, snap, &p)
 	require.Equal(t, SourceFact, result.Source)
 	require.Equal(t, "3", result.Value)
+	for _, tc := range []struct {
+		field SnapField
+		want  string
+	}{
+		{SnapField{Type: SnapTypeText, Label: "Notice period"}, "3 months"},
+		{SnapField{Type: SnapTypeTextarea, Label: "Notice period"}, "3 months"},
+		{SnapField{Type: SnapTypeSelect, Label: "Notice period", Options: []string{"1 month", "3 months", "6 months"}}, "3 months"},
+		{SnapField{Type: SnapTypeNumber, Label: "Notice period"}, ""},
+		{SnapField{Type: SnapTypeSelect, Label: "Notice period", Options: []string{"1-3 months", "3-6 months"}}, ""},
+	} {
+		r, found := k.Resolve(t.Context(), "first", snap, tc.field)
+		assert.Equal(t, tc.want != "", found, tc.field.Label)
+		assert.Equal(t, tc.want, r.Value)
+	}
 	_, ok := k.Resolve(t.Context(), "second", snap, f)
 	require.False(t, ok)
 	changed := snap
@@ -661,4 +675,44 @@ func TestTypedPreferenceUsesCurrentOptionsAndHonorsDisputes(t *testing.T) {
 	require.NoError(t, err)
 	_, ok = k.Resolve(t.Context(), "first", snap, field)
 	require.False(t, ok)
+}
+
+func TestTypedCheckboxReplay(t *testing.T) {
+	db, cfg, k, catalog := knowledgeFixture(t)
+	ctx := t.Context()
+	p := domain.ResumeProfile{}
+	require.NoError(t, cfg.Set("first", "resume_profile", p))
+	svc := applicationanswers.NewService(db, cfg)
+	f := SnapField{Ref: "f0", Type: SnapTypeCheckbox, Label: "Which work arrangements do you prefer?", Options: []string{"Remote, full time", "Hybrid", "On-site"}, OptionValues: []string{"private-a", "private-b", "private-c"}, Required: true}
+	id, err := svc.RecordEncounter(ctx, "first", domain.ApplicationAnswerEncounter{ID: "selected", JobID: "old", Employer: "Acme", Platform: "linkedin", FieldSignature: "old", Question: f.Label, Status: "required", ProfileRevision: applicationanswers.ProfileRevision(&p), Field: &domain.ApplicationAnswerField{Version: 1, Type: "checkbox", Options: f.Options, OptionValues: f.OptionValues}})
+	require.NoError(t, err)
+	_, err = svc.Confirm(ctx, "first", id, domain.ApplicationAnswerConfirmation{Revision: 1, Answer: `"Remote, full time",Hybrid`, Reuse: &domain.AnswerMeaningConfirmation{Scope: "equivalent", Meaning: domain.AnswerMeaning{Kind: "fact", Statement: `"Remote, full time",Hybrid`}}})
+	require.NoError(t, err)
+	shape, ok := questionShape(f)
+	require.True(t, ok)
+	for _, user := range []string{"first", "second"} {
+		k.Learn(ctx, user, nil, f, questions.Describe(f.Label, "").Requirement)
+	}
+	m, ok, err := catalog.Lookup(ctx, shape)
+	require.NoError(t, err)
+	require.True(t, ok)
+	require.Len(t, m.Options, 3)
+	data, err := json.Marshal(m)
+	require.NoError(t, err)
+	require.NotContains(t, string(data), "private-")
+	require.NotContains(t, string(data), "selected")
+	f.Options = []string{"Hybrid", "On-site", "Remote, full time"}
+	f.OptionValues = []string{"new-c", "new-b", "new-a"}
+	r, ok := k.Resolve(ctx, "first", makeSnap(f), f)
+	require.True(t, ok)
+	require.Equal(t, `Hybrid,"Remote, full time"`, r.Value)
+	_, ok = k.Resolve(ctx, "second", makeSnap(f), f)
+	require.False(t, ok)
+	for _, opts := range [][]string{{"Hybrid", "On-site"}, {"Hybrid", "Hybrid", "Remote, full time"}, {"Hybrid", "Remote, full time", "Not remote"}, {"Remote", "Hybrid", "Remote, full time"}} {
+		f.Options = opts
+		f.OptionValues = nil
+		r, _ = k.Resolve(ctx, "first", makeSnap(f), f)
+		require.Empty(t, r.Value)
+		require.Equal(t, PendingAmbiguous, r.Reason, opts)
+	}
 }

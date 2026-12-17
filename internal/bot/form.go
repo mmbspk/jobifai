@@ -680,18 +680,20 @@ const jsScanFieldsInner = `
 	allInDOM(container, 'select').filter(isVisible).forEach((sel, i) => {
 		const formEl = sel.closest('[data-test-form-element], .fb-form-element, .artdeco-form-element, fieldset');
 		if (formEl && allInDOM(formEl, 'textarea').length > 0) return;
-		const blank = !sel.value || sel.selectedIndex <= 0
+		const blank = !sel.value || (!sel.multiple && sel.selectedIndex <= 0)
 		              || (sel.options[sel.selectedIndex] && sel.options[sel.selectedIndex].disabled)
 		              || sel.getAttribute('aria-invalid') === 'true';
 		if (!includeAllCurrentValues && !blank && sel.getAttribute('aria-invalid') !== 'true') return;
 		const lbl = labelFor(sel.id)
 		            || (formEl && formEl.querySelector('label, legend, .fb-form-element-label, span[aria-hidden="true"]'));
 		const opts = [...sel.options]
-			.filter(o => !o.disabled && o.value !== '')
+			.filter(o => !o.matches(':disabled') && o.value !== '')
 			.map(o => ({ value: o.value, label: o.text.trim() }));
 		if (opts.length === 0) return;
 		if ((!lbl || !lbl.textContent.trim()) && !sel.required && sel.getAttribute('aria-required') !== 'true') return;
-		fields.push({ type: 'select', id: sel.id,
+		// Native multiple selections use the same label-set contract as checkboxes.
+        fields.push({ type: sel.multiple ? 'checkbox' : 'select', id: sel.id,
+                      inputType: sel.multiple ? 'select-multiple' : '',
 		              a11yName: accessibleName(sel), a11yRole: sel.getAttribute('role') || '',
 		              required: sel.required || sel.getAttribute('aria-required') === 'true',
 		              question: lbl ? lbl.textContent.trim().replace(/\s+/g, ' ') : '', options: opts,
@@ -2487,7 +2489,7 @@ func (b *Bot) fillFormStepOnce(ctx context.Context, page *rod.Page, lazy *lazyDo
 			if !ok {
 				return filled, true, fmt.Errorf("%w: checkbox answer has no unique current selections", errAdaptiveQuestionReview)
 			}
-			if len(selections) > 1 {
+			if len(selections) > 1 || f.InputType == "select-multiple" {
 				result := fillAdaptiveControl(ctx, page, checkboxField, answer, b.currentProfile())
 				if result.Err != nil {
 					return filled, true, fmt.Errorf("checkbox selections failed: %w", result.Err)

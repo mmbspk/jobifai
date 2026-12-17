@@ -49,7 +49,7 @@ func fillAdaptiveControl(ctx context.Context, page *rod.Page, field SnapField, v
 			return FieldFillResult{Err: fmt.Errorf("adaptive: checkbox answer has no unique current selections")}
 		}
 		if policyAgreement(field) {
-			if len(selections) != 1 || len(currentField.Options) != 1 {
+			if currentField.InputType == "select-multiple" || len(selections) != 1 || len(currentField.Options) != 1 {
 				return FieldFillResult{Err: fmt.Errorf("adaptive: policy agreement has no unique current choice")}
 			}
 			return fillAdaptivePolicyCheckbox(ctx, page, currentField, selections[0])
@@ -421,6 +421,27 @@ const jsAdaptiveFillControl = `(field, value, checkboxSelection) => {` + jsLinke
  const normalized=s=>String(s||'').trim().toLowerCase();
  const byID=(selector,id)=>allInDOM(scope,selector).filter(el=>el.id===id);
  const fire=el=>{el.dispatchEvent(new Event('input',{bubbles:true}));el.dispatchEvent(new Event('change',{bubbles:true}));el.dispatchEvent(new Event('blur',{bubbles:true}));};
+ if(field.inputType==='select-multiple'){
+  const expected=field.options||[], selected=new Set(checkboxSelection);
+  if(!field.id||!selected.size||selected.size!==checkboxSelection.length)return false;
+  const read=()=>{
+   if(resolveApplyContainer()!==scope)return null;
+   const controls=byID('select',field.id);
+   if(controls.length!==1||!controls[0].multiple||controls[0].matches(':disabled'))return null;
+   const el=controls[0], all=[...el.options];
+   if(all.some(o=>o.selected&&o.matches(':disabled')))return null;
+   const options=all.filter(o=>!o.matches(':disabled')&&o.value!=='');
+   if(options.length!==expected.length||new Set(options.map(o=>o.value)).size!==options.length||new Set(options.map(o=>normalized(o.text))).size!==options.length)return null;
+   if(options.some((o,i)=>o.text.trim()!==expected[i].label||o.value!==expected[i].value))return null;
+   if([...selected].some(label=>!options.some(o=>o.text.trim()===label)))return null;
+   return el;
+  };
+  const el=read();if(!el)return false;
+  for(const opt of el.options)opt.selected=opt.value!==''&&selected.has(opt.text.trim());
+  fire(el);
+  const fresh=read();
+  return !!fresh&&fresh===el&&fresh.checkValidity()&&fresh.selectedOptions.length===selected.size&&[...fresh.selectedOptions].every(o=>selected.has(o.text.trim()));
+ }
  if(field.type==='checkbox'){
   const options=field.options||[];
   const single=options.filter(opt=>normalized(opt.label)===normalized(value)||normalized(opt.value)===normalized(value));

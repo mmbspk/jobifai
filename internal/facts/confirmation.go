@@ -1,7 +1,6 @@
 package facts
 
 import (
-	"encoding/csv"
 	"sort"
 	"strconv"
 	"strings"
@@ -70,23 +69,22 @@ func typedConfirmation(a domain.ConfirmedApplicationAnswer, source answerkit.Fac
 		if o.Field.Type != "checkbox" {
 			return no, false
 		}
-		for _, option := range o.Field.Options {
-			if strings.ContainsAny(option, ",\"\r\n") {
-				return no, false
-			}
+		options, ok := questions.ManyOptions(questions.Shape{Text: o.Question, Kind: answerkit.ChooseMany, Options: o.Field.Options}, req)
+		if !ok {
+			return no, false
 		}
-		selected, err := csv.NewReader(strings.NewReader(literal)).Read()
+		names := map[string]string{}
+		for i, option := range options {
+			names[o.Field.Options[i]] = option.Meaning.String
+			source.OptionDomain = append(source.OptionDomain, option.Meaning.String)
+		}
+		sort.Strings(source.OptionDomain)
+		selected, err := o.Field.SelectionLabels(literal)
 		if err != nil {
 			return no, false
 		}
-		// This vocabulary excludes compound labels and negative or decline choices.
 		for i, label := range selected {
-			selected[i] = strings.ToLower(strings.TrimSpace(label))
-			switch selected[i] {
-			case "remote", "hybrid", "on-site":
-			default:
-				return no, false
-			}
+			selected[i] = names[label]
 		}
 		sort.Strings(selected)
 		v = answerkit.Value{Kind: answerkit.Set, Items: selected}

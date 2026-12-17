@@ -274,7 +274,7 @@ func (si *StepInterpreter) InterpretStep(ctx context.Context, snap StepSnapshot,
 			result.Fields = append(result.Fields, FieldResolution{Ref: f.Ref, Source: SourceReview, Action: ActionSkip, Pending: true, Reason: PendingDuplicateControl})
 			continue
 		}
-		if policyAgreement(f) {
+		if policyAgreement(f) || f.Type == SnapTypeCheckbox && len(f.Options) > 1 && manualDeclaration(f) {
 			if f.Filled && f.ValidationErr == "" {
 				continue
 			}

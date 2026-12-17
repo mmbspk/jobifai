@@ -11,6 +11,7 @@ import (
 	"math"
 	"reflect"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -221,6 +222,19 @@ func (b *Base) Answer(ctx context.Context, user string, q Question) (answerkit.R
 		}
 		meaning, found = privateMeaning(q.Shape, semantic)
 		if !found {
+			// Don't ask a model to guess a mapping that the current options
+			// or units cannot establish from an applicable confirmation.
+			if q.Spec.Required && (q.Shape.Kind == answerkit.ChooseOne || q.Shape.Kind == answerkit.ChooseMany || q.Shape.Kind == answerkit.NumberControl) {
+				req := semantic.Requirement
+				req.Scope = q.Scope
+				if facts, err := b.candidates(ctx, user, req.Concept); err == nil {
+					for _, fact := range facts {
+						if fact.SemanticKey != "" && answerkit.AppliesTo(user, fact, req, b.Now()) {
+							return answerkit.Result{Outcome: answerkit.Conflict}, nil, none, false
+						}
+					}
+				}
+			}
 			return answerkit.Result{}, nil, none, false
 		}
 		privateOnly = true
@@ -252,17 +266,25 @@ func (b *Base) Answer(ctx context.Context, user string, q Question) (answerkit.R
 		return conflict, nil, none, false
 	}
 	for _, fact := range candidates {
-		if (privateOnly && fact.SemanticKey == "") || (fact.SemanticKey != "" && fact.SemanticKey != key) {
+		targetKey := key
+		if key != "" && req.Concept == "notice" && req.Unit == "" && fact.Value.Unit != "" {
+			// A generic text or select question may express the original unit.
+			// Never supply a bare number to a unitless numeric control.
+			qualified := semantic
+			qualified.Requirement.Unit = fact.Value.Unit
+			targetKey = qualified.Key()
+		}
+		if (privateOnly && fact.SemanticKey == "") || (fact.SemanticKey != "" && fact.SemanticKey != targetKey) {
 			continue
 		}
 		result := answerkit.Render(user, fact, req, spec, now)
-		if result.Outcome == answerkit.Conflict {
+		if result.Outcome == answerkit.Conflict || fact.SemanticKey != "" && (result.Outcome == answerkit.Incompatible || result.Outcome == answerkit.CaptureRequired) {
 			return conflict, nil, none, false
 		}
 		if result.Outcome != answerkit.Supported {
 			continue
 		}
-		if chosen != nil && (chosen.Text != result.Text || strings.Join(chosen.Selected, ",") != strings.Join(result.Selected, ",")) {
+		if chosen != nil && (chosen.Text != result.Text || !slices.Equal(chosen.Selected, result.Selected)) {
 			return conflict, nil, none, false
 		}
 		r := result

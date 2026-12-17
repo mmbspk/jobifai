@@ -5,6 +5,8 @@ import type { ApplicationInputRequest, ApplicationInputSettings, ApplicationInpu
 export type { ApplicationInputJob, ApplicationInputRequest, ApplicationInputSettings, ApplicationInputSummary } from '../types'
 
 export interface ApplicationInputAnswerBody {
+  selections?: string[]
+  permission_decisions?: string[]
   answer: string
   revision: number
   reuse?: AnswerMeaningConfirmation

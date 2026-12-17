@@ -356,6 +356,23 @@ describe('application-only decisions', () => {
     await waitFor(() => expect(api.answer).toHaveBeenCalledWith('req-perm', { answer: 'Yes', revision: 1 }))
   })
 
+  it('asks only about unresolved independent permissions', async () => {
+    const user = userEvent.setup()
+    const options = ['Reference check', 'Background check', 'Biometric verification', 'Government-issued ID check']
+    const saved = ['allow', 'allow', 'decline', '']
+    items = [{ ...permission, verification_method: undefined, question: 'Which verification methods do you authorize?', permission_decisions: saved, field: { version: 1, type: 'checkbox', options, required: true } }]
+    api.answer.mockResolvedValue({ ...permission, state: 'answered', revision: 2 })
+    act(() => applicationInputStore.open())
+    mount(<ApplicationInputPanel />)
+    expect(await screen.findByText(/Biometric verification — Declined/)).toBeVisible()
+    expect(screen.getAllByRole('radio')).toHaveLength(2)
+    const submit = screen.getByRole('button', { name: 'Answer and continue' })
+    expect(submit).toBeDisabled()
+    await user.click(screen.getByRole('radio', { name: 'Decline' }))
+    await user.click(submit)
+    await waitFor(() => expect(api.answer).toHaveBeenCalledWith('req-perm', { answer: 'Reference check,Background check', selections: options.slice(0, 2), permission_decisions: saved, revision: 1 }))
+  })
+
   it.each(['Yes', 'No'])('keeps reference check %s application-only by default', async answer => {
     const user = userEvent.setup()
     items = [permission]

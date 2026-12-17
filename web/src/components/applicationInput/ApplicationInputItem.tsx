@@ -11,6 +11,7 @@ import { answerMeaningDraft } from '../../lib/applicationAnswerContext'
 import { KIND_BADGE, KIND_LABEL, verificationReuse, meaningProblem, permissionSummary, reuseSummary, safeLink, sharedEmployer } from '../../lib/applicationInput'
 import { Button } from '../Button'
 import { Badge } from '../ui/badge'
+import { checkboxAnswers, checkboxValue } from '../../lib/checkboxSelections'
 import { OriginalAnswerControl } from '../settings/OriginalAnswerControl'
 import { AnswerMeaningControl } from '../settings/AnswerMeaningControl'
 
@@ -83,7 +84,13 @@ export function ApplicationInputItem({ item, outcome, receivedAt = 0, headingLev
     void qc.invalidateQueries({ queryKey: APPLICATION_INPUT_REQUESTS_KEY })
   }, [expired, qc])
 
-  const answer = draft?.answer ?? ''
+  const saved = item.permission_decisions
+  const options = item.field?.options ?? []
+  const decisionKey = JSON.stringify([item.id, item.revision, saved, options])
+  const [choices, setChoices] = useState<{ key: string; values: string[] }>()
+  const decisions = saved?.map((value, i) => value || (choices?.key === decisionKey && choices.values[i]) || '')
+  const answer = decisions ? checkboxValue(options.filter((_, i) => decisions[i] === 'allow')) : draft?.answer ?? ''
+  const complete = !decisions || (decisions.length === options.length && decisions.every(Boolean))
   const isPermission = item.kind === 'permission'
   const verification = verificationReuse(item, answer)
   const [rememberRevision, setRememberRevision] = useState<number>()
@@ -105,7 +112,10 @@ export function ApplicationInputItem({ item, outcome, receivedAt = 0, headingLev
     mutationKey: ['application-input', item.id, 'answer'],
     mutationFn: () => {
       wasWaiting.current = waiting
-      return applicationInputApi.answer(item.id, { answer, revision: item.revision, ...(requestedReuse && { reuse: requestedReuse }) })
+      return applicationInputApi.answer(item.id, { answer, revision: item.revision,
+        ...(item.field?.type === 'checkbox' && { selections: checkboxAnswers(answer, options) }),
+        ...(saved && { permission_decisions: saved }),
+        ...(requestedReuse && { reuse: requestedReuse }) })
     },
     onSuccess: updated => {
       applicationInputStore.clearDraft(userId, item.id)
@@ -196,7 +206,7 @@ export function ApplicationInputItem({ item, outcome, receivedAt = 0, headingLev
   const problem = requestedReuse && meaningProblem(item, requestedReuse)
   const invalidMeaning = !!problem
   const reuseOpen = showReuse || (!!answer.trim() && invalidMeaning)
-  const canSubmit = !!answer.trim() && !fieldUnavailable && !invalidChoice && !invalidMeaning && online && !busy
+  const canSubmit = complete && !!answer.trim() && !fieldUnavailable && !invalidChoice && !invalidMeaning && online && !busy
 
   const changeAnswer = (value: string) => {
     let nextReuse = draft?.reuse
@@ -229,7 +239,20 @@ export function ApplicationInputItem({ item, outcome, receivedAt = 0, headingLev
         : <p className="text-xs text-[var(--color-text-dim)]">This application was set aside. Save your answer, then retry the application.</p>}
 
     <form className="space-y-3" onSubmit={e => { e.preventDefault(); if (canSubmit) save.mutate() }}>
-      <OriginalAnswerControl field={field} value={answer} onChange={changeAnswer} label="Your answer" />
+      {saved && decisions ? <div className="space-y-3 text-sm">
+        {options.map((option, i) => saved[i]
+          ? <p key={option}>{option} — {saved[i] === 'allow' ? 'Allowed' : 'Declined'} (saved)</p>
+          : <fieldset key={option}><legend>{option}</legend>
+            {['allow', 'decline'].map(value => <label key={value} className="mr-5 inline-flex min-h-11 items-center gap-2">
+              <input type="radio" name={id + '-' + i} checked={decisions[i] === value} onChange={() => {
+                const values = [...decisions]
+                values[i] = value
+                setChoices({ key: decisionKey, values })
+              }} />{value === 'allow' ? 'Allow' : 'Decline'}
+            </label>)}
+          </fieldset>)}
+        {complete && !answer && <p role="status">No methods authorized. You can skip this application.</p>}
+      </div> : <OriginalAnswerControl field={field} value={answer} onChange={changeAnswer} label="Your answer" />}
       <div className="space-y-2 rounded-lg bg-[var(--color-surface-2)] p-3">
         {isPermission ? <>
           <p className="text-xs text-[var(--color-text-muted)]">{!remember && item.jobs.length > 1 ? 'Only for this question in the listed applications.' : reuseSummary(item, remember ? 'employer' : 'question')}</p>

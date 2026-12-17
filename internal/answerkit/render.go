@@ -3,6 +3,7 @@ package answerkit
 import (
 	"encoding/json"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -14,6 +15,9 @@ import (
 // before effects. Unknown/malformed meanings never become a candidate answer.
 func Render(owner string, fact Fact, req Requirement, control ControlSpec, now time.Time) Result {
 	fail := func(out Outcome, reason string) Result { return Result{Outcome: out, Reason: reason} }
+	if control.Validation != "" {
+		return fail(CaptureRequired, "the current form rejected this field")
+	}
 	if owner == "" || fact.Owner != owner || fact.ID == "" {
 		return fail(MissingFact, "owned fact unavailable")
 	}
@@ -64,8 +68,14 @@ func Render(owner string, fact Fact, req Requirement, control ControlSpec, now t
 			return fail(CaptureRequired, "current options unavailable")
 		}
 		seen := map[string]bool{}
+		labels := map[string]bool{}
 		answers := 0
 		for _, opt := range control.Options {
+			label := strings.ToLower(strings.Join(strings.Fields(opt.Label), " "))
+			if label == "" || labels[label] {
+				return fail(CaptureRequired, "ambiguous option label")
+			}
+			labels[label] = true
 			if opt.ID == "" || opt.Label == "" || seen[opt.ID] || opt.Meaning.Validate() != nil || (opt.Meaning.Kind == Unknown) != opt.Decline {
 				return fail(CaptureRequired, "current option meanings incomplete or ambiguous")
 			}
@@ -78,8 +88,26 @@ func Render(owner string, fact Fact, req Requirement, control ControlSpec, now t
 			return fail(CaptureRequired, "current options offer no answer")
 		}
 		if control.Kind == ChooseMany {
+			if value.Kind == Boolean && len(control.Options) == 1 && req.Kind == "fact" {
+				option := control.Options[0]
+				if !*value.Bool || !represents(option.Meaning, value) {
+					return fail(Incompatible, "a negative answer cannot check an affirmative box")
+				}
+				result.Selected = []string{option.ID}
+				return result
+			}
 			if value.Kind != Set {
 				return fail(Incompatible, "choose-many requires an explicit set")
+			}
+			seenItems := map[string]bool{}
+			for _, opt := range control.Options {
+				if opt.Decline {
+					continue
+				}
+				if opt.Meaning.Kind != Text || seenItems[opt.Meaning.String] || len(fact.OptionDomain) > 0 && !slices.Contains(fact.OptionDomain, opt.Meaning.String) {
+					return fail(Incompatible, "new or ambiguous choices require review")
+				}
+				seenItems[opt.Meaning.String] = true
 			}
 			for _, item := range value.Items {
 				matches := []string{}
@@ -132,7 +160,13 @@ func Render(owner string, fact Fact, req Requirement, control ControlSpec, now t
 		}
 		result.Text = text
 	case TextControl, TextareaControl, AutocompleteControl:
-		if value.Kind == Text || value.Kind == Date {
+		if req.Concept == "notice" && value.Kind == Number && unit == "" && value.Unit != "" {
+			suffix := value.Unit
+			if *value.Numeric == 1 {
+				suffix = strings.TrimSuffix(suffix, "s")
+			}
+			result.Text = strconv.FormatFloat(*value.Numeric, 'f', -1, 64) + " " + suffix
+		} else if value.Kind == Text || value.Kind == Date {
 			result.Text = value.String
 		} else if value.Kind == Number && value.Unit == unit {
 			result.Text = strconv.FormatFloat(*value.Numeric, 'f', -1, 64)

@@ -108,6 +108,9 @@ func priorExactConfirmation(p *domain.ResumeProfile, snap StepSnapshot, f SnapFi
 		if a.Scope.Employer != "" && !employers[strings.ToLower(a.Scope.Employer)] {
 			continue
 		}
+		if f.Type == SnapTypeCheckbox && len(f.Options) > 1 && manualDeclaration(f) && a.Meaning.Kind != "answer_only" {
+			continue
+		}
 		if a.Meaning.Kind == "answer_only" || len(a.Scope.ExactJobs) > 0 {
 			if !exactJobControl(a, snap, f) {
 				continue

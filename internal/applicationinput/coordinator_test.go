@@ -3,6 +3,7 @@ package applicationinput
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"path/filepath"
@@ -772,4 +773,48 @@ func TestSettingsPermissionUsesSameLinkedScope(t *testing.T) {
 	require.Len(t, saved, 1)
 	require.Equal(t, []string{"linked"}, saved[0].Scope.ExactJobs)
 	require.Empty(t, saved[0].Meaning.Statement)
+}
+
+func TestIndependentPermissionPreview(t *testing.T) {
+	f := newFixture(t)
+	ctx := t.Context()
+	for _, tc := range []struct{ subject, method, answer, employer string }{
+		{"a background check", "background_check", "Yes", "Acme"},
+		{"a reference check", "reference_check", "Yes", "Acme"},
+		{"biometric verification", "facial_biometrics", "No", "Acme"},
+		{"a government-issued ID check", "identity_document", "Yes", "Other"},
+	} {
+		item := f.review(t, "Do you consent to "+tc.subject+"?", tc.employer)
+		_, err := f.answers.Confirm(ctx, "candidate", item.ReviewID, domain.ApplicationAnswerConfirmation{Revision: 1, Answer: tc.answer, Reuse: &domain.AnswerMeaningConfirmation{Scope: "employer", Meaning: domain.AnswerMeaning{Kind: "verification_consent", Methods: []string{tc.method}, Statement: "Question: " + item.Question + "\nConfirmed answer: " + tc.answer, Decision: map[string]string{"Yes": "allow", "No": "decline"}[tc.answer]}}})
+		require.NoError(t, err)
+	}
+	item := f.review(t, "Which verification methods do you authorize?", "Acme")
+	item.Kind = domain.ApplicationInputPermission
+	item.Field.Type = "checkbox"
+	item.Field.Options = []string{"Reference check", "Background check", "Biometric verification", "Government-issued ID check"}
+	data, err := json.Marshal(item.Field)
+	require.NoError(t, err)
+	_, err = f.db.Exec("UPDATE application_answer_encounters SET field_schema_json=? WHERE review_id=?", string(data), item.ReviewID)
+	require.NoError(t, err)
+	_, err = f.coord.Await(ctx, WaitRequest{UserID: "candidate", Job: job("j1"), Items: []Item{item}})
+	require.NoError(t, err)
+	r := f.only(t, "candidate")
+	require.Equal(t, []string{"allow", "allow", "decline", ""}, r.PermissionDecisions)
+	body := AnswerRequest{Revision: r.Revision, Answer: "Reference check,Background check,Biometric verification", PermissionDecisions: r.PermissionDecisions}
+	_, err = f.coord.Answer(ctx, "candidate", r.ID, body)
+	require.ErrorIs(t, err, ErrConflict)
+	body.Answer = "Reference check,Background check"
+	body.Selections = item.Field.Options[:2]
+	body.PermissionDecisions = []string{"allow", "allow", "", ""}
+	_, err = f.coord.Answer(ctx, "candidate", r.ID, body)
+	require.ErrorIs(t, err, ErrConflict)
+	body.PermissionDecisions = r.PermissionDecisions
+	_, err = f.coord.Answer(ctx, "candidate", r.ID, body)
+	require.NoError(t, err)
+	for _, label := range []string{"No reference check", "Reference check and background check", "Background check"} {
+		r.Field.Options[0] = label
+		preview, err := permissionPreview(ctx, f.db, "candidate", r)
+		require.NoError(t, err)
+		require.Nil(t, preview)
+	}
 }

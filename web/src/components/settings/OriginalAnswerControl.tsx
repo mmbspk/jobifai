@@ -1,29 +1,8 @@
 import type { ApplicationAnswerField } from '../../api/settings'
+import { checkboxAnswers, checkboxValue } from '../../lib/checkboxSelections'
 import { useId } from 'react'
 
 const controlClass = 'w-full min-h-11 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-2)] px-3 py-2 text-base sm:text-sm text-[var(--color-text)] outline-none focus:border-[var(--color-accent)]'
-
-// Matches the existing runtime's CSV checkbox contract, including quoted commas.
-function checkboxAnswers(value: string, options: string[]): string[] {
-  if (options.includes(value)) return [value]
-  const selected: string[] = []
-  let item = '', quoted = false
-  for (let i = 0; i < value.length; i++) {
-    const ch = value[i]
-    if (ch === '"') {
-      if (quoted && value[i + 1] === '"') { item += '"'; i++ }
-      else quoted = !quoted
-    } else if (ch === ',' && !quoted) { selected.push(item.trim()); item = '' }
-    else item += ch
-  }
-  if (item.trim()) selected.push(item.trim())
-  return selected
-}
-
-function checkboxValue(labels: string[]): string {
-  if (labels.length === 1) return labels[0]
-  return labels.map(label => /[",\n]/.test(label) ? '"' + label.replaceAll('"', '""') + '"' : label).join(',')
-}
 
 export function OriginalAnswerControl({ field, value, onChange, label = 'Answer for future use' }: { field?: ApplicationAnswerField; value: string; onChange: (value: string) => void; label?: string }) {
   const groupId = useId()
