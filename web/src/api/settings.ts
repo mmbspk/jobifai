@@ -24,7 +24,7 @@ export type ResumeSettingsProfile = ResumeProfile & { profile_revision?: string 
 export type ResumeUploadResponse = ResumeProfile & { application_answer_prefill?: CVAnswerPrefill[]; profile_revision?: string; import_id?: string }
 
 export interface ApplicationAnswerSource {
-  source: 'cv' | 'profile' | 'preferences' | 'candidate' | 'confirmed'
+  source: 'cv' | 'linkedin' | 'profile' | 'preferences' | 'candidate' | 'confirmed'
   label?: string
   evidence?: string[]
 }
@@ -161,6 +161,7 @@ export const settingsApi = {
   resume: {
     get: () => apiGet<ResumeSettingsProfile>('/settings/resume'),
     set: (body: ResumeSettingsProfile & { import_id?: string }) => apiPost<void>('/settings/resume', body),
+    linkedIn: (url: string, text: string) => apiPost<ResumeUploadResponse>('/settings/resume/linkedin', { url, text }),
     upload: (file: File) => {
       const form = new FormData()
       form.set('resume_file', file)

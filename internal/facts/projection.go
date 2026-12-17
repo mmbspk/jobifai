@@ -17,7 +17,7 @@ import (
 	"github.com/user/jobifai/internal/domain"
 )
 
-const ProjectionVersion = 1
+const ProjectionVersion = 2
 
 type Link struct {
 	From     string `json:"from"`

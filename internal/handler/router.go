@@ -224,6 +224,7 @@ func NewRouter(svc *Services) *chi.Mux {
 			r.Delete("/form-mappings/{id}", settings.InvalidateFormMapping)
 			r.Post("/resume", settings.ResumeSet)
 			r.Post("/resume/upload", settings.ResumeUpload)
+			r.Post("/resume/linkedin", settings.LinkedInImport)
 			r.Get("/resume/download", settings.ResumeDownload)
 			r.Get("/general", settings.GeneralGet)
 			r.Post("/general", settings.GeneralSet)
