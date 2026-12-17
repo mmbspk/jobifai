@@ -17,7 +17,7 @@ import (
 
 var tailorSystemTempl = template.Must(template.New("tailor-sys").Parse(`You are an expert resume writer. Given a candidate's resume profile and a job description, rewrite the resume profile JSON to maximally highlight relevant experience, skills, and achievements for this specific role.
 {{if .MarketInstructions}}
-MARKET-SPECIFIC INSTRUCTIONS (these override default behaviour, follow exactly):
+MARKET-SPECIFIC INSTRUCTIONS (apply only when consistent with preserving original history fields, dates and entry order):
 {{.MarketInstructions}}
 {{end}}
 HUMAN WRITING RULES, apply to all text fields (summary, bullets):

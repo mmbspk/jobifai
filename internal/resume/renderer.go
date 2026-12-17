@@ -152,10 +152,12 @@ a.profile-link { color: inherit; text-decoration: underline; overflow-wrap: anyw
   {{if .P.ExperienceDetails}}<section id="work-experience"><h2>{{.L.Experience}}</h2>
   {{range .P.ExperienceDetails}}
   <div class="entry">
-    <div class="entry-title-line">{{.Position}}</div>
-    {{if .Company}}<p class="entry-meta-line">Employer: {{.Company}}</p>{{end}}
-    {{if .Location}}<p class="entry-meta-line">Location: {{.Location}}</p>{{end}}
-    {{if .EmploymentPeriod}}<p class="entry-meta-line">Dates: {{.EmploymentPeriod}}</p>{{end}}
+    <div class="entry-facts">
+      <div class="entry-title-line">{{.Position}}</div>
+      {{if .Company}}<p class="entry-meta-line">Employer: {{.Company}}</p>{{end}}
+      {{if .Location}}<p class="entry-meta-line">Location: {{.Location}}</p>{{end}}
+      {{if .EmploymentPeriod}}<p class="entry-meta-line">Dates: {{.EmploymentPeriod}}</p>{{end}}
+    </div>
     {{if .KeyResponsibilities}}<ul class="compact-list">{{range .KeyResponsibilities}}<li>{{.}}</li>{{end}}</ul>{{end}}
   </div>
   {{end}}</section>{{end}}
@@ -192,11 +194,13 @@ a.profile-link { color: inherit; text-decoration: underline; overflow-wrap: anyw
   {{if .P.EducationDetails}}<section id="education"><h2>{{.L.Education}}</h2>
   {{range .P.EducationDetails}}
   <div class="entry">
-    {{if .EducationLevel}}<div class="entry-title-line">{{.EducationLevel}}{{if .FieldOfStudy}} in {{.FieldOfStudy}}{{end}}</div>{{else if .FieldOfStudy}}<div class="entry-title-line">{{.FieldOfStudy}}</div>{{end}}
-    {{if .Institution}}<p class="entry-meta-line">Institution: {{.Institution}}</p>{{end}}
-    {{if .Location}}<p class="entry-meta-line">Location: {{.Location}}</p>{{end}}
-    {{if .StartDate}}<p class="entry-meta-line">Start date: {{.StartDate}}</p>{{end}}
-    {{if .YearOfCompletion}}<p class="entry-meta-line">Completion: {{.YearOfCompletion}}</p>{{end}}
+    <div class="entry-facts">
+      {{if .EducationLevel}}<div class="entry-title-line">{{.EducationLevel}}{{if .FieldOfStudy}} in {{.FieldOfStudy}}{{end}}</div>{{else if .FieldOfStudy}}<div class="entry-title-line">{{.FieldOfStudy}}</div>{{end}}
+      {{if .Institution}}<p class="entry-meta-line">Institution: {{.Institution}}</p>{{end}}
+      {{if .Location}}<p class="entry-meta-line">Location: {{.Location}}</p>{{end}}
+      {{if .StartDate}}<p class="entry-meta-line">Start date: {{.StartDate}}</p>{{end}}
+      {{if .YearOfCompletion}}<p class="entry-meta-line">Completion: {{.YearOfCompletion}}</p>{{end}}
+    </div>
     {{if .Thesis}}<p class="entry-desc"><em>Thesis: {{.Thesis}}</em></p>{{end}}
   </div>
   {{end}}</section>{{end}}
@@ -349,14 +353,15 @@ func (r *PDFRenderer) htmlToPDF(ctx context.Context, html string) (_ []byte, ret
 func DefaultPDFCSS() string { return defaultCSS }
 
 // Keep new resumes in document order regardless of the selected visual style.
-// Older renderer versions retain their original layout for saved-document reconstruction.
 const atsResumeCSS = `
 main { display: block; }
 .two-column { display: block; }
 .contact-info { display: block; }
 .contact-info p { display: block; margin: 0 0 0.1rem; }
 .contact-info p + p::before { content: none; }
-.entry-meta-line { margin-bottom: 0.1rem; font-style: normal; }
+section h2 { break-after: avoid-page; }
+.entry-facts { break-inside: avoid-page; }
+.entry-meta-line { margin: 0 0 0.1rem; font-style: normal; }
 #summary p { text-align: left; hyphens: none; }
 `
 

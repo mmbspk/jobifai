@@ -18,6 +18,10 @@ func TestLoadMarket_PromptFilesUnitedStates(t *testing.T) {
 	assert.Equal(t, "en-US", m.Locale)
 	assert.Contains(t, m.ResumePrompt, "United States job market")
 	assert.Contains(t, m.ResumePrompt, "ATS & EXTRACTION")
+	for _, prompt := range []string{m.ResumePrompt, m.TailoredPrompt} {
+		assert.Contains(t, prompt, "Copy employment_period, start_date and year_of_completion exactly as supplied")
+		assert.NotContains(t, prompt, "en dash between dates")
+	}
 	assert.NotContains(t, m.CoverLetterPrompt, "JSON string fields")
 
 	mDE, err := resume.LoadMarket(filepath.Join(root, "market_germany.yaml"))
