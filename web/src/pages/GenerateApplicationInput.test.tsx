@@ -1,8 +1,11 @@
-import { render, screen, waitFor } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter } from 'react-router-dom'
 import { beforeEach, expect, it, vi } from 'vitest'
 import { AIApplyPanel } from '../components/automation/AIApplyPanel'
+import { ApplicationInputPanel } from '../components/applicationInput/ApplicationInputPanel'
+import { applicationInputStore } from '../state/applicationInputStore'
 import { botApi } from '../api/bot'
 import { applicationInputApi } from '../api/applicationInput'
 import type { ApplicationInputRequest } from '../types'
@@ -28,30 +31,48 @@ beforeEach(() => {
   vi.clearAllMocks()
   localStorage.clear()
   sessionStorage.clear()
+  applicationInputStore.reset()
   vi.mocked(applicationInputApi.summary).mockResolvedValue({ waiting: 1, deferred: 0, intake_paused: false })
   vi.mocked(applicationInputApi.requests).mockResolvedValue({ items: [request] })
 })
 
 function renderApply() {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  render(<QueryClientProvider client={qc}><MemoryRouter initialEntries={['/generate?tab=apply&url=' + encodeURIComponent(url)]}><AIApplyPanel /></MemoryRouter></QueryClientProvider>)
+  localStorage.setItem('jobifai:ai-apply:test-user', JSON.stringify({ url }))
+  render(<QueryClientProvider client={qc}><MemoryRouter initialEntries={['/?tab=apply']}>
+    <AIApplyPanel /><ApplicationInputPanel />
+  </MemoryRouter></QueryClientProvider>)
 }
 
-it('shows the waiting question inline instead of Application failed', async () => {
-  vi.mocked(botApi.currentApplyTask).mockResolvedValue({ task: { id: 't1', url, market: '', force: false, state: 'failed', error: 'needs input', input_request_id: 'req-1', started_at: '' } })
+it('opens deferred permission questions in the shared side panel instead of Application failed', async () => {
+  const user = userEvent.setup()
+  vi.mocked(applicationInputApi.summary).mockResolvedValue({ waiting: 0, deferred: 1, intake_paused: false })
+  vi.mocked(applicationInputApi.requests).mockResolvedValue({ items: [{ ...request, state: 'deferred', live: false }] })
+  vi.mocked(botApi.currentApplyTask).mockResolvedValue({ task: {
+    id: 't1', url, market: '', force: false, state: 'succeeded', input_request_id: 'req-1', started_at: '',
+    response: { status: 'input_deferred', input_request_id: 'req-1' },
+  } })
   renderApply()
-  expect(await screen.findByText('Do you consent to a background check?')).toBeInTheDocument()
-  expect(screen.getByText('Permission needed')).toBeInTheDocument()
+  expect(await screen.findByRole('button', { name: 'AI Apply Action needed' })).toBeVisible()
+  expect(screen.queryByText(request.question)).not.toBeInTheDocument()
   expect(screen.queryByText('Application failed')).not.toBeInTheDocument()
-  // The only open question is already inline, so the banner does not repeat it.
-  expect(screen.queryByRole('button', { name: 'View questions' })).not.toBeInTheDocument()
+  await user.click(await screen.findByRole('button', { name: 'View questions' }))
+  const dialog = await screen.findByRole('dialog', { name: 'Questions for your applications' })
+  expect(await within(dialog).findByText(request.question)).toBeVisible()
+  expect(within(dialog).getByText('Permission needed')).toBeVisible()
 })
 
-it('replaces the running spinner with the question while the application waits', async () => {
+it('replaces the running spinner with an answer-needed message and opens the shared side panel', async () => {
+  const user = userEvent.setup()
   vi.mocked(botApi.currentApplyTask).mockResolvedValue({ task: { id: 't1', url, market: '', force: false, state: 'running', input_request_id: 'req-1', started_at: '' } })
   renderApply()
-  expect(await screen.findByRole('button', { name: 'Answer and continue' })).toBeInTheDocument()
+  expect(await screen.findByText('AI Apply needs your answer')).toBeVisible()
   expect(screen.queryByText('AI Apply is running')).not.toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: 'Answer and continue' })).not.toBeInTheDocument()
+  await user.click(await screen.findByRole('button', { name: 'View questions' }))
+  const dialog = await screen.findByRole('dialog', { name: 'Questions for your applications' })
+  expect(await within(dialog).findByText(request.question)).toBeVisible()
+  expect(within(dialog).getByRole('button', { name: 'Answer and continue' })).toBeVisible()
 })
 
 it('shows the banner on AI Apply when other applications need answers', async () => {
