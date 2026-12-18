@@ -229,17 +229,33 @@ func resolveLinkedInJob(page *rod.Page, expectedID string, click bool, jobs ...l
 	return result, fmt.Errorf("%w: native control kept rerendering before click", errLinkedInIdentity)
 }
 
+type nativeControlHitTestError struct {
+	reason     string
+	controlTag string
+	hitTag     string
+	hitRole    string
+}
+
+func (e *nativeControlHitTestError) Error() string {
+	if e.reason == "unrelated_overlay" {
+		return fmt.Sprintf("native control hit test: %s (control=%s, blocker=%s, blocker_role=%s)", e.reason, e.controlTag, e.hitTag, e.hitRole)
+	}
+	return "native control hit test: " + e.reason
+}
+
 // CDP can report an owned CSS ::after decoration as a different node. DOM hit
 // testing resolves its originating element, while still rejecting unrelated
 // overlays. The probe neither waits for animation frames nor reads form values.
 func linkedInNativeClickPoint(ctx context.Context, button *rod.Element) (*proto.Point, error) {
 	for attempt := 0; ; attempt++ {
 		point, err := probeLinkedInNativeClickPoint(ctx, button)
-		if err == nil || attempt == 4 || !strings.Contains(err.Error(), "control_hidden") {
+		var hitErr *nativeControlHitTestError
+		settling := errors.As(err, &hitErr) && (hitErr.reason == "control_hidden" || hitErr.reason == "unrelated_overlay")
+		if err == nil || attempt == 4 || !settling {
 			return point, err
 		}
-		// A modal can fade in or re-render after selection. Wait only for
-		// this already-owned control to become visible; no input is sent.
+		// Wait for this exact control to receive input after a fade or brief
+		// overlay. Never dismiss the blocker or send input while covered.
 		select {
 		case <-ctx.Done():
 			return nil, ctx.Err()
@@ -267,7 +283,7 @@ func probeLinkedInControlClickPoint(ctx context.Context, button *rod.Element, de
   const x=(left+right)/2,y=(top+bottom)/2;let hit=document.elementFromPoint(x,y);
   for(let i=0;hit&&hit.shadowRoot&&i<10;i++){const next=hit.shadowRoot.elementFromPoint(x,y);if(!next||next===hit)break;hit=next;}
   for(let n=hit;n;n=n.parentElement||(n.getRootNode&&n.getRootNode().host))if(n===this)return {verified:true,x,y};
-  return {verified:false,reason:'unrelated_overlay'};
+  return {verified:false,reason:'unrelated_overlay',control_tag:this.tagName,hit_tag:hit?hit.tagName:'',hit_role:hit?(hit.getAttribute('role')||''):''};
  }`, descriptionDisclosure)
 	if err != nil {
 		return nil, err
@@ -277,7 +293,13 @@ func probeLinkedInControlClickPoint(ctx context.Context, button *rod.Element, de
 		if state != nil {
 			reason = state.Value.Get("reason").String()
 		}
-		return nil, fmt.Errorf("native control hit test: %s", reason)
+		hitErr := &nativeControlHitTestError{reason: reason}
+		if state != nil {
+			hitErr.controlTag = state.Value.Get("control_tag").String()
+			hitErr.hitTag = state.Value.Get("hit_tag").String()
+			hitErr.hitRole = state.Value.Get("hit_role").String()
+		}
+		return nil, hitErr
 	}
 	return &proto.Point{X: state.Value.Get("x").Num(), Y: state.Value.Get("y").Num()}, nil
 }

@@ -12,6 +12,42 @@ function wrap(row: ApplicationAnswerReview) { return <MemoryRouter><QueryClientP
 beforeEach(() => vi.clearAllMocks())
 
 describe('Review labels', () => {
+  it('shows the literal answer and allows revocation without widening its scope', () => {
+    render(wrap({ ...item, lifecycle: 'resolved', confirmation: {
+      id: 'literal', revision: 1, status: 'active', original: { question: item.question, answer: 'No, I do not consent' },
+      meaning: { kind: 'answer_only', statement: '' }, scope: { level: 'question', exact_jobs: ['job'] },
+    } }))
+    expect(screen.getByText('No, I do not consent')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Revoke decision' })).toBeEnabled()
+    expect(screen.queryByRole('button', { name: 'Edit confirmed information' })).not.toBeInTheDocument()
+  })
+
+  it('offers explicit future reuse in Settings for a supported permission', async () => {
+    const user = userEvent.setup()
+    const question = 'Do you consent to a background check?'
+    render(wrap({ ...item, question, category: 'permission', verification_method: 'background_check', field: { version: 1, type: 'radio', options: ['Yes', 'No'] } }))
+    await user.click(screen.getByRole('button', { name: 'Answer question' }))
+    await user.click(screen.getByRole('radio', { name: 'Yes' }))
+    const scope = screen.getByRole('combobox', { name: /Where to use/ })
+    expect(scope).toHaveValue('question')
+    await user.selectOptions(scope, 'equivalent')
+    expect(screen.getByText(/Applies only in Australia/)).toBeVisible()
+    await user.click(screen.getByRole('button', { name: 'Save decision' }))
+    await waitFor(() => expect(settingsApi.applicationAnswers.confirm).toHaveBeenCalledWith(item.id, expect.objectContaining({
+      answer: 'Yes', reuse: { scope: 'equivalent', meaning: { policy_version: 1, kind: 'verification_consent', decision: 'allow', methods: ['background_check'], statement: 'Question: ' + question + '\nConfirmed answer: Yes' } },
+    })))
+  })
+
+  it('answers a permission without promoting it to a reusable fact', async () => {
+    const user = userEvent.setup()
+    render(wrap({ ...item, category: 'permission' }))
+    await user.click(screen.getByRole('button', { name: 'Answer question' }))
+    expect(screen.queryByLabelText('Information type')).not.toBeInTheDocument()
+    await user.selectOptions(screen.getByRole('combobox'), 'No, I do not consent')
+    await user.click(screen.getByRole('button', { name: 'Save decision' }))
+    await waitFor(() => expect(settingsApi.applicationAnswers.confirm).toHaveBeenCalledWith(item.id, { answer: 'No, I do not consent', revision: 4, profile_revision: 'profile' }))
+  })
+
   it('names a permission, a conflict and missing information differently', () => {
     const { unmount } = render(wrap({ ...item, category: 'permission' }))
     expect(screen.getByText('Permission needed')).toBeInTheDocument()

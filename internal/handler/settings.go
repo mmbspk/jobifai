@@ -135,7 +135,7 @@ func (h *SettingsHandlers) ResumeUpload(w http.ResponseWriter, r *http.Request) 
 	if ext == ".yaml" || ext == ".yml" {
 		var p domain.ResumeProfile
 		if yamlErr := yaml.Unmarshal(raw, &p); yamlErr == nil && p.PersonalInformation.Name != "" {
-			h.writeProfileUpload(w, r, userID, &p, nil)
+			h.writeProfileUpload(w, r, userID, &p, nil, "cv")
 			return
 		}
 	}
@@ -153,6 +153,11 @@ func (h *SettingsHandlers) ResumeUpload(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
+	h.extractProfile(w, r, userID, extractor, text, memberImport{})
+}
+
+func (h *SettingsHandlers) extractProfile(w http.ResponseWriter, r *http.Request, userID string, extractor ResumeExtractor, text string, member memberImport) {
+	var err error
 	var profile *domain.ResumeProfile
 	var prefill []domain.CVAnswerPrefill
 	if evidenceExtractor, ok := extractor.(ResumeEvidenceExtractor); ok {
@@ -164,14 +169,24 @@ func (h *SettingsHandlers) ResumeUpload(w http.ResponseWriter, r *http.Request) 
 		unprocessable(w, "LLM extraction failed: "+err.Error())
 		return
 	}
-	h.writeProfileUpload(w, r, userID, profile, prefill)
+	source := "cv"
+	if member.Link != "" {
+		source = "linkedin"
+		member.apply(profile)
+		for i := range prefill {
+			if prefill[i].Source == "cv_evidence" {
+				prefill[i].Source = "linkedin_evidence"
+			}
+		}
+	}
+	h.writeProfileUpload(w, r, userID, profile, prefill, source)
 }
 
-func (h *SettingsHandlers) writeProfileUpload(w http.ResponseWriter, r *http.Request, userID string, profile *domain.ResumeProfile, prefill []domain.CVAnswerPrefill) {
+func (h *SettingsHandlers) writeProfileUpload(w http.ResponseWriter, r *http.Request, userID string, profile *domain.ResumeProfile, prefill []domain.CVAnswerPrefill, source string) {
 	var importID string
 	if h.svc.ApplicationAnswers != nil {
 		var err error
-		if importID, err = h.svc.ApplicationAnswers.CaptureImport(r.Context(), userID, profile, prefill); err != nil {
+		if importID, err = h.svc.ApplicationAnswers.CaptureImport(r.Context(), userID, profile, prefill, source); err != nil {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"message": "could not retain extracted answer evidence"})
 			return
 		}

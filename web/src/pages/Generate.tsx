@@ -1,15 +1,13 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState, useRef, useEffect, useLayoutEffect } from 'react'
-import { Link, useSearchParams } from 'react-router-dom'
+import { Navigate, Link, useSearchParams } from 'react-router-dom'
 import { FileText, Download, Loader2, Upload, X, AlertTriangle, ChevronDown, ArrowRight, Plus, Trash2, Copy, Check } from 'lucide-react'
 import { cn, downloadBlob } from '../lib'
 import { useAuth } from '../contexts/AuthContext'
 import { settingsApi } from '../api/settings'
 import { useGeneralSettings } from '../hooks/useGeneralSettings'
-import { botApi } from '../api/bot'
 import { resumeApi } from '../api/resume'
 import { ApiError } from '../api/client'
-import type { ApplyURLResponse } from '../api/bot'
 import type { ResumeMarket } from '../types'
 import { ScorePill } from '../components/ScorePill'
 import { PageHeader } from '../components/shell/PageHeader'
@@ -24,18 +22,15 @@ import { roleGenerationStore, useRoleGenerationState, type RoleDocumentKind } fr
 import { RoleAttachmentStatus, RoleGenerationContext } from '../components/generation/RoleGenerationContext'
 import { DocumentCreation } from '../components/documents/DocumentCreation'
 import { isGenerateTab, lastGenerateTab, rememberGenerateTab } from '../state/generateNavigation'
-import { ApplicationInputBanner } from '../components/applicationInput/ApplicationInputBanner'
-import { ApplicationInputInline } from '../components/applicationInput/ApplicationInputInline'
-import { useApplicationInputSummary } from '../hooks/useApplicationInput'
 
-type Tab = GenTab | 'apply'
+type Tab = GenTab
 
 const TABS: { key: Tab; label: string; desc: string }[] = [
   { key: 'evaluate',  label: 'Job Fit',      desc: 'Score how well a job matches your profile' },
   { key: 'resume',    label: 'Resume',        desc: '' },
   { key: 'cover',     label: 'Cover Letter',  desc: 'AI-written cover letter' },
   { key: 'questions', label: 'Questions',     desc: 'Answer application or interview questions for a job' },
-  { key: 'apply',     label: 'AI Apply',      desc: 'Apply directly from a job URL using Easy Apply / Quick Apply' },
+  { key: 'salary',    label: 'Suggested Salary', desc: 'Research posted salary and comparable market ranges' },
 ]
 
 const TAB_ACTIVE = 'bg-[var(--color-accent-soft)] text-[var(--color-accent)] border border-[var(--color-accent)]/30'
@@ -78,6 +73,7 @@ export function Generate() {
   useEffect(() => {
     if (!documentCreation && isGenerateTab(requestedTab)) rememberGenerateTab(user?.id, requestedTab)
   }, [documentCreation, requestedTab, user?.id])
+  if (requestedTab === 'apply') return <Navigate to={'/?' + params.toString()} replace />
   if (documentCreation) return <DocumentCreation flowId={params.get('flow') || ''} kind={params.get('tab') === 'cover' ? 'cover_letter' : 'resume'} />
   return <GenerateTools />
 }
@@ -89,7 +85,6 @@ function GenerateTools() {
   const flowId = searchParams.get('flow')
   const roleKind: RoleDocumentKind | null = searchParams.get('tab') === 'resume' ? 'resume' : searchParams.get('tab') === 'cover' ? 'cover_letter' : null
   const roleRequested = !!(roleId && flowId && roleKind)
-  const applyStorageKey = 'jobifai:ai-apply:' + user?.id
   const [tab, setTab] = useState<Tab>(() => {
     const urlTab = searchParams.get('tab') as Tab | null
     if (urlTab && TABS.some(t => t.key === urlTab)) return urlTab
@@ -102,7 +97,7 @@ function GenerateTools() {
   const f = roleRequested ? roleReady ? roleState.form : EMPTY_ROLE_FORM : state.form
   const formStore = roleRequested ? roleGenerationStore : generationStore
   const [roleEntryError, setRoleEntryError] = useState<string | null>(null)
-  const genTab: GenTab | null = tab === 'apply' ? null : tab
+  const genTab: GenTab | null = tab
   const loading = roleRequested ? roleReady && roleState.loading : genTab ? !!state.inFlight[genTab] : false
   let pdfUrl: string | null = null
   if (tab === 'resume') pdfUrl = state.outputs.resume?.pdfUrl ?? null
@@ -111,6 +106,7 @@ function GenerateTools() {
   const scoreResult = tab === 'evaluate' ? state.outputs.evaluate?.scoreResult ?? null : null
   const halalResult = tab === 'evaluate' ? state.outputs.evaluate?.halalResult ?? null : null
   const questionAnswers = tab === 'questions' ? state.outputs.questions?.answers ?? null : null
+  const salarySuggestion = tab === 'salary' ? state.outputs.salary ?? null : null
   const error = roleRequested ? roleEntryError ?? (roleReady ? roleState.error ?? null : null) : genTab ? state.errors[genTab] ?? null : null
   const urlAlert = genTab ? !!state.urlAlerts[genTab] : false
 
@@ -135,17 +131,13 @@ function GenerateTools() {
     return () => { observer?.disconnect(); window.removeEventListener('resize', grow) }
   }, [roleRequested, f.promptHint, optionsOpen, roleReady])
 
-  // AI Apply tab state — persisted to localStorage so it survives tab switches and refreshes
   const qc = useQueryClient()
   const resumePdf = state.outputs.resume?.pdfUrl
   const coverPdf = state.outputs.cover?.pdfUrl
   useEffect(() => {
     if (resumePdf || coverPdf) void qc.invalidateQueries({ queryKey: ['documents'] })
   }, [qc, resumePdf, coverPdf])
-  const [applyStarting, setApplyStarting] = useState(false)
-  const [applyRoleId, setApplyRoleId] = useState('')
-  const restoredApplyRoleTask = useRef('')
-  const { data: applyPreferences, isError: rolesUnavailable } = useQuery({ queryKey: ['settings-preferences'], queryFn: settingsApi.preferences.get, enabled: tab === 'apply' || roleRequested })
+  const { data: applyPreferences, isError: rolesUnavailable } = useQuery({ queryKey: ['settings-preferences'], queryFn: settingsApi.preferences.get, enabled: roleRequested })
   useEffect(() => {
     if (!roleRequested) { roleGenerationStore.leave(); setRoleEntryError(null); return }
     if (!user || !roleId || !flowId || !roleKind) return
@@ -165,76 +157,10 @@ function GenerateTools() {
       void qc.invalidateQueries({ queryKey: ['quota-status'] })
     }
   }, [qc, roleReady, roleState.attachment, roleState.versionId])
-  const [applyError, setApplyError] = useState<string | null>(null)
-  const [savedApplyDraft] = useState(() => {
-    try { return JSON.parse(localStorage.getItem(applyStorageKey) ?? 'null') as { url?: string; response?: ApplyURLResponse; dismissedTaskId?: string; draftEdited?: boolean } | null } catch { return null }
-  })
-  const applyDraftEdited = useRef((savedApplyDraft?.draftEdited !== false && typeof savedApplyDraft?.url === 'string') || !!searchParams.get('url'))
-  const dismissedApplyTask = useRef(savedApplyDraft?.dismissedTaskId ?? '')
-  const freshApplyLink = useRef(!!searchParams.get('url'))
-  const [applyUrl, setApplyUrl] = useState<string>(() => {
-    if (searchParams.get('url')) return searchParams.get('url')!
-    return typeof savedApplyDraft?.url === 'string' ? savedApplyDraft.url : ''
-  })
-  const [applyResponse, setApplyResponse] = useState<ApplyURLResponse | null>(() => {
-    return savedApplyDraft?.response ?? null
-  })
-  const applyTaskKey = ['ai-apply-task', user?.id]
-  const { data: applyTaskData, isPending: applyTaskPending, isError: applyTaskUnavailable, refetch: refreshApplyTask } = useQuery({
-    queryKey: applyTaskKey,
-    queryFn: botApi.currentApplyTask,
-    enabled: !!user,
-    refetchInterval: query => query.state.data?.task?.state === 'running' ? 2000 : false,
-    refetchOnWindowFocus: true,
-  })
-  const applyTask = applyTaskData?.task
-  const applyLoading = applyStarting || applyTask?.state === 'running'
-  const pendingApplyRequest = useRef<{ id: string; fingerprint: string } | null>(null)
   useEffect(() => {
     const urlTab = searchParams.get('tab') as Tab | null
     if (urlTab && TABS.some(t => t.key === urlTab)) setTab(urlTab)
-    const incomingUrl = searchParams.get('url')
-    if (incomingUrl) {
-      applyDraftEdited.current = true
-      freshApplyLink.current = true
-      setApplyUrl(incomingUrl)
-      setApplyResponse(null)
-      setApplyError(null)
-      const next = new URLSearchParams(searchParams)
-      next.delete('url')
-      setSearchParams(next, { replace: true })
-    }
   }, [searchParams, setSearchParams])
-  useEffect(() => {
-    if (!applyTask) return
-    if (restoredApplyRoleTask.current !== applyTask.id) {
-      restoredApplyRoleTask.current = applyTask.id
-      setApplyRoleId(applyTask.target_role_id ?? '')
-    }
-    if (freshApplyLink.current && applyTask.state !== 'running') {
-      dismissedApplyTask.current = applyTask.id
-      freshApplyLink.current = false
-    }
-    if (applyTask.state === 'running' && !applyDraftEdited.current && !searchParams.get('url')) {
-      applyDraftEdited.current = true
-      setApplyUrl(applyTask.url)
-    }
-    if (dismissedApplyTask.current !== applyTask.id && applyTask.url === applyUrl.trim()) {
-      setApplyResponse(applyTask.response ?? null)
-      setApplyError(applyTask.error ?? null)
-    }
-  }, [applyTask, applyUrl, searchParams])
-  useEffect(() => {
-    if (applyTask?.state && applyTask.state !== 'running') {
-      void qc.invalidateQueries({ queryKey: ['jobs-applied'] })
-      void qc.invalidateQueries({ queryKey: ['jobs-cannot-apply'] })
-      void qc.invalidateQueries({ queryKey: ['documents'] })
-    }
-  }, [applyTask?.id, applyTask?.state, qc])
-  useEffect(() => {
-    // An explicit empty draft must survive navigation, just like a populated one.
-    try { localStorage.setItem(applyStorageKey, JSON.stringify({ response: applyResponse, url: applyUrl, draftEdited: applyDraftEdited.current, dismissedTaskId: dismissedApplyTask.current })) } catch { /* Live work remains available from the server. */ }
-  }, [applyResponse, applyUrl, applyStorageKey])
 
   const { data: markets = [] } = useQuery({ queryKey: ['markets'], queryFn: settingsApi.markets.list })
   const { data: generalSettings } = useGeneralSettings()
@@ -258,69 +184,20 @@ function GenerateTools() {
     setSearchParams({ tab: next })
   }
 
-  function cancelApply() {
-    if (applyTask?.state === 'running' && !applyStarting) {
-      void botApi.cancelApplyTask(applyTask.id).then(() => refreshApplyTask()).catch((e: unknown) => {
-        setApplyError(e instanceof Error ? e.message : 'Cancellation failed')
-      })
-    }
-  }
-
-  async function runApply(force = false) {
-    if (applyLoading) return
-    setApplyStarting(true)
-    freshApplyLink.current = false
-    setApplyError(null)
-    if (!force) setApplyResponse(null)
-    const fingerprint = JSON.stringify([applyUrl, f.market, force, applyRoleId])
-    const id = pendingApplyRequest.current?.fingerprint === fingerprint ? pendingApplyRequest.current.id : crypto.randomUUID()
-    pendingApplyRequest.current = { id, fingerprint }
-    try {
-      const task = await botApi.startApplyTask(id, applyUrl, f.market, force, applyRoleId)
-      pendingApplyRequest.current = null
-      qc.setQueryData(applyTaskKey, { task })
-      void refreshApplyTask()
-    } catch (e: unknown) {
-      setApplyError(e instanceof Error ? e.message : 'Apply failed')
-      void refreshApplyTask()
-    } finally {
-      setApplyStarting(false)
-    }
-  }
-
-  async function applyJob() {
-    await runApply(false)
-  }
-
-  async function applyAnyway() {
-    await runApply(true)
-  }
-
-  async function skipJob() {
-    if (!applyResponse?.job_id) return
-    try { await botApi.reviewReject(applyResponse.job_id) } catch { /* ignore */ }
-    setApplyResponse(null)
-  }
-
   function generate(skipUrlFetch = false) {
-    if (tab === 'apply') return
     if (roleRequested) { if (roleReady) void roleGenerationStore.generate(); return }
     void generationStore.startGenerate(tab, skipUrlFetch, !!generalSettings?.halal_job_filter)
   }
 
-  const needsUrl = tab === 'evaluate' || tab === 'questions'
+  const needsUrl = tab === 'evaluate' || tab === 'questions' || tab === 'salary'
   const hasJobInput = f.jobUrl.trim().startsWith('http') || f.jobDesc.trim().length > 20
   const hasQuestions = f.questions.some(q => q.value.trim().length > 0)
   const canGenerate =
     !aiDisabled &&
     !loading &&
-    tab !== 'apply' &&
     (!needsUrl || hasJobInput) &&
     (tab !== 'questions' || hasQuestions)
     && (!roleRequested || (roleReady && roleState.attachment !== 'attaching' && !roleEntryError && hasSavedProfile && !profilePending && !profileUnavailable))
-  const applyInputRequestId = applyResponse?.input_request_id || (applyTask && applyTask.url === applyUrl.trim() ? applyTask.input_request_id || applyTask.response?.input_request_id : undefined) || undefined
-  const { total: inputTotal } = useApplicationInputSummary()
-  const canStartApply = !aiDisabled && !applyLoading && !applyTaskPending && !applyTaskUnavailable && applyUrl.trim().startsWith('http')
   const filename = tab === 'cover' ? 'cover-letter.pdf' : 'resume.pdf'
 
   let tabDesc: string
@@ -334,8 +211,6 @@ function GenerateTools() {
     tabDesc = hasJobInput
       ? 'AI-written cover letter tailored to a job posting'
       : 'Write a cover letter from your saved profile. Add a job posting to tailor it'
-  } else if (tab === 'apply') {
-    tabDesc = 'Paste a LinkedIn or Seek job URL. AI will score it, check for Easy / Quick Apply, and submit on your behalf'
   } else {
     tabDesc = TABS.find(t => t.key === tab)?.desc ?? ''
   }
@@ -403,7 +278,7 @@ function GenerateTools() {
     </div>
   )
 
-  const GENERATE_LABEL: Record<Tab, string> = { evaluate: 'Evaluate', questions: 'Answer Questions', resume: hasJobInput ? 'Generate' : 'Generate Base', cover: hasJobInput ? 'Generate' : 'Generate Base', apply: 'AI Apply' }
+  const GENERATE_LABEL: Record<Tab, string> = { evaluate: 'Evaluate', questions: 'Answer Questions', salary: 'Suggest Salary', resume: hasJobInput ? 'Generate' : 'Generate Base', cover: hasJobInput ? 'Generate' : 'Generate Base' }
   const generateLabel = roleRequested ? roleKind === 'resume' ? 'Generate resume' : 'Generate cover letter' : GENERATE_LABEL[tab]
 
   const inFlightHere = genTab ? state.inFlight[genTab] : undefined
@@ -414,7 +289,7 @@ function GenerateTools() {
     <div className="workspace-page generate-page">
       <PageHeader
         title="Generate"
-        description="Evaluate fit, tailor documents, answer questions, or apply from a job URL."
+        description="Evaluate fit, tailor documents, answer questions, and explore salary ranges."
         actions={<CopyProfileLinks linkedin={profile?.personal_information?.linkedin} github={profile?.personal_information?.github} />}
       />
 
@@ -426,10 +301,10 @@ function GenerateTools() {
       <div className="overflow-x-auto -mx-1 px-1 pb-1">
         <div className="workspace-segmented generation-tabs" role="group" aria-label="Generate tools">
           {TABS.map(t => (
-            <button key={t.key} type="button" aria-pressed={tab === t.key} onClick={() => changeTab(t.key)} title={t.key === 'apply' && applyLoading ? 'AI Apply is running' : undefined}
+            <button key={t.key} type="button" aria-pressed={tab === t.key} onClick={() => changeTab(t.key)}
               className={cn('inline-flex items-center gap-1.5 py-2 px-3 rounded-[var(--radius-md)] text-sm font-medium transition-all whitespace-nowrap min-h-[44px] sm:min-h-0',
                 tab === t.key ? TAB_ACTIVE : TAB_IDLE)}
-            >{t.label}{t.key === 'apply' && applyLoading && <Loader2 size={13} aria-hidden className="animate-spin" />}</button>
+            >{t.label}</button>
           ))}
         </div>
       </div>
@@ -441,9 +316,10 @@ function GenerateTools() {
       </div>}
 
       <div className="text-sm text-[var(--color-text-muted)]">{tabDesc}</div>
+      {tab === 'salary' && <p className="text-xs text-[var(--color-text-dim)]">Estimates use the supplied job details and LLM knowledge; live web searches are not performed.</p>}
 
       {/* Target Market, not relevant for Job Fit evaluation */}
-      {markets.length > 0 && (tab === 'resume' || tab === 'cover' || tab === 'apply') && (
+      {markets.length > 0 && (tab === 'resume' || tab === 'cover') && (
         <div>
           <p className="text-xs text-[var(--color-text-dim)] mb-2">Target Market</p>
           <div className="flex flex-wrap gap-2">
@@ -557,13 +433,13 @@ function GenerateTools() {
                 <AlertTriangle size={16} className="text-amber-400 mt-0.5 shrink-0" />
                 <div className="space-y-1">
                   <p className="text-sm font-medium text-amber-300">Could not access the job posting</p>
-                  <p className="text-xs text-amber-400/80">The page may require login or be temporarily unavailable (e.g. LinkedIn, Indeed). Paste the job description below, or generate using your saved profile only.</p>
+                  <p className="text-xs text-amber-400/80">{tab === 'salary' ? 'The page may require login or be temporarily unavailable. Paste the job description below to continue.' : 'The page may require login or be temporarily unavailable (e.g. LinkedIn, Indeed). Paste the job description below, or generate using your saved profile only.'}</p>
                 </div>
               </div>
-              <button onClick={() => generate(true)}
+              {tab !== 'salary' && <button onClick={() => generate(true)}
                 className="px-3 py-1.5 rounded-lg text-xs border border-amber-500/40 text-amber-300 hover:bg-amber-500/10 transition-colors">
                 Generate without job details
-              </button>
+              </button>}
             </div>
           )}
 
@@ -577,7 +453,18 @@ function GenerateTools() {
               className={cn(inputClassName, 'resize-none', urlAlert && 'border-amber-500/50 focus:border-amber-400')} />
           </div>
 
-          {/* Questions input — only shown for the questions tab */}
+            {tab === 'salary' && (
+              <>
+                <label className="block text-xs text-[var(--color-text-dim)]">
+                  Additional context (optional)
+                  <textarea value={f.promptHint} onChange={e => formStore.setForm({ promptHint: e.target.value })} maxLength={8000} rows={3}
+                    placeholder="Seniority, employment type, or other relevant details"
+                    className={cn(inputClassName, 'mt-2 resize-y')} />
+                </label>
+              </>
+            )}
+
+            {/* Questions input — only shown for the questions tab */}
           {tab === 'questions' && (
             <div className="space-y-2">
               <p className="text-xs text-[var(--color-text-dim)]">Questions</p>
@@ -615,154 +502,7 @@ function GenerateTools() {
         </>
       )}
 
-      {/* AI Apply tab */}
-      {tab === 'apply' && (
-        <>
-          <ApplicationInputBanner hidden={!!applyInputRequestId && inputTotal <= 1} />
-          <label className="block text-sm text-[var(--color-text-muted)]">Target Role
-            <select value={applyTask?.state === 'running' ? applyTask.target_role_id ?? '' : applyRoleId} disabled={applyLoading} onChange={e => setApplyRoleId(e.target.value)} className={cn(inputClassName, 'mt-2')}>
-              <option value="">Use existing defaults</option>
-              {applyPreferences?.target_roles?.map(role => <option key={role.id} value={role.id}>{role.title}</option>)}
-            </select>
-          </label>
-
-          <div>
-            <p className="text-xs text-[var(--color-text-dim)] mb-2">
-              Job Posting URL <span className="text-red-400">*</span>
-            </p>
-            <input value={applyUrl} onChange={e => {
-              applyDraftEdited.current = true
-              dismissedApplyTask.current = applyTask?.id ?? ''
-              setApplyUrl(e.target.value)
-              setApplyResponse(null)
-              setApplyError(null)
-              pendingApplyRequest.current = null
-            }} disabled={applyLoading}
-              placeholder="https://linkedin.com/jobs/view/… or https://seek.com.au/job/…"
-              className={inputClassName.replace('py-2', 'py-2.5')}
-            />
-          </div>
-
-          <div className="flex gap-2">
-            <Button
-              variant="primary"
-              size="lg"
-              fullWidth
-              disabled={!canStartApply || applyLoading}
-              loading={applyLoading}
-              leftIcon={!applyLoading ? <ArrowRight size={15} /> : undefined}
-              onClick={() => applyJob()}
-            >
-              AI Apply
-            </Button>
-            {applyLoading && (
-              <Button type="button" variant="secondary" size="lg" disabled={applyStarting || applyTask?.state !== 'running'} onClick={cancelApply} className="shrink-0">
-                Cancel
-              </Button>
-            )}
-          </div>
-
-          {applyInputRequestId && <ApplicationInputInline requestId={applyInputRequestId} />}
-
-          {applyLoading && !applyInputRequestId && (
-            <div className={LOADING_PANEL}>
-              <Loader2 size={24} className="mx-auto text-[var(--color-accent)] animate-spin" />
-              <div className="text-sm text-[var(--color-text)]">AI Apply is running</div>
-              {applyTask && <p className="text-xs break-all text-[var(--color-text-muted)]">{applyTask.url}</p>}
-              <p className="text-xs text-[var(--color-text-dim)]">
-                You can leave this page or refresh. Return here to see the result. Cancel requests a stop.
-              </p>
-            </div>
-          )}
-
-          {applyTaskUnavailable && (
-            <div role="alert" className="text-sm text-[var(--color-warn)]">
-              Could not restore AI Apply status. Check it before starting another application.
-              <button type="button" onClick={() => void refreshApplyTask()} className="ml-2 underline">Refresh status</button>
-            </div>
-          )}
-
-          {applyError && !applyLoading && !applyInputRequestId && (
-            <div className="relative rounded-xl border border-red-500/30 bg-red-500/5 p-5">
-              <button onClick={() => setApplyError(null)}
-                className="absolute top-3 right-3 text-[var(--color-text-dim)] hover:text-[var(--color-text-muted)] transition-colors">
-                <X size={14} />
-              </button>
-              <p className="text-sm font-medium text-red-400">Application failed</p>
-              <p className="text-sm text-[var(--color-text-muted)] mt-1">{applyError}</p>
-            </div>
-          )}
-
-          {applyResponse?.status === 'already_applied' && !applyLoading && (
-            <div className="relative rounded-xl border border-sky-500/30 bg-sky-500/5 p-5">
-              <button onClick={() => setApplyResponse(null)}
-                className="absolute top-3 right-3 text-[var(--color-text-dim)] hover:text-[var(--color-text-muted)] transition-colors">
-                <X size={14} />
-              </button>
-              <p className="text-sm font-medium text-sky-400">Already applied</p>
-              <p className="text-sm text-[var(--color-text-muted)] mt-1">
-                You've already applied to <strong>{applyResponse.role}</strong> at <strong>{applyResponse.company}</strong>.
-              </p>
-            </div>
-          )}
-
-          {applyResponse?.status === 'not_easy_apply' && !applyLoading && (
-            <div className="relative rounded-xl border border-slate-500/30 bg-slate-500/5 p-5">
-              <button onClick={() => setApplyResponse(null)}
-                className="absolute top-3 right-3 text-[var(--color-text-dim)] hover:text-[var(--color-text-muted)] transition-colors">
-                <X size={14} />
-              </button>
-              <p className="text-sm font-medium text-[var(--color-text-muted)]">No Easy Apply</p>
-              <p className="text-sm text-[var(--color-text-dim)] mt-1">
-                {applyResponse.role && applyResponse.company
-                  ? <><strong>{applyResponse.role}</strong> at <strong>{applyResponse.company}</strong>. </>
-                  : null}
-                {applyResponse.message ?? 'This job does not support Easy Apply / Quick Apply. It has been added to your Top Matches for manual application.'}
-              </p>
-            </div>
-          )}
-
-          {applyResponse?.status === 'score_warning' && !applyLoading && (
-            <div className="rounded-xl border border-amber-500/40 bg-amber-500/8 p-5 space-y-4">
-              <div className="flex items-start justify-between gap-3">
-                <div className="space-y-1">
-                  <p className="text-sm font-medium text-amber-300">Score below your threshold</p>
-                  <p className="text-xs text-amber-400/80">
-                    <strong>{applyResponse.role}</strong> at <strong>{applyResponse.company}</strong>
-                  </p>
-                </div>
-                <ScorePill score={applyResponse.score!} />
-              </div>
-              {applyResponse.reasoning && (
-                <p className="text-sm text-[var(--color-text-muted)] leading-relaxed">{applyResponse.reasoning}</p>
-              )}
-              <div className="flex gap-3">
-                <Button variant="primary" fullWidth disabled={applyLoading || aiDisabled} loading={applyLoading} onClick={applyAnyway}>
-                  Apply anyway
-                </Button>
-                <Button variant="secondary" fullWidth disabled={applyLoading} onClick={skipJob}>
-                  Skip
-                </Button>
-              </div>
-            </div>
-          )}
-
-          {applyResponse?.status === 'applied' && !applyLoading && (
-            <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/5 p-5 space-y-3">
-              <p className="text-sm font-medium text-emerald-400">Applied ✓</p>
-              <p className="text-sm text-[var(--color-text-muted)]">
-                Successfully applied to <strong>{applyResponse.role}</strong> at <strong>{applyResponse.company}</strong>.
-              </p>
-              <a href="/jobs/applied" className="flex items-center gap-1.5 text-sm text-[var(--color-accent)] hover:underline transition-colors">
-                View Applied Jobs <ArrowRight size={14} />
-              </a>
-            </div>
-          )}
-        </>
-      )}
-
       {/* Generate / Evaluate button */}
-      {tab !== 'apply' && (
         <div className="flex gap-2">
           <Button
             variant="primary"
@@ -781,7 +521,6 @@ function GenerateTools() {
             </Button>
           )}
         </div>
-      )}
       {roleRequested && <p className="text-xs text-[var(--color-text-dim)]">{roleEstimate?.credits_estimate != null ? 'Estimated ' + roleEstimate.credits_estimate.toLocaleString() + ' credits for AI generation and PDF rendering; actual AI use varies with your instructions.' : 'Generation uses AI credits and PDF rendering credits.'} {quotaData?.unlimited ? 'Your account has unlimited credits.' : quotaData ? quotaData.remaining_credits.toLocaleString() + ' credits available.' : 'Check your credit balance in Plan settings.'}</p>}
 
       {/* Loading */}
@@ -802,7 +541,7 @@ function GenerateTools() {
       )}
 
       {/* Generic error */}
-      {error && tab !== 'apply' && (
+      {error && (
         <div role="alert" className="rounded-xl border border-red-500/30 bg-red-500/5 px-4 py-3 text-sm text-red-400">
           {error}
         </div>
@@ -860,6 +599,21 @@ function GenerateTools() {
             </div>
           ))}
         </div>
+      )}
+
+      {salarySuggestion && !loading && (
+        <section className="rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] p-6 space-y-4" aria-label="Suggested salary">
+          <div className="flex flex-wrap items-baseline justify-between gap-2">
+            <h2 className="text-lg font-semibold text-[var(--color-text)]">Suggested salary range</h2>
+            <span className="text-xs text-[var(--color-text-dim)]">Confidence: {salarySuggestion.confidence || 'not provided'}</span>
+          </div>
+          <p className="text-2xl font-semibold text-[var(--color-text)]">
+            {salarySuggestion.range || 'Not enough information'}
+            {(salarySuggestion.currency || salarySuggestion.pay_period) && <span className="ml-2 text-sm font-normal text-[var(--color-text-dim)]">{[salarySuggestion.currency, salarySuggestion.pay_period && `per ${salarySuggestion.pay_period}`].filter(Boolean).join(' ')}</span>}
+          </p>
+          <p className="text-sm text-[var(--color-text-muted)] leading-relaxed whitespace-pre-wrap">{salarySuggestion.reasoning}</p>
+          <p className="text-xs text-[var(--color-text-dim)]">This is an LLM estimate, not a live-verified listing. Confirm current figures with the employer and local sources.</p>
+        </section>
       )}
 
       {/* PDF result */}

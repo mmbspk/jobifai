@@ -3,23 +3,27 @@ package domain
 // AnswerMeaning is an explicit candidate statement, separate from the physical
 // answer. Verification preferences name each method the candidate approves.
 type AnswerMeaning struct {
-	Statement  string   `json:"statement"`
-	Kind       string   `json:"kind"`               // fact|verification_consent
-	Decision   string   `json:"decision,omitempty"` // allow|decline
-	Methods    []string `json:"methods,omitempty"`
-	Conditions string   `json:"conditions,omitempty"`
-	ValidUntil string   `json:"valid_until,omitempty"`
+	PolicyVersion int      `json:"policy_version,omitempty"`
+	Statement     string   `json:"statement"`
+	Kind          string   `json:"kind"`               // fact|verification_consent|answer_only (server only)
+	Decision      string   `json:"decision,omitempty"` // allow|decline
+	Methods       []string `json:"methods,omitempty"`
+	Conditions    string   `json:"conditions,omitempty"`
+	ValidUntil    string   `json:"valid_until,omitempty"`
 }
 
 type AnswerReuseScope struct {
-	Level    string `json:"level"` // question|employer|equivalent
-	Country  string `json:"country,omitempty"`
-	Employer string `json:"employer,omitempty"`
-	JobID    string `json:"job_id,omitempty"`
-	Platform string `json:"platform,omitempty"`
+	ExactJobs []string `json:"exact_jobs,omitempty"`
+	Level     string   `json:"level"` // question|employer|equivalent
+	Country   string   `json:"country,omitempty"`
+	Employer  string   `json:"employer,omitempty"`
+	JobID     string   `json:"job_id,omitempty"`
+	Platform  string   `json:"platform,omitempty"`
 }
 
 type ConfirmedAnswerOriginal struct {
+	ReviewRevision int64                   `json:"review_revision,omitempty"`
+	JobTitle       string                  `json:"job_title,omitempty"`
 	Question       string                  `json:"question"`
 	Answer         string                  `json:"answer"`
 	Field          *ApplicationAnswerField `json:"field,omitempty"`

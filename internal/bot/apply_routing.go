@@ -3,6 +3,7 @@ package bot
 import (
 	"fmt"
 	"net/url"
+	"regexp"
 	"strings"
 	"time"
 
@@ -57,6 +58,8 @@ func verifyJobIdentity(page *rod.Page, expectedJobPath string) error {
 	return nil
 }
 
+var linkedInJobSegment = regexp.MustCompile(`^(?:[^/]+-)?([0-9]+)$`)
+
 // linkedInJobPath returns the canonical path segment that identifies the job
 // within a LinkedIn URL (e.g. "/jobs/view/123456789"). Returns "" for non-job
 // URLs or URLs that cannot be parsed. Used to detect same-job vs different-job
@@ -76,7 +79,11 @@ func linkedInJobPath(raw string) string {
 	if len(parts) < 4 || parts[3] == "" {
 		return ""
 	}
-	return "/" + parts[1] + "/" + parts[2] + "/" + parts[3] // "/jobs/view/<id>"
+	match := linkedInJobSegment.FindStringSubmatch(parts[3])
+	if match == nil {
+		return ""
+	}
+	return "/jobs/view/" + match[1]
 }
 
 // skipReasonIsApplyFailure reports whether a skip reason came from an Easy/Quick Apply attempt.

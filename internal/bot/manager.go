@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -42,11 +43,12 @@ type SecretsReader interface {
 }
 
 type botEntry struct {
-	bot     *Bot
-	cancel  context.CancelFunc
-	status  domain.BotStatus
-	runID   string // reserved run ID, set before Register to block concurrent starts
-	runRefs int    // number of operations currently holding the run registration
+	bot      *Bot
+	cancel   context.CancelFunc
+	status   domain.BotStatus
+	runID    string // shared log stream
+	applyRef bool   // one reference belongs to AI Apply
+	runRefs  int    // number of operations currently holding the run registration
 }
 
 // Manager is the long-lived bot controller exposed to HTTP handlers.
@@ -69,10 +71,11 @@ type Manager struct {
 	seekBrowsers       map[string]*rod.Browser // persistent Seek browser per user
 	linkedInBrowsers   map[string]*rod.Browser // persistent LinkedIn browser per user
 	browserMu          sync.Mutex              // protects seekBrowsers + linkedInBrowsers
-	applyMu            sync.Mutex              // protects applyInProgress
-	applyInProgress    map[string]bool         // userID → AI Apply call in flight
-	quotaSessions      SessionQuota            // optional grace sessions for subscribers
-	llmQuota           quota.LLMGuard          // optional cost enforcement on bot LLM calls
+	applications       applicationReservations
+	applyMu            sync.Mutex      // protects applyInProgress
+	applyInProgress    map[string]bool // userID → AI Apply call in flight
+	quotaSessions      SessionQuota    // optional grace sessions for subscribers
+	llmQuota           quota.LLMGuard  // optional cost enforcement on bot LLM calls
 	llmPolicy          *llmpolicy.Store
 	llmCatalog         *pricing.Catalog
 	documents          *documents.Service
@@ -234,13 +237,18 @@ func (m *Manager) entry(userID string) *botEntry {
 // If no run is active and no sink is configured, returns (proposedID, noop, nil).
 // The returned cleanup func is always safe to defer.
 func (m *Manager) acquireRun(ctx context.Context, userID, proposedID string) (runID string, cleanup func(), err error) {
+	return m.acquireStream(ctx, userID, proposedID, false)
+}
+
+func (m *Manager) acquireStream(ctx context.Context, userID, proposedID string, apply bool) (string, func(), error) {
 	m.mu.Lock()
 	e := m.entry(userID)
 	if e.runID != "" {
 		e.runRefs++
+		e.applyRef = e.applyRef || apply
 		inherited := e.runID
 		m.mu.Unlock()
-		return inherited, func() { m.releaseRun(userID, inherited) }, nil
+		return inherited, func() { m.releaseRun(userID, inherited, apply) }, nil
 	}
 	if m.runLogSink == nil {
 		m.mu.Unlock()
@@ -261,19 +269,23 @@ func (m *Manager) acquireRun(ctx context.Context, userID, proposedID string) (ru
 		m.mu.Unlock()
 		return "", func() {}, regErr
 	}
+	e.applyRef = apply
 	m.mu.Unlock()
-	return proposedID, func() { m.releaseRun(userID, proposedID) }, nil
+	return proposedID, func() { m.releaseRun(userID, proposedID, apply) }, nil
 }
 
 // releaseRun decrements the reference count for userID's active run.
 // When the count reaches zero, it clears the run slot and calls Unregister.
 // Safe to call even if runID no longer matches the active run (no-op in that case).
-func (m *Manager) releaseRun(userID, runID string) {
+func (m *Manager) releaseRun(userID, runID string, apply bool) {
 	m.mu.Lock()
 	e := m.entry(userID)
 	if e.runID != runID {
 		m.mu.Unlock()
 		return
+	}
+	if apply {
+		e.applyRef = false
 	}
 	e.runRefs--
 	unregister := e.runRefs <= 0
@@ -296,7 +308,10 @@ func (m *Manager) Start(ctx context.Context, userID string, platform domain.Plat
 	defer m.mu.Unlock()
 
 	e := m.entry(userID)
-	if e.status.State == domain.BotStateRunning || e.runID != "" {
+	// Only an AI Apply stream may be joined. A stopping bot retains its
+	// reference until its goroutine exits, even after Stop changes status.
+	joinApply := e.applyRef && e.runRefs == 1
+	if e.status.State == domain.BotStateRunning || (e.runID != "" && !joinApply) {
 		return errors.New("bot is already running")
 	}
 
@@ -306,22 +321,28 @@ func (m *Manager) Start(ctx context.Context, userID string, platform domain.Plat
 	}
 	runID := cfg.AutomationRunID
 
-	// Reserve the run slot under the manager lock before any external operations.
-	e.runID = runID
-	e.runRefs = 1
-	e.status.AutomationRunID = runID
+	if joinApply {
+		runID = e.runID
+		cfg.AutomationRunID = runID
+		e.runRefs++
+	} else {
+		// Reserve the run slot under the manager lock before any external operations.
+		e.runID = runID
+		e.runRefs = 1
+		e.status.AutomationRunID = runID
 
-	// Register the log sink while the lock prevents concurrent starts.
-	if m.runLogSink != nil {
-		if regErr := m.runLogSink.Register(ctx, userID, runID); regErr != nil {
-			// Registration failed — release the reservation and clear status.
-			e.runID = ""
-			e.runRefs = 0
-			e.status.AutomationRunID = ""
-			return fmt.Errorf("register run log sink: %w", regErr)
+		// Register the log sink while the lock prevents concurrent starts.
+		if m.runLogSink != nil {
+			if regErr := m.runLogSink.Register(ctx, userID, runID); regErr != nil {
+				// Registration failed — release the reservation and clear status.
+				e.runID = ""
+				e.runRefs = 0
+				e.status.AutomationRunID = ""
+				return fmt.Errorf("register run log sink: %w", regErr)
+			}
 		}
 	}
-
+	cfg.applications = &m.applications
 	// Build a run-scoped logger with user_id, automation_run_id, and per-line log_id.
 	runLogger := log.Logger.
 		With().Str("user_id", userID).Str("automation_run_id", runID).Logger().
@@ -375,7 +396,7 @@ func (m *Manager) Start(ctx context.Context, userID string, platform domain.Plat
 			Str("platform", string(platform)).
 			Str("outcome", string(e.bot.State())).
 			Msg("run ended")
-		m.releaseRun(userID, capturedRunID)
+		m.releaseRun(userID, capturedRunID, false)
 	}()
 
 	return nil
@@ -485,6 +506,13 @@ func (m *Manager) runSubmit(ctx context.Context, userID string, req SubmitReques
 		finishAttempt(m.db, ac, OutcomeFailed, "setup", "bot_setup_failed", err.Error())
 		return err
 	}
+	release, err := b.reserveApplication(domain.Platform(req.Platform), req.Link, req.JobID)
+	if err != nil {
+		log.Warn().Err(err).Str("job_id", req.JobID).Msg("approve: application reservation denied")
+		finishAttempt(m.db, ac, OutcomeBlocked, "intake", "application_busy", err.Error())
+		return err
+	}
+	defer release()
 
 	// Wire the run log sink. acquireRun atomically reserves or inherits the active run
 	// registration, preventing a concurrent Start from wiping this operation's logs.
@@ -848,6 +876,15 @@ func (m *Manager) checkLiveBrowser(store map[string]*rod.Browser, userID string,
 	return br
 }
 
+// Cached application browsers outlive search runs. Never launch them with
+// the search browser's profile (a Chrome singleton lock retry can kill it).
+func applicationProfile(userID, platform, configured string) string {
+	if configured != "" {
+		return filepath.Clean(configured) + "-applications-" + userID + "-" + platform
+	}
+	return browser.ProfileDir(userID, platform+"-applications", "")
+}
+
 // getSeekBrowser returns the persistent Seek browser for userID, creating it if needed.
 // The browser is kept alive across consecutive SubmitNow calls so auth0 session state
 // (including post-PKCE cookies) is preserved naturally — no token rotation issues.
@@ -866,13 +903,13 @@ func (m *Manager) getSeekBrowser(userID string, gs domain.GeneralSettings, conte
 	}
 	log.Info().Str("user_id", userID).Msg("seek: persistent browser was dead or missing, recreating")
 
-	cookies, err := m.sessions.Load(userID, "seek")
+	session, err := m.sessions.LoadState(userID, "seek")
 	if err != nil {
-		return nil, errors.New("no saved Seek session, log in via Settings → Secrets first")
+		return nil, fmt.Errorf("load saved Seek session; reconnect via Settings → Connect: %w", err)
 	}
 
-	dir := browser.ProfileDir(userID, "seek", gs.Browser.ChromeProfilePath)
-	if readOnlyBrowserRequest(ctx) && browser.ProfileInUse(dir) {
+	dir := applicationProfile(userID, "seek", gs.Browser.ChromeProfilePath)
+	if readOnlyBrowserRequest(ctx) && (browser.ProfileInUse(dir) || browser.ProfileInUse(browser.ProfileDir(userID, "seek", gs.Browser.ChromeProfilePath))) {
 		return nil, errors.New("jobsite browser profile is already active; retry the read after current work finishes")
 	}
 	browser.PrepareChromeProfileDir(dir)
@@ -903,8 +940,16 @@ func (m *Manager) getSeekBrowser(userID string, gs domain.GeneralSettings, conte
 		_ = br.Close()
 		return nil, errors.New("open warm-up page: " + pageErr.Error())
 	}
-	if len(cookies) > 0 {
-		_ = warmPage.SetCookies(browser.ToCookieParams(cookies))
+	if len(session.Cookies) > 0 {
+		if err := warmPage.SetCookies(browser.ToCookieParams(session.Cookies)); err != nil {
+			_ = br.Close()
+			return nil, fmt.Errorf("restore Seek cookies: %w", err)
+		}
+	}
+	removeStorage, storageErr := browser.RestoreSessionStorage(warmPage, "seek", session)
+	if storageErr != nil {
+		_ = br.Close()
+		return nil, fmt.Errorf("restore Seek authentication storage: %w", storageErr)
 	}
 	if navErr := warmPage.Navigate("https://au.seek.com/jobs"); navErr != nil {
 		_ = br.Close()
@@ -912,6 +957,10 @@ func (m *Manager) getSeekBrowser(userID string, gs domain.GeneralSettings, conte
 	}
 	_ = warmPage.Timeout(30 * time.Second).WaitLoad()
 	_ = warmPage.Timeout(5 * time.Second).WaitStable(2 * time.Second)
+	if err := removeStorage(); err != nil {
+		_ = br.Close()
+		return nil, fmt.Errorf("finish Seek authentication storage restore: %w", err)
+	}
 	if err := browser.RecoverSeekBrowserUpgrade(warmPage, "https://au.seek.com/jobs"); err != nil {
 		_ = br.Close()
 		return nil, err
@@ -920,10 +969,13 @@ func (m *Manager) getSeekBrowser(userID string, gs domain.GeneralSettings, conte
 	// Recover with stored credentials when warm-up lands logged out.
 	if state, _ := browser.PageLoginState(warmPage, "seek"); state == browser.LoginStateNo {
 		tmpBot, _, setupErr := m.setupBot(userID, domain.PlatformSeek, "")
-		if setupErr == nil && tmpBot.cfg.SeekEmail != "" {
-			if recoverErr := tmpBot.seekEnsureLoggedIn(warmPage); recoverErr != nil {
-				log.Warn().Err(recoverErr).Str("user_id", userID).Msg("seek: warm-up auto-login failed")
-			}
+		if setupErr != nil {
+			_ = br.Close()
+			return nil, setupErr
+		}
+		if recoverErr := tmpBot.seekEnsureLoggedIn(warmPage); recoverErr != nil {
+			_ = br.Close()
+			return nil, fmt.Errorf("Seek session could not be restored. Reconnect Seek in Settings → Connect and save the session again: %w", recoverErr)
 		}
 	}
 
@@ -991,6 +1043,18 @@ func (m *Manager) saveBrowserCookies(page *rod.Page, userID, platform string) {
 		log.Warn().Err(marshalErr).Str("platform", platform).Msg("warm-up cookie marshal failed")
 		return
 	}
+	if platform == "seek" {
+		values, err := browser.CaptureLocalStorage(page, platform)
+		if err != nil {
+			log.Warn().Err(err).Msg("Seek authentication storage refresh failed")
+			return
+		}
+		raw, err = json.Marshal(browser.SessionState{Cookies: fresh, LocalStorage: values})
+		if err != nil {
+			log.Warn().Err(err).Msg("Seek session marshal failed")
+			return
+		}
+	}
 	if saveErr := m.sessions.Save(userID, platform, "session", raw); saveErr != nil {
 		log.Warn().Err(saveErr).Str("platform", platform).Msg("warm-up cookie save failed")
 		return
@@ -1022,8 +1086,8 @@ func (m *Manager) getLinkedInBrowser(userID string, gs domain.GeneralSettings, c
 		return nil, errors.New("no saved LinkedIn session — log in via Settings → Secrets first")
 	}
 
-	dir := browser.ProfileDir(userID, "linkedin", gs.Browser.ChromeProfilePath)
-	if readOnlyBrowserRequest(ctx) && browser.ProfileInUse(dir) {
+	dir := applicationProfile(userID, "linkedin", gs.Browser.ChromeProfilePath)
+	if readOnlyBrowserRequest(ctx) && (browser.ProfileInUse(dir) || browser.ProfileInUse(browser.ProfileDir(userID, "linkedin", gs.Browser.ChromeProfilePath))) {
 		return nil, errors.New("jobsite browser profile is already active; retry the read after current work finishes")
 	}
 	browser.PrepareChromeProfileDir(dir)
@@ -1371,11 +1435,12 @@ func (m *Manager) setupBot(userID string, platform domain.Platform, market strin
 			}
 			return &latest
 		},
-		MarketDir:  m.marketDir,
-		LLMTracker: tracker,
-		Sessions:   m.sessions,
-		Documents:  m.documents,
-		Logger:     &runLogger,
+		MarketDir:    m.marketDir,
+		LLMTracker:   tracker,
+		Sessions:     m.sessions,
+		Documents:    m.documents,
+		Logger:       &runLogger,
+		applications: &m.applications,
 	}
 
 	m.configureApplyEngine(&cfg, formAnswerC)
@@ -1413,7 +1478,7 @@ func (m *Manager) setupBot(userID string, platform domain.Platform, market strin
 // and either applies immediately (background goroutine) or routes to the appropriate queue.
 func (m *Manager) ApplyFromURL(ctx context.Context, userID, jobURL, market string, force bool) (ApplyFromURLResult, error) {
 	// Detect platform first so an unrecognised URL never writes an attempt row.
-	platform, err := detectPlatformFromURL(jobURL)
+	platform, err := detectAIApplyPlatformFromURL(jobURL)
 	if err != nil {
 		return ApplyFromURLResult{}, err
 	}
@@ -1483,59 +1548,62 @@ func (m *Manager) ApplyFromURL(ctx context.Context, userID, jobURL, market strin
 		return ApplyFromURLResult{}, err
 	}
 	b.cfg.InputSource = domain.ApplicationInputSourceAIApply
+	b.cfg.EnableExternalATS = false
 
-	// Wire the run log sink. acquireRun atomically reserves or inherits the active run
-	// registration, preventing a concurrent Start from wiping this operation's logs.
-	// If a search run is active, this operation inherits its run ID so direct-apply logs
-	// appear in the active stream without wiping the search run's history.
-	// The returned cleanup must always be deferred.
-	{
-		acquiredRunID, cleanupRun, acquireErr := m.acquireRun(ctx, userID, b.cfg.AutomationRunID)
-		if acquireErr != nil {
-			finishAttempt(m.db, ac, OutcomeFailed, "setup", "sink_register_failed", acquireErr.Error())
-			return ApplyFromURLResult{}, fmt.Errorf("applyFromURL: register run log sink: %w", acquireErr)
-		}
-		defer cleanupRun()
-		if acquiredRunID != b.cfg.AutomationRunID {
-			b.cfg.AutomationRunID = acquiredRunID
-			b.log = log.Logger.With().
-				Str("user_id", userID).Str("automation_run_id", acquiredRunID).Logger().
-				Hook(logIDHook{})
-		}
-		ac.AutomationRunID = acquiredRunID
+	runID, releaseStream, err := m.acquireStream(ctx, userID, b.cfg.AutomationRunID, true)
+	if err != nil {
+		finishAttempt(m.db, ac, OutcomeFailed, "setup", "sink_register_failed", err.Error())
+		return ApplyFromURLResult{}, fmt.Errorf("applyFromURL: register run log sink: %w", err)
 	}
-
+	defer releaseStream()
+	ac.AutomationRunID, b.cfg.AutomationRunID = runID, runID
+	b.log = log.Logger.With().Str("user_id", userID).Str("automation_run_id", runID).
+		Str("workflow", "ai_apply").Str("apply_task_id", domain.ApplyTaskID(ctx)).Logger().Hook(logIDHook{})
+	b.cfg.Logger = &b.log
+	b.log.Info().Str("event", "ai_apply_start").Msg("AI Apply: starting")
+	release, err := b.reserveApplication(platform, jobURL, "")
+	if err != nil {
+		b.log.Warn().Msg(err.Error())
+		finishAttempt(m.db, ac, OutcomeBlocked, "intake", "application_busy", err.Error())
+		return ApplyFromURLResult{}, err
+	}
+	defer release()
+	b.log.Info().Msg("AI Apply: opening job")
 	// Open browser and navigate — use persistent browsers for LinkedIn and Seek
 	// (same tab-per-job pattern) so no warm-up window is left open.
-	var br *rod.Browser
+
 	var jobPage *rod.Page
-	ownsBr := false
+
 	if platform == domain.PlatformSeek && gs.Browser.RemoteDebugPort == 0 {
-		seekBr, brErr := m.getSeekBrowser(userID, gs)
+		seekBr, brErr := m.getSeekBrowser(userID, gs, ctx)
 		if brErr != nil {
 			finishAttempt(m.db, ac, classifyApplyOutcome(brErr), "browser", "seek_browser_error", brErr.Error())
 			return ApplyFromURLResult{}, fmt.Errorf("seek browser: %w", brErr)
 		}
-		p, pageErr := seekBr.Page(proto.TargetCreateTarget{URL: jobURL})
+		p, pageErr := seekBr.Context(ctx).Page(proto.TargetCreateTarget{URL: jobURL})
 		if pageErr != nil {
-			m.InvalidateSeekBrowser(userID)
+			if ctx.Err() == nil {
+				m.InvalidateSeekBrowser(userID)
+			}
 			finishAttempt(m.db, ac, classifyApplyOutcome(pageErr), "open_page", "browser_error", pageErr.Error())
 			return ApplyFromURLResult{}, fmt.Errorf("open seek tab: %w", pageErr)
 		}
-		br, jobPage = seekBr, p
+		jobPage = p
 	} else if platform == domain.PlatformLinkedIn && gs.Browser.RemoteDebugPort == 0 {
-		liBr, brErr := m.getLinkedInBrowser(userID, gs)
+		liBr, brErr := m.getLinkedInBrowser(userID, gs, ctx)
 		if brErr != nil {
 			finishAttempt(m.db, ac, classifyApplyOutcome(brErr), "browser", "linkedin_browser_error", brErr.Error())
 			return ApplyFromURLResult{}, fmt.Errorf("linkedin browser: %w", brErr)
 		}
-		p, pageErr := liBr.Page(proto.TargetCreateTarget{URL: jobURL})
+		p, pageErr := liBr.Context(ctx).Page(proto.TargetCreateTarget{URL: jobURL})
 		if pageErr != nil {
-			m.InvalidateLinkedInBrowser(userID)
+			if ctx.Err() == nil {
+				m.InvalidateLinkedInBrowser(userID)
+			}
 			finishAttempt(m.db, ac, classifyApplyOutcome(pageErr), "open_page", "browser_error", pageErr.Error())
 			return ApplyFromURLResult{}, fmt.Errorf("open linkedin tab: %w", pageErr)
 		}
-		br, jobPage = liBr, p
+		jobPage = p
 	} else {
 		// Remote debug port: connect to existing Chrome, open a new tab directly.
 		newBr, warmPage, launchErr := b.launchBrowser(ctx)
@@ -1543,15 +1611,21 @@ func (m *Manager) ApplyFromURL(ctx context.Context, userID, jobURL, market strin
 			finishAttempt(m.db, ac, classifyApplyOutcome(launchErr), "browser", "launch_failed", launchErr.Error())
 			return ApplyFromURLResult{}, fmt.Errorf("launch browser: %w", launchErr)
 		}
-		newPage, pageErr := newBr.Page(proto.TargetCreateTarget{URL: jobURL})
+		if newBr != b.remoteBrowser {
+			defer func() { _ = newBr.Close() }()
+		}
+		newPage, pageErr := newBr.Context(ctx).Page(proto.TargetCreateTarget{URL: jobURL})
 		_ = warmPage.Close()
 		if pageErr != nil {
 			finishAttempt(m.db, ac, classifyApplyOutcome(pageErr), "open_page", "browser_error", pageErr.Error())
 			return ApplyFromURLResult{}, fmt.Errorf("open job tab: %w", pageErr)
 		}
-		br, jobPage = newBr, newPage
+		jobPage = newPage
 	}
 
+	// Only this tab belongs to the task. Cleanup must survive cancellation.
+	defer func() { _ = jobPage.Context(context.WithoutCancel(ctx)).Timeout(3 * time.Second).Close() }()
+	jobPage = jobPage.Context(ctx)
 	// Wait for the page to render. Cap both to avoid hanging on dynamic SPAs:
 	// WaitLoad waits for the window.onload event; WaitStable waits for DOM to stop
 	// changing — LinkedIn's SPA updates indefinitely, so we must bound it.
@@ -1560,7 +1634,7 @@ func (m *Manager) ApplyFromURL(ctx context.Context, userID, jobURL, market strin
 
 	// Log where we actually landed — helps diagnose session/redirect issues.
 	if cu, cuErr := jobPage.Eval(`() => window.location.href`); cuErr == nil {
-		log.Debug().Str("url", redactURL(cu.Value.String())).Str("platform", string(platform)).Msg("ai apply: page loaded")
+		b.log.Debug().Str("url", redactURL(cu.Value.String())).Str("platform", string(platform)).Msg("ai apply: page loaded")
 	}
 
 	// Validate we actually landed on a job page. LinkedIn may redirect when the
@@ -1568,10 +1642,6 @@ func (m *Manager) ApplyFromURL(ctx context.Context, userID, jobURL, market strin
 	if platform == domain.PlatformSeek {
 		if browserErr := browser.RecoverSeekBrowserUpgrade(jobPage.Context(ctx), jobURL); browserErr != nil {
 			finishAttempt(m.db, ac, OutcomeBlocked, "browser", "seek_browser_unsupported", browserErr.Error())
-			_ = jobPage.Close()
-			if ownsBr {
-				_ = br.Close()
-			}
 			return ApplyFromURLResult{}, browserErr
 		}
 	}
@@ -1580,24 +1650,12 @@ func (m *Manager) ApplyFromURL(ctx context.Context, userID, jobURL, market strin
 			cu := cu.Value.String()
 			switch {
 			case strings.Contains(cu, "/feed") || strings.Contains(cu, "/authwall"):
-				_ = jobPage.Close()
-				if ownsBr {
-					_ = br.Close()
-				}
 				finishAttempt(m.db, ac, OutcomeBlocked, "auth_redirect", "session_expired", cu)
 				return ApplyFromURLResult{}, fmt.Errorf("LinkedIn redirected to %s — your session may be expired, please log in via Settings → Secrets and try again", cu)
 			case strings.Contains(cu, "/login") || strings.Contains(cu, "/uas/login") || strings.Contains(cu, "/checkpoint"):
-				_ = jobPage.Close()
-				if ownsBr {
-					_ = br.Close()
-				}
 				finishAttempt(m.db, ac, OutcomeBlocked, "auth_redirect", "login_required", cu)
 				return ApplyFromURLResult{}, fmt.Errorf("LinkedIn requires login — please save a fresh LinkedIn session in Settings → Secrets")
 			case !strings.Contains(cu, "/jobs/"):
-				_ = jobPage.Close()
-				if ownsBr {
-					_ = br.Close()
-				}
 				finishAttempt(m.db, ac, OutcomeFailed, "navigate", "unexpected_page", cu)
 				return ApplyFromURLResult{}, fmt.Errorf("unexpected LinkedIn page (%s) — paste a direct job URL (linkedin.com/jobs/view/…)", cu)
 			}
@@ -1619,10 +1677,6 @@ func (m *Manager) ApplyFromURL(ctx context.Context, userID, jobURL, market strin
 				outcome = classifyApplyOutcome(resolveErr)
 			}
 			finishAttempt(m.db, ac, outcome, "classification", "linkedin_listing_unverified", resolveErr.Error())
-			_ = jobPage.Close()
-			if ownsBr {
-				_ = br.Close()
-			}
 			return ApplyFromURLResult{JobID: job.ID}, resolveErr
 		}
 	}
@@ -1644,17 +1698,6 @@ func (m *Manager) ApplyFromURL(ctx context.Context, userID, jobURL, market strin
 		jobID = seekJobIDFromURL(jobURL)
 	}
 
-	// Page loaded and auth confirmed — activate browser billing for this apply run.
-	// Stop is deferred so billing terminates regardless of apply outcome.
-	if b.cfg.BrowserMeter != nil {
-		defer b.cfg.BrowserMeter.Stop()
-		b.cfg.BrowserMeter.SetJobID(jobID)
-		if meterErr := b.cfg.BrowserMeter.Activate(ctx); meterErr != nil {
-			finishAttempt(m.db, ac, OutcomeBlocked, "billing", "quota_exceeded", meterErr.Error())
-			return ApplyFromURLResult{}, meterErr
-		}
-	}
-
 	// DOM check: page itself shows a prior application (handles jobs applied outside this app).
 	var pageApplied bool
 	switch platform {
@@ -1664,14 +1707,10 @@ func (m *Manager) ApplyFromURL(ctx context.Context, userID, jobURL, market strin
 		pageApplied = linkedInResolved.Kind == "already_applied"
 	}
 	if pageApplied {
-		_ = jobPage.Close()
-		if ownsBr {
-			_ = br.Close()
-		}
 		// Always surface as already_applied — never nil (which the UI treats as fresh Applied ✓).
 		var alreadyTracked int
 		if err := m.db.QueryRow(`SELECT COUNT(*) FROM jobs_applied WHERE user_id=? AND link=?`, userID, jobURL).Scan(&alreadyTracked); err != nil {
-			log.Warn().Err(err).Str("url", redactURL(jobURL)).Msg("ai apply: failed to check already-tracked status")
+			b.log.Warn().Err(err).Str("url", redactURL(jobURL)).Msg("ai apply: failed to check already-tracked status")
 		}
 		if alreadyTracked == 0 {
 			// A site badge is not evidence of a new submission or its date.
@@ -1688,9 +1727,6 @@ func (m *Manager) ApplyFromURL(ctx context.Context, userID, jobURL, market strin
 		return ApplyFromURLResult{Company: company, Role: role}, ErrAlreadyApplied
 	}
 
-	if err := b.captureExplicitTargetRole(ctx, jobID); err != nil {
-		return ApplyFromURLResult{JobID: jobID}, err
-	}
 	ac.JobID = jobID
 	ac.Role = role
 	ac.Company = company
@@ -1700,8 +1736,8 @@ func (m *Manager) ApplyFromURL(ctx context.Context, userID, jobURL, market strin
 		applyLabel = "quick apply"
 	}
 
-	// Classify before evaluating. External listings still need real suitability
-	// evaluation before they can be saved as Top Matches.
+	// AI Apply supports native forms only. Reject link-out listings before
+	// evaluating the job or preparing any documents.
 	var isEasyApply bool
 	switch platform {
 	case domain.PlatformSeek:
@@ -1709,30 +1745,41 @@ func (m *Manager) ApplyFromURL(ctx context.Context, userID, jobURL, market strin
 	default:
 		isEasyApply = linkedInResolved.Kind == "native"
 	}
+	if !isEasyApply {
+		finishAttempt(m.db, ac, OutcomeSkipped, "classification", "not_easy_apply", "AI Apply supports only native Easy Apply / Quick Apply listings")
+		return ApplyFromURLResult{Company: company, Role: role, JobID: jobID}, ErrNotEasyApply
+	}
+	if b.cfg.BrowserMeter != nil {
+		defer b.cfg.BrowserMeter.Stop()
+		b.cfg.BrowserMeter.SetJobID(jobID)
+		if meterErr := b.cfg.BrowserMeter.Activate(ctx); meterErr != nil {
+			finishAttempt(m.db, ac, OutcomeBlocked, "billing", "quota_exceeded", meterErr.Error())
+			return ApplyFromURLResult{}, meterErr
+		}
+	}
+	if err := b.captureExplicitTargetRole(ctx, jobID); err != nil {
+		return ApplyFromURLResult{JobID: jobID}, err
+	}
 
 	job := linkedInJob{ID: jobID, URL: jobURL, Title: role, Company: company, Location: location}
 	jobDesc := ""
 	if platform == domain.PlatformLinkedIn {
 		resolved, readErr := b.readLinkedInURLListing(ctx, jobPage, job, ac)
 		if readErr != nil {
-			_ = jobPage.Close()
-			if ownsBr {
-				_ = br.Close()
-			}
 			return ApplyFromURLResult{JobID: jobID}, readErr
 		}
 		jobDesc = resolved.Description
 		linkedInResolved = resolved
 		isEasyApply = resolved.Kind == "native"
+		if !isEasyApply {
+			finishAttempt(m.db, ac, OutcomeSkipped, "classification", "not_easy_apply", "Listing no longer supports LinkedIn Easy Apply")
+			return ApplyFromURLResult{Company: company, Role: role, JobID: jobID}, ErrNotEasyApply
+		}
 	} else if b.cfg.JobPageReader != nil {
 		result, readErr := b.readJobPage(ctx, jobPage, platform, job)
 		if readErr != nil {
 			b.recordListingFailure(ctx, platform, job, 0, "", nil, readErr)
 			finishAttempt(m.db, ac, OutcomeBlocked, "extraction", "listing_unverified", readErr.Error())
-			_ = jobPage.Close()
-			if ownsBr {
-				_ = br.Close()
-			}
 			return ApplyFromURLResult{JobID: jobID}, readErr
 		}
 		jobDesc = result.Description
@@ -1742,13 +1789,10 @@ func (m *Manager) ApplyFromURL(ctx context.Context, userID, jobURL, market strin
 	if evaluationErr := listingEvaluationError(strings.TrimSpace(jobDesc), b.cfg.Scorer); evaluationErr != nil {
 		b.recordListingFailure(ctx, platform, job, 0, "", nil, evaluationErr)
 		finishAttempt(m.db, ac, OutcomeBlocked, "evaluation", "evaluation_unavailable", evaluationErr.Error())
-		_ = jobPage.Close()
-		if ownsBr {
-			_ = br.Close()
-		}
 		return ApplyFromURLResult{JobID: jobID}, evaluationErr
 	}
 	jobDesc = listingScoringContext(job, jobDesc, linkedInResolved.HeaderText)
+	b.log.Info().Msg("AI Apply: evaluating job")
 	scoreCtx, scoreCancel := context.WithTimeout(ctx, 90*time.Second)
 	jScore, scoreErr := b.cfg.Scorer.EvaluateJob(scoreCtx, b.cfg.Profile, jobDesc)
 	scoreCancel()
@@ -1756,13 +1800,10 @@ func (m *Manager) ApplyFromURL(ctx context.Context, userID, jobURL, market strin
 		evaluationErr := fmt.Errorf("%w: %w", errJobEvaluationFailed, scoreErr)
 		b.recordListingFailure(ctx, platform, job, 0, "", nil, evaluationErr)
 		finishAttempt(m.db, ac, classifyApplyOutcome(scoreErr), "evaluation", "evaluation_failed", scoreErr.Error())
-		_ = jobPage.Close()
-		if ownsBr {
-			_ = br.Close()
-		}
 		return ApplyFromURLResult{JobID: jobID}, evaluationErr
 	}
 	score, scoreReason := jScore.Score, jScore.Reasoning
+	b.log.Info().Msgf("AI Apply: match score %d/10", score)
 	threshold := gs.JobSuitabilityScore
 	if threshold == 0 {
 		threshold = 7
@@ -1774,10 +1815,6 @@ func (m *Manager) ApplyFromURL(ctx context.Context, userID, jobURL, market strin
 			b.recordSkipped(job, fmt.Sprintf("score %d < %d", score, threshold), score, scoreReason, nil)
 		}
 		finishAttempt(m.db, ac, OutcomeSkipped, "score", "score_below_threshold", fmt.Sprintf("score %d < %d", score, threshold))
-		_ = jobPage.Close()
-		if ownsBr {
-			_ = br.Close()
-		}
 		return ApplyFromURLResult{Company: company, Role: role, Score: score, ScoreReason: scoreReason, JobID: jobID, ScoreWarning: true}, nil
 	}
 	var halalJSON []byte
@@ -1787,10 +1824,6 @@ func (m *Manager) ApplyFromURL(ctx context.Context, userID, jobURL, market strin
 			evaluationErr := fmt.Errorf("%w: halal evaluation: %w", errJobEvaluationFailed, halalErr)
 			b.recordListingFailure(ctx, platform, job, score, scoreReason, nil, evaluationErr)
 			finishAttempt(m.db, ac, classifyApplyOutcome(halalErr), "evaluation", "halal_evaluation_failed", halalErr.Error())
-			_ = jobPage.Close()
-			if ownsBr {
-				_ = br.Close()
-			}
 			return ApplyFromURLResult{JobID: jobID}, evaluationErr
 		}
 		halalJSON, _ = json.Marshal(verdict)
@@ -1801,73 +1834,15 @@ func (m *Manager) ApplyFromURL(ctx context.Context, userID, jobURL, market strin
 				b.recordSkipped(job, "halal filter", score, scoreReason, halalJSON)
 			}
 			finishAttempt(m.db, ac, OutcomeSkipped, "evaluation", "halal_filter", "Listing rejected by halal filter")
-			_ = jobPage.Close()
-			if ownsBr {
-				_ = br.Close()
-			}
 			return ApplyFromURLResult{JobID: jobID}, fmt.Errorf("listing rejected by halal filter")
 		}
 	}
-	if !isEasyApply {
-		// Adaptive engine + ExternalATS enabled: attempt to follow the external link.
-		externalDest := linkedInResolved.Destination
-		if platform == domain.PlatformSeek && ac.Engine == domain.ApplyEngineAdaptive && b.cfg.EnableExternalATS {
-			if err := verifyAdaptiveSeekIdentity(ctx, jobPage, &lazyDocGen{job: job}, true); err == nil {
-				externalDest, _ = seekExternalHandoff(ctx, jobPage)
-			}
-		}
-		if ac.Engine == domain.ApplyEngineAdaptive && b.cfg.EnableExternalATS && classifyExternalATS(externalDest) != ATSKindUnknown {
-			// STEP 4 (external path): build lazy, navigate, run ATS runner.
-			lazy := &lazyDocGen{b: b, ctx: ctx, job: linkedInJob{ID: jobID, Company: company, Title: role, URL: jobURL, Location: location}, jobDesc: jobDesc}
-			lazy.attemptID = ac.AttemptID
-			defer func() { _ = jobPage.Close() }()
-			if ownsBr {
-				defer func() { _ = br.Close() }()
-			}
-			atsErr := b.externalATSApply(ctx, jobPage, lazy, ac, externalDest)
-			b.recordDeferredInput(ctx, lazy, atsErr)
-			if heldForInput(atsErr, lazy) {
-				// Same Cannot Apply row as a native deferral, so Retry can queue it.
-				m.recordHeldForInput(ctx, ac, userID, string(platform), company, role, location, jobURL, applyLabel+": "+atsErr.Error(), score, scoreReason, atsErr)
-				return ApplyFromURLResult{Company: company, Role: role, Score: score, ScoreReason: scoreReason, JobID: jobID, InputRequestID: lazy.inputRequestID, InputSkipped: lazy.inputSkipped}, atsErr
-			}
-			if atsErr != nil && !errors.Is(atsErr, errAlreadyApplied) {
-				log.Error().Err(atsErr).Str("job_id", jobID).Str("dest", externalDest).Msg("ai apply: external ATS failed")
-				finishAttempt(m.db, ac, classifyApplyOutcome(atsErr), "apply", "external_ats_error", atsErr.Error())
-				return ApplyFromURLResult{Company: company, Role: role, Score: score, ScoreReason: scoreReason, JobID: jobID, InputRequestID: lazy.inputRequestID, InputSkipped: lazy.inputSkipped}, atsErr
-			}
-			outcome := OutcomeSubmittedConfirmed
-			if errors.Is(atsErr, errAlreadyApplied) {
-				outcome = OutcomeAlreadyApplied
-			}
-			finishAttempt(m.db, ac, outcome, "submitted", "", "")
-			resumePath, coverPath := lazy.get()
-			b.recordApplied(lazy.job, resumePath, coverPath, lazy.resumeVersionID, lazy.coverVersionID, lazy.packJSONForPersist(), score, halalJSON)
-			if _, err := m.db.ExecContext(ctx, `DELETE FROM jobs_pending_review WHERE user_id=? AND link=?`, userID, jobURL); err != nil {
-				log.Error().Err(err).Msg("external_ats: could not remove completed review")
-			}
-			if m.retention != nil {
-				m.retention.AfterSuccessfulSubmit(m.ctx, userID)
-			}
-			return ApplyFromURLResult{Company: company, Role: role, Score: score, ScoreReason: scoreReason, JobID: jobID}, nil
-		}
-		b.queueForReview(ctx, &domain.PendingReview{JobID: jobID, Company: company, Role: role, Location: location, Platform: platform, Link: jobURL, SuitabilityScore: score, SuitabilityReasoning: scoreReason, EasyApply: false, HalalVerdict: unmarshalHalalVerdict(halalJSON), CreatedAt: time.Now()})
-		finishAttempt(m.db, ac, OutcomeSkipped, "not_easy_apply", "external_ats", "External application requires manual submission")
-		_ = jobPage.Close()
-		if ownsBr {
-			_ = br.Close()
-		}
-		return ApplyFromURLResult{Company: company, Role: role, Score: score, ScoreReason: scoreReason, JobID: jobID}, ErrNotEasyApply
-	}
 
+	b.log.Info().Msg("AI Apply: preparing application")
 	// STEP 4: Apply — use request ctx (includes 4m handler timeout) so a hung
 	// browser/form cannot block "Submitting application…" indefinitely.
 	lazy := &lazyDocGen{b: b, ctx: ctx, job: linkedInJob{ID: jobID, Company: company, Title: role, URL: jobURL}, jobDesc: jobDesc}
 	lazy.attemptID = ac.AttemptID
-	defer func() { _ = jobPage.Close() }()
-	if ownsBr {
-		defer func() { _ = br.Close() }()
-	}
 
 	var applyErr error
 	// Kill-switch guard: re-read engine mode before entering the apply path.
@@ -1891,16 +1866,16 @@ func (m *Manager) ApplyFromURL(ctx context.Context, userID, jobURL, market strin
 		}
 		// Quota exhausted mid-run: do not write jobs_skipped and do not consume an attempt.
 		if errors.Is(applyErr, quota.ErrExceeded) {
-			log.Warn().Err(applyErr).Str("job_id", jobID).Str("url", redactURL(jobURL)).Msg("ai apply: browser quota exceeded mid-run")
+			b.log.Warn().Err(applyErr).Str("job_id", jobID).Str("url", redactURL(jobURL)).Msg("ai apply: browser quota exceeded mid-run")
 			finishAttempt(m.db, ac, OutcomeBlocked, "billing", "quota_exceeded", applyErr.Error())
 			return ApplyFromURLResult{Company: company, Role: role, Score: score, ScoreReason: scoreReason, JobID: jobID}, applyErr
 		}
-		log.Error().Err(applyErr).Str("job_id", jobID).Str("url", redactURL(jobURL)).Str("role", role).Msg("ai apply: failed")
+		b.log.Error().Err(applyErr).Str("job_id", jobID).Str("url", redactURL(jobURL)).Str("role", role).Msg("ai apply: failed")
 		fullReason := applyLabel + ": " + applyErr.Error()
 		if skipReasonBelongsInTopMatches(fullReason) {
 			var pendingCount int
 			if err := m.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM jobs_pending_review WHERE user_id=? AND link=?`, userID, jobURL).Scan(&pendingCount); err != nil {
-				log.Warn().Err(err).Str("user_id", userID).Str("url", redactURL(jobURL)).Msg("ai apply: pending check failed")
+				b.log.Warn().Err(err).Str("url", redactURL(jobURL)).Msg("ai apply: pending check failed")
 			}
 			if pendingCount == 0 {
 				if _, err := m.db.ExecContext(ctx,
@@ -1910,7 +1885,7 @@ func (m *Manager) ApplyFromURL(ctx context.Context, userID, jobURL, market strin
 					 VALUES(?,?,?,?,?,?,?,?,?,?,?,0,datetime('now'))`,
 					jobID, userID, company, role, location, string(platform), jobURL, "", "", score, scoreReason,
 				); err != nil {
-					log.Error().Err(err).Str("user_id", userID).Str("url", redactURL(jobURL)).Msg("ai apply: insert pending review failed")
+					b.log.Error().Err(err).Str("url", redactURL(jobURL)).Msg("ai apply: insert pending review failed")
 				}
 			}
 			finishAttempt(m.db, ac, OutcomeBlocked, "apply", "not_automatable", fullReason)
@@ -1919,7 +1894,7 @@ func (m *Manager) ApplyFromURL(ctx context.Context, userID, jobURL, market strin
 		}
 		var skippedCount int
 		if err := m.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM jobs_skipped WHERE user_id=? AND link=?`, userID, jobURL).Scan(&skippedCount); err != nil {
-			log.Warn().Err(err).Str("user_id", userID).Str("url", redactURL(jobURL)).Msg("ai apply: skipped check failed")
+			b.log.Warn().Err(err).Str("url", redactURL(jobURL)).Msg("ai apply: skipped check failed")
 		}
 		if skippedCount == 0 {
 			if _, err := m.db.ExecContext(ctx,
@@ -1928,7 +1903,7 @@ func (m *Manager) ApplyFromURL(ctx context.Context, userID, jobURL, market strin
 				jobID, userID, string(platform), company, role, location, jobURL,
 				applyLabel+": "+applyErr.Error(), score, scoreReason,
 			); err != nil {
-				log.Error().Err(err).Str("user_id", userID).Str("url", redactURL(jobURL)).Msg("ai apply: insert skipped failed")
+				b.log.Error().Err(err).Str("url", redactURL(jobURL)).Msg("ai apply: insert skipped failed")
 			}
 		}
 		if isSeekSubmitUnconfirmedError(applyErr) {
@@ -1964,7 +1939,7 @@ func (m *Manager) ApplyFromURL(ctx context.Context, userID, jobURL, market strin
 			}
 		}
 		if !confirmed {
-			log.Warn().Str("attempt_id", ac.AttemptID).Str("job_id", jobID).Str("url", redactURL(jobURL)).Str("role", role).Msg("ai apply: bot reported success but job page does not show Applied")
+			b.log.Warn().Str("attempt_id", ac.AttemptID).Str("job_id", jobID).Str("url", redactURL(jobURL)).Str("role", role).Msg("ai apply: bot reported success but job page does not show Applied")
 			finishAttempt(m.db, ac, OutcomeSubmissionUnknown, "confirmation", "confirmation_failed", "submit clicked but Applied indicator absent from page")
 			return ApplyFromURLResult{Company: company, Role: role, Score: score, ScoreReason: scoreReason},
 				fmt.Errorf("%s failed: application was not confirmed on the job page (this may be an external Apply job — only Easy/Quick Apply is supported)", applyLabel)
@@ -1973,7 +1948,7 @@ func (m *Manager) ApplyFromURL(ctx context.Context, userID, jobURL, market strin
 		// URL after submission is treated as submission-unknown rather than a confirmed apply.
 		if platform == domain.PlatformLinkedIn {
 			if err := verifyLinkedInCompletion(jobPage, jobURL, company, role); err != nil {
-				log.Error().Err(err).Str("attempt_id", ac.AttemptID).Str("job_id", jobID).Str("url", redactURL(jobURL)).
+				b.log.Error().Err(err).Str("attempt_id", ac.AttemptID).Str("job_id", jobID).Str("url", redactURL(jobURL)).
 					Msg("ai apply: post-apply identity check failed")
 				b.recordListingFailure(ctx, platform, job, score, scoreReason, halalJSON, fmt.Errorf("%w: %v", errLinkedInSubmissionUnknown, err))
 				finishAttempt(m.db, ac, OutcomeSubmissionUnknown, "submitted", "job_identity_drift", err.Error())
@@ -1990,14 +1965,14 @@ func (m *Manager) ApplyFromURL(ctx context.Context, userID, jobURL, market strin
 		jobID, userID, string(platform), company, role, location, jobURL, resumePath, coverPath, lazy.resumeVersionID, lazy.coverVersionID, lazy.packJSONForPersist(), score, string(halalJSON),
 		time.Now().UTC().Format(time.RFC3339),
 	); err != nil {
-		log.Error().Err(err).Str("attempt_id", ac.AttemptID).Str("job_id", jobID).Str("url", redactURL(jobURL)).Msg("ai apply: insert applied failed")
+		b.log.Error().Err(err).Str("attempt_id", ac.AttemptID).Str("job_id", jobID).Str("url", redactURL(jobURL)).Msg("ai apply: insert applied failed")
 	} else if m.retention != nil {
 		m.retention.AfterSuccessfulSubmit(m.ctx, userID)
 	}
 	if _, err := m.db.ExecContext(ctx, `DELETE FROM jobs_pending_review WHERE user_id = ? AND link = ?`, userID, jobURL); err != nil {
-		log.Error().Err(err).Str("user_id", userID).Str("url", redactURL(jobURL)).Msg("ai apply: delete pending review failed")
+		b.log.Error().Err(err).Str("url", redactURL(jobURL)).Msg("ai apply: delete pending review failed")
 	}
-	log.Info().Str("attempt_id", ac.AttemptID).Str("job_id", jobID).Str("url", redactURL(jobURL)).Str("role", role).Str("company", company).Msg("ai apply: submitted ✓")
+	b.log.Info().Str("attempt_id", ac.AttemptID).Str("job_id", jobID).Str("url", redactURL(jobURL)).Str("role", role).Str("company", company).Msg("ai apply: submitted ✓")
 	finalOutcome := OutcomeSubmittedConfirmed
 	if errors.Is(applyErr, errAlreadyApplied) {
 		finalOutcome = OutcomeAlreadyApplied

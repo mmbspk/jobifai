@@ -236,7 +236,7 @@ func greenhouseEmployerRejection(messages []string) bool {
 
 // reportGreenhouseValidationRejections reads the failed step once and reports
 // fact answers the employer visibly rejected. It never acts on the page.
-func (b *Bot) reportGreenhouseValidationRejections(ctx context.Context, filler *greenhouseRodFiller, snap StepSnapshot, interp StepInterpretation, result StepExecResult) {
+func (b *Bot) reportGreenhouseValidationRejections(ctx context.Context, lazy *lazyDocGen, filler *greenhouseRodFiller, snap StepSnapshot, interp StepInterpretation, result StepExecResult) {
 	if b.cfg.Knowledge == nil || filler == nil {
 		return
 	}
@@ -245,5 +245,5 @@ func (b *Bot) reportGreenhouseValidationRejections(ctx context.Context, filler *
 		return
 	}
 	b.log.Debug().Int("step", snap.StepIndex).Int("rejected", len(rejected)).Msg("external_ats: employer validation rejected fact answers")
-	b.reportFactValidationRejections(ctx, interp, rejected, result.FilledRefs)
+	b.reportValidation(ctx, lazy, snap, interp, rejected, result.FilledRefs)
 }

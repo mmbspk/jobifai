@@ -8,7 +8,7 @@ import { Resume } from './Resume'
 import type { ResumeProfile } from '../../types'
 
 vi.mock('../../api/settings', () => ({ settingsApi: {
-  resume: { get: vi.fn(), set: vi.fn(), upload: vi.fn(), downloadUrl: () => '/export.yaml' },
+  resume: { get: vi.fn(), set: vi.fn(), upload: vi.fn(), linkedIn: vi.fn(), downloadUrl: () => '/export.yaml' },
   applicationAnswers: { get: vi.fn(), set: vi.fn(), reviews: vi.fn(), markRead: vi.fn(), confirm: vi.fn() },
 } }))
 const profile: ResumeProfile = {
@@ -30,6 +30,25 @@ function renderProfile() {
 }
 
 describe('Profile drafts', () => {
+  it('imports LinkedIn into a reviewable draft without saving or uploading a file', async () => {
+    const user = userEvent.setup()
+    vi.mocked(settingsApi.resume.get).mockResolvedValue({ personal_information: { name: 'Alex' } })
+    vi.mocked(settingsApi.applicationAnswers.get).mockResolvedValue({ application_defaults: {}, revision: 'r1', sources: {}, catalog: [] })
+    vi.mocked(settingsApi.resume.linkedIn).mockResolvedValue({
+      personal_information: { name: 'Alex Example' },
+      application_defaults: { notice_period: '2 weeks' },
+      application_answer_prefill: [{ topic_id: 'notice_period', binding: 'application_defaults.notice_period', value: '2 weeks', source: 'linkedin_evidence', review_state: 'suggested', evidence: [{ quote: 'Notice period: 2 weeks.', start: 0, end: 23 }] }],
+    })
+    renderProfile()
+    await user.type(await screen.findByLabelText('Or import your LinkedIn profile'), 'linkedin.com/in/alex')
+    await user.click(screen.getByRole('button', { name: 'Import from LinkedIn' }))
+    expect(await screen.findByDisplayValue('Alex Example')).toBeInTheDocument()
+    await user.click(screen.getByRole('tab', { name: 'Application answers' }))
+    expect(await screen.findByText(/From LinkedIn/)).toBeInTheDocument()
+    expect(settingsApi.resume.linkedIn).toHaveBeenCalledWith('linkedin.com/in/alex', '')
+    expect(settingsApi.resume.set).not.toHaveBeenCalled()
+    expect(settingsApi.resume.upload).not.toHaveBeenCalled()
+  })
   it('waits for saved profile hydration before exposing editable fields', async () => {
     let finish!: (value: ResumeProfile) => void
     vi.mocked(settingsApi.resume.get).mockImplementation(() => new Promise(resolve => { finish = resolve }))

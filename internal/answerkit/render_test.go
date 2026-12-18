@@ -176,3 +176,17 @@ func TestDeclineOptionsAreNeverSelected(t *testing.T) {
 	got = Render("candidate", baseFact(), req, ControlSpec{Kind: ChooseOne, Options: []Option{band, unmarked}}, today())
 	assert.Equal(t, CaptureRequired, got.Outcome, "an unknown meaning must be marked as a decline")
 }
+
+func TestSingleAffirmativeCheckboxRequiresPositiveEvidence(t *testing.T) {
+	fact := baseFact()
+	fact.Concept = "relocation.willing"
+	fact.Qualifiers = nil
+	req := Requirement{Concept: fact.Concept, Kind: "fact"}
+	fact.Value = Value{Kind: Boolean, Bool: boolean(true)}
+	control := ControlSpec{Kind: ChooseMany, Options: []Option{{ID: "current", Label: "Yes", Meaning: fact.Value}}}
+	require.Equal(t, []string{"current"}, Render("candidate", fact, req, control, today()).Selected)
+	fact.Value.Bool = boolean(false)
+	require.Equal(t, Incompatible, Render("candidate", fact, req, control, today()).Outcome)
+	control.Validation = "Please check your response"
+	require.Equal(t, CaptureRequired, Render("candidate", fact, req, control, today()).Outcome)
+}

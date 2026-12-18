@@ -27,6 +27,7 @@ func TestAdaptiveControl_NativeTypesRetainDeclaredValues(t *testing.T) {
 		{"number", `<label for="field">Years of experience</label><input id="field" type="number" required>`, "7", `() => document.getElementById('field').value`, "7"},
 		{"textarea", `<label for="field">Additional details</label><textarea id="field"></textarea>`, "Available for an interview", `() => document.getElementById('field').value`, "Available for an interview"},
 		{"select", `<label for="field">Country</label><select id="field"><option value="">Choose</option><option value="AU">Australia</option><option value="NZ">New Zealand</option></select>`, "Australia", `() => document.getElementById('field').value`, "AU"},
+		{"multiple", `<label for="field">Work arrangements</label><select id="field" multiple><option value="b">Hybrid</option><option value="a">Remote, full time</option><option value="c" selected>On-site</option></select>`, `"Remote, full time",Hybrid`, `() => Array.from(document.querySelector('select').selectedOptions,o=>o.value).join(',')`, "b,a"},
 		{"radio", `<fieldset><legend>Preferred shift</legend><label><input id="morning" name="shift" type="radio" value="morning">Morning</label><label><input id="night" name="shift" type="radio" value="night">Night</label></fieldset>`, "Night", `() => document.getElementById('night').checked ? 'selected' : 'empty'`, "selected"},
 		{"checkbox", `<fieldset><legend>Language</legend><label><input id="english" name="language" type="checkbox" value="english">English</label><label><input id="arabic" name="language" type="checkbox" value="arabic">Arabic</label></fieldset>`, "Arabic", `() => document.getElementById('arabic').checked ? 'selected' : 'empty'`, "selected"},
 		{"prechecked checkbox group", `<fieldset><legend>Language</legend><label><input id="english" name="language" type="checkbox" value="english" checked>English</label><label><input id="arabic" name="language" type="checkbox" value="arabic">Arabic</label></fieldset>`, "Arabic", `() => document.getElementById('arabic').checked && !document.getElementById('english').checked ? 'selected exclusively' : 'incorrect group'`, "selected exclusively"},
@@ -375,4 +376,36 @@ func TestAdaptiveControl_JobScopeDoesNotPreventCurrentControlBinding(t *testing.
 	result := fillAdaptiveControl(context.Background(), page, snap.Fields[0], "My reviewed answer")
 	require.NoError(t, result.Err)
 	assert.True(t, result.Filled)
+}
+
+func TestAdaptiveControl_MultipleRejectsStaleOptions(t *testing.T) {
+	page := adaptiveControlTestPage(t, `<form data-testid="quick-apply-form"><label for="s">Work arrangements</label><select id="s" multiple required><option value="a">Hybrid</option><option value="b">Remote</option></select></form>`)
+	b := newTestBot(t)
+	fields, _, err := b.scanAdaptiveStep(t.Context(), page)
+	require.NoError(t, err)
+	snap := captureStepSnapshot(fields, nil, "seek", 0, "Application")
+	require.Len(t, snap.Fields, 1)
+	page.MustEval(`()=>document.querySelector('option').value="replacement"`)
+	result := (&seekRodFiller{page: page, bot: b}).Fill(t.Context(), snap.Fields[0], FieldResolution{Ref: "f0", Action: ActionFill, Value: "Hybrid"})
+	require.Error(t, result.Err)
+	require.Zero(t, page.MustEval(`()=>document.querySelector('select').selectedOptions.length`).Int())
+}
+
+func TestStandingPermissionPrivacyControlChanges(t *testing.T) {
+	page := adaptiveControlTestPage(t, `<form data-testid="quick-apply-form"><div data-test-form-element><label for="privacy">Do you agree to our privacy policy?</label><small>`+domain.RecruitmentTerms+`</small><select required id="privacy"><option value="">Choose</option><option value="y">Yes</option><option value="n">No</option></select></div></form>`)
+	b := newTestBot(t)
+	fields, _, err := b.scanAdaptiveStep(t.Context(), page)
+	require.NoError(t, err)
+	snap := captureStepSnapshot(fields, nil, "seek", 0, "Application")
+	require.Len(t, snap.Fields, 1)
+	f := snap.Fields[0]
+	require.Equal(t, domain.PrivacyMethod, permissionMethod(f))
+	filler := &seekRodFiller{page: page, bot: b}
+	fill := filler.Fill(t.Context(), f, FieldResolution{Action: ActionFill, Value: "Yes"})
+	require.NoError(t, fill.Err)
+	require.NoError(t, filler.checkPermissionControl(t.Context(), f))
+	page.MustEval(`()=>document.querySelector('small').insertAdjacentHTML('afterend','<small>Also for marketing</small>')`)
+	require.Error(t, filler.checkPermissionControl(t.Context(), f))
+	page.MustEval(`()=>{document.querySelectorAll('small')[1].remove();document.querySelector('small').hidden=true}`)
+	require.Error(t, filler.checkPermissionControl(t.Context(), f))
 }

@@ -33,6 +33,28 @@ func TestApplyFromURL_UnknownPlatform_NoAttemptRecorded(t *testing.T) {
 	assert.Equal(t, 0, n, "no attempt should be recorded for an unrecognised URL")
 }
 
+func TestAIApplyURLRejectsUnsupportedAndNonListingURLs(t *testing.T) {
+	for _, raw := range []string{
+		"https://au.seek.com/job/96450973",
+		"https://www.seek.com.au/job/123?ref=search",
+		"https://www.linkedin.com/jobs/view/123/",
+		"https://au.linkedin.com/jobs/view/coordinator-at-company-123",
+	} {
+		require.NoError(t, bot.ValidateAIApplyURL(raw), raw)
+	}
+	for _, raw := range []string{
+		"http://au.seek.com/job/123", "https://seek.com.evil.example/job/123",
+		"https://evilseek.com/job/123", "https://user@au.seek.com/job/123",
+		"https://au.seek.com:444/job/123", "https://au.seek.com/job/not-a-number",
+		"https://au.seek.com/job/123/apply", "https://www.linkedin.com/jobs/search/",
+		"https://www.linkedin.com/jobs/view/", "https://www.linkedin.com/jobs/view/123/apply",
+		"https://www.linkedin.com/jobs/view/not-a-job", "https://www.linkedin.com/jobs/view/-123",
+		"https://au.seek.com//job/123", "https://au.seek.com/job/123//",
+	} {
+		require.Error(t, bot.ValidateAIApplyURL(raw), raw)
+	}
+}
+
 // TestApplyFromURL_SetupFailure_RecordsFailedAttempt verifies that when setupBot
 // fails (no resume profile in DB), the attempt is persisted as failed/setup.
 func TestApplyFromURL_SetupFailure_RecordsFailedAttempt(t *testing.T) {

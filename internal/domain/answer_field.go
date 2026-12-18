@@ -136,17 +136,18 @@ func (f *ApplicationAnswerField) Canonicalize(answer string) (string, error) {
 				choices = append(choices, label)
 			}
 		}
-		if len(choices) == 1 {
-			answer = choices[0]
-		} else {
-			var out strings.Builder
-			writer := csv.NewWriter(&out)
-			if err := writer.Write(choices); err != nil {
-				return "", err
-			}
-			writer.Flush()
-			answer = strings.TrimSuffix(out.String(), "\n")
+		encoded, err := SelectionValue(choices)
+		if err != nil {
+			return bad("invalid selection")
 		}
+		if len(choices) > 1 {
+			for _, label := range f.Options {
+				if strings.EqualFold(label, encoded) {
+					return bad("ambiguous selection")
+				}
+			}
+		}
+		answer = encoded
 	case "number":
 		n, err := strconv.ParseFloat(answer, 64)
 		if err != nil || math.IsNaN(n) || math.IsInf(n, 0) {
@@ -200,4 +201,40 @@ func (f *ApplicationAnswerField) Canonicalize(answer string) (string, error) {
 		}
 	}
 	return answer, nil
+}
+
+// SelectionValue is the compatibility boundary for older clients and stored
+// answers. A single label stays literal, multiple labels use one CSV record.
+func SelectionValue(labels []string) (string, error) {
+	if len(labels) == 0 {
+		return "", ErrInvalidAnswerField
+	}
+	if len(labels) == 1 {
+		return labels[0], nil
+	}
+	var out strings.Builder
+	w := csv.NewWriter(&out)
+	if err := w.Write(labels); err != nil {
+		return "", err
+	}
+	w.Flush()
+	return strings.TrimSuffix(out.String(), "\n"), w.Error()
+}
+
+// SelectionLabels preserves literal commas and validates against the original
+// choices. Never turn a single option containing commas into multiple grants.
+func (f *ApplicationAnswerField) SelectionLabels(value string) ([]string, error) {
+	if f == nil || f.Type != "checkbox" {
+		return nil, ErrInvalidAnswerField
+	}
+	canonical, err := f.Canonicalize(value)
+	if err != nil {
+		return nil, err
+	}
+	for _, o := range f.Options {
+		if o == canonical {
+			return []string{o}, nil
+		}
+	}
+	return csv.NewReader(strings.NewReader(canonical)).Read()
 }

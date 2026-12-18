@@ -77,3 +77,20 @@ func TestApplyFromURL_SeekObservedBadgeCannotInventSubmissionOrClearUnknown(t *t
 	require.Equal(t, "already_applied_indicator", reason)
 	require.Error(t, unresolvedSubmission(manager.db, pageTestUser, "82345680", previous.URL, ""))
 }
+
+func TestApplyFromURL_SeekExternalStopsBeforeScoring(t *testing.T) {
+	manager := seekURLApplyFixture(t, false)
+	scorer := &capturingScorer{}
+	manager.scorer = scorer
+	manager.seekBrowsers[pageTestUser] = workerFixtureBrowser(t, func(raw string) string {
+		return strings.Replace(seekWorkerHTML(raw), `href="/job/82345680/apply">Quick Apply`, `href="https://employer.example/apply?ref=seek.com">Apply`, 1)
+	})
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	_, err := manager.ApplyFromURL(ctx, pageTestUser, "https://au.seek.com/job/82345680", "", true)
+	require.ErrorIs(t, err, ErrNotEasyApply)
+	require.Empty(t, scorer.gotDesc, "unsupported listings must not invoke scoring, even with force")
+	var stage string
+	require.NoError(t, manager.db.QueryRow("SELECT stage FROM apply_attempts WHERE user_id=? ORDER BY started_at DESC LIMIT 1", pageTestUser).Scan(&stage))
+	require.Equal(t, "classification", stage)
+}

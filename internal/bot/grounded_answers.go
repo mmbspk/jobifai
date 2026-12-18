@@ -214,6 +214,9 @@ func manualDeclaration(field SnapField) bool {
 		options = strings.Join(field.Options, " ")
 	}
 	contextText := strings.ToLower(field.Label + " " + field.Group + " " + field.HelpText + " " + options)
+	if permissionMethod(field) != "" {
+		return true
+	}
 	return matchesAny(contextText, "terms and conditions", "terms of service", "privacy consent", "privacy policy", "i certify", "i agree", "agree to", "attest", "criminal", "disability", "veteran", "ethnicity", "consent", "declaration") || matchesAny(contextText, "verification", "identity check", "background check", "biometric", "government-issued", "government issued") && matchesAny(contextText, "willing", "refuse", "decline", "permit", "allow", "permission", "authorize", "authorise")
 }
 

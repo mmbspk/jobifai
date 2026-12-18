@@ -152,12 +152,15 @@ func deriveAnswerMeanings(req answerkit.Requirement, labels []string) ([]OptionM
 		return salaryOptions(req, labels)
 	}
 	unit := answerkit.EffectiveUnit(req, answerkit.ControlSpec{})
-	if unit == "" || req.Threshold != nil {
+	if (unit == "" && req.Concept != "notice") || req.Threshold != nil {
 		return nil, false
 	}
 	out := make([]OptionMeaning, 0, len(labels))
 	for _, label := range labels {
 		meaning, ok := durationMeaning(label, unit)
+		if req.Concept == "notice" {
+			meaning, ok = Duration(label, unit)
+		}
 		if !ok {
 			return nil, false
 		}
@@ -188,6 +191,47 @@ func yesNo(labels []string) ([]OptionMeaning, bool) {
 		seen[v] = true
 		value := v
 		out = append(out, OptionMeaning{Label: label, Meaning: answerkit.Value{Kind: answerkit.Boolean, Bool: &value}})
+	}
+	return out, true
+}
+
+// ManyOptions derives every option from a closed vocabulary, independently of
+// which labels the candidate selected. Unknown or duplicate meanings block reuse.
+func ManyOptions(shape Shape, req answerkit.Requirement) ([]OptionMeaning, bool) {
+	sem := Describe(shape.Text, shape.Help)
+	req.Scope = answerkit.Scope{}
+	if shape.Kind != answerkit.ChooseMany || len(shape.Options) == 0 || sem.Key() == "" || sem.Requirement.Key() != req.Key() {
+		return nil, false
+	}
+	var out []OptionMeaning
+	seen := map[string]bool{}
+	for _, label := range shape.Options {
+		key := normalize(label)
+		var value answerkit.Value
+		switch req.Concept {
+		case "work_arrangement":
+			switch key {
+			case "remote", "hybrid", "on-site", "remote, full time", "remote, part time":
+			case "on site":
+				key = "on-site"
+			default:
+				return nil, false
+			}
+			value = answerkit.Value{Kind: answerkit.Text, String: key}
+		case "relocation.willing", "travel":
+			if len(shape.Options) != 1 || key != "yes" && key != normalize(shape.Text) {
+				return nil, false
+			}
+			yes := true
+			value = answerkit.Value{Kind: answerkit.Boolean, Bool: &yes}
+		default:
+			return nil, false
+		}
+		if seen[key] {
+			return nil, false
+		}
+		seen[key] = true
+		out = append(out, OptionMeaning{Label: normalize(label), Meaning: value})
 	}
 	return out, true
 }

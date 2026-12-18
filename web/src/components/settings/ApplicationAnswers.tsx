@@ -36,14 +36,16 @@ export interface ApplicationProfileDraft {
 function importedSources(draft: ApplicationProfileDraft, saved?: ApplicationDefaults): Record<string, ApplicationAnswerSource> {
   const sources: Record<string, ApplicationAnswerSource> = {}
   for (const item of draft.prefill) {
-    if (item.needs_confirmation || item.source !== 'cv_evidence' || !item.binding.startsWith('application_defaults.')) continue
+    if (item.needs_confirmation || !['cv_evidence', 'linkedin_evidence'].includes(item.source) || !item.binding.startsWith('application_defaults.')) continue
     const key = item.binding.slice('application_defaults.'.length) as keyof ApplicationDefaults
     const current = draft.value[key]
     const matched = key === 'work_rights' && Array.isArray(item.value) && Array.isArray(current)
       ? item.value.every(imported => current.some(value => JSON.stringify(value) === JSON.stringify(imported)))
       : JSON.stringify(current) === JSON.stringify(item.value)
     if (!matched || JSON.stringify(current) === JSON.stringify(saved?.[key])) continue
-    sources[item.topic_id] = { source: 'cv', label: saved?.[key] ? 'From profile and CV' : 'From CV. Review before saving', evidence: item.evidence.map(e => e.quote) }
+    const source = item.source === 'linkedin_evidence' ? 'linkedin' : 'cv'
+    const label = source === 'linkedin' ? 'LinkedIn' : 'CV'
+    sources[item.topic_id] = { source, label: saved?.[key] ? `From profile and ${label}` : `From ${label}. Review before saving`, evidence: item.evidence.map(e => e.quote) }
   }
   return sources
 }
@@ -136,10 +138,10 @@ export function ApplicationAnswers({ onEditProfile, initialView = 'common', revi
         {query.isError && <div role="alert" className="space-y-2 text-sm text-red-400"><p>Could not load common answers.</p><Button variant="secondary" onClick={() => { void query.refetch() }}>Try again</Button></div>}
         {(profileDraft || revision) && <>
           {profileDraft && <section aria-label="Imported profile review" className="space-y-3 rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] p-4">
-            <p className="text-sm">Review your profile and application answers together. Clear CV statements fill the draft; missing or uncertain facts stay unspecified.</p>
-            {suggestions.length > 0 && <details className="text-sm"><summary className="min-h-11 cursor-pointer text-[var(--color-accent)] focus-visible:outline-2 focus-visible:outline-[var(--color-accent)]">View CV answer evidence</summary><div className="space-y-4 pt-2">{suggestions.map(({ topic, items }) => <div key={topic} className="space-y-2 border-t border-[var(--color-border)] pt-3">
+            <p className="text-sm">Review your profile and application answers together. Missing or uncertain facts stay unspecified.</p>
+            {suggestions.length > 0 && <details className="text-sm"><summary className="min-h-11 cursor-pointer text-[var(--color-accent)] focus-visible:outline-2 focus-visible:outline-[var(--color-accent)]">View imported answer evidence</summary><div className="space-y-4 pt-2">{suggestions.map(({ topic, items }) => <div key={topic} className="space-y-2 border-t border-[var(--color-border)] pt-3">
               <p className="font-medium">{applicationAnswerTopicLabels[topic] ?? 'Additional answer'}</p>
-              <p className="text-xs text-[var(--color-text-dim)]">{items.some(item => item.needs_confirmation) ? 'Needs your clarification before use' : 'Review this fact from your CV'}</p>
+              <p className="text-xs text-[var(--color-text-dim)]">{items.some(item => item.needs_confirmation) ? 'Needs your clarification before use' : 'Review this imported fact'}</p>
               {items.flatMap(item => item.warning ? [item.warning] : []).map((warning, i) => <p key={i} className="text-xs text-[var(--color-text-dim)]">{warning}</p>)}
               {[...new Set(items.flatMap(item => item.evidence.map(e => e.quote)))].map(quote => <blockquote key={quote} className="break-words text-xs text-[var(--color-text-dim)]">“{quote}”</blockquote>)}
               <Button variant="secondary" onClick={() => setOpenTopic(current => ({ id: topic, request: (current?.request ?? 0) + 1 }))}>Review {applicationAnswerTopicLabels[topic]?.toLowerCase() ?? 'additional answer'}</Button>

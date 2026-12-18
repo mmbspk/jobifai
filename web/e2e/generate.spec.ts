@@ -12,7 +12,7 @@ test.describe('Generate page', () => {
     await expect(page.getByRole('button', { name: 'Job Fit' })).toBeVisible()
     await expect(page.getByRole('button', { name: 'Resume' })).toBeVisible()
     await expect(page.getByRole('button', { name: 'Cover Letter' })).toBeVisible()
-    await expect(page.getByRole('button', { name: 'AI Apply' })).toBeVisible()
+    await expect(page.getByRole('button', { name: 'AI Apply' })).toHaveCount(0)
     await expect(page.getByRole('button', { name: 'Questions' })).toBeVisible()
   })
 
@@ -49,32 +49,36 @@ test.describe('Generate page', () => {
     await page.goto('/generate?tab=apply&url=' + encodeURIComponent(url))
     const input = page.getByPlaceholder('https://linkedin.com/jobs/view/… or https://seek.com.au/job/…')
     await expect(input).toHaveValue(url)
-    await expect(page).toHaveURL('/generate?tab=apply')
-    await page.getByRole('button', { name: 'AI Apply', exact: true }).last().click()
+    await expect(page).toHaveURL('/')
+    await page.getByRole('button', { name: 'Apply now' }).click()
     await expect(page.getByText('AI Apply is running', { exact: true })).toBeVisible()
+    const toggle = page.locator('.ai-toggle')
+    await toggle.click()
+    await expect(toggle).toContainText('Running')
+    await page.goto('/generate')
     await page.getByRole('button', { name: 'Resume', exact: true }).click()
-    await expect(page.getByRole('button', { name: 'AI Apply', exact: true })).toHaveAttribute('title', 'AI Apply is running')
-    await page.locator('aside').getByRole('link', { name: 'Dashboard', exact: true }).click()
     task = { ...task!, state: 'succeeded', response: { status: 'score_warning', score: 5, reasoning: 'Preserved application result', company: 'Test employer', role: 'Engineer' } }
-    await page.locator('aside').getByRole('link', { name: 'Generate', exact: true }).click()
-    await expect(page.getByRole('button', { name: 'Resume', exact: true })).toHaveAttribute('aria-pressed', 'true')
-    await page.getByRole('button', { name: 'AI Apply', exact: true }).click()
+    await page.goto('/')
+    await toggle.click()
     await expect(page.getByText('Preserved application result')).toBeVisible()
     expect(starts).toBe(1)
     await input.fill('')
     await expect(input).toHaveValue('')
     await page.locator('aside').getByRole('link', { name: 'Dashboard', exact: true }).click()
-    await page.locator('aside').getByRole('link', { name: 'Generate', exact: true }).click()
+    await page.goto('/generate')
+    await page.goto('/?tab=apply')
     await expect(input).toHaveValue('')
     await page.reload()
+    await toggle.click()
     await expect(input).toHaveValue('')
     await expect(page.getByText('Preserved application result')).toHaveCount(0)
     expect(starts).toBe(1)
   })
 
   test('returns to the last selected tab instead of an old AI Apply draft', async ({ page }) => {
-    await page.getByRole('button', { name: 'AI Apply', exact: true }).first().click()
+    await page.goto('/?tab=apply')
     await page.getByPlaceholder('https://linkedin.com/jobs/view/… or https://seek.com.au/job/…').fill('https://www.seek.com.au/job/12345678')
+    await page.goto('/generate')
     for (const tab of ['Resume', 'Cover Letter', 'Questions', 'Job Fit']) {
       await page.getByRole('button', { name: tab, exact: true }).click()
       await page.locator('aside').getByRole('link', { name: 'Dashboard', exact: true }).click()
@@ -104,4 +108,44 @@ test.describe('Generate page', () => {
       await expect(page.getByRole('button', { name: tab, exact: true })).toHaveAttribute('aria-pressed', 'true')
     })
   }
+})
+
+test('Dashboard keeps bot controls and AI Apply cancellation independent', async ({ page, request }) => {
+  await registerAndInjectTokens(page, request)
+  let stops = 0
+  let cancels = 0
+  let task: ApplyTask | null = null
+  await page.route('**/api/bot/status', route => route.fulfill({ json: { state: 'running', platform: 'seek', today_count: 1, daily_limit: 20 } }))
+  await page.route('**/api/bot/stop', route => {
+    stops++
+    return route.fulfill({ json: {} })
+  })
+  await page.route('**/api/bot/apply-tasks/current', route => route.fulfill({ json: { task } }))
+  await page.route('**/api/bot/apply-tasks', route => {
+    task = { ...route.request().postDataJSON(), state: 'running', started_at: new Date().toISOString() }
+    return route.fulfill({ json: task })
+  })
+  await page.route('**/api/bot/apply-tasks/*/cancel', route => {
+    cancels++
+    task = { ...task!, state: 'cancelled', error: 'AI Apply cancelled' }
+    return route.fulfill({ json: {} })
+  })
+  await page.goto('/')
+  const stop = page.getByRole('button', { name: 'Stop automation' })
+  const toggle = page.locator('.ai-toggle')
+  await expect(stop).toBeEnabled()
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false')
+  await toggle.click()
+  await page.getByLabel('Job posting URL').fill('https://www.seek.com.au/job/12345678')
+  await page.getByRole('button', { name: 'Apply now' }).click()
+  await expect(toggle).toContainText('Running')
+  await expect(stop).toBeEnabled()
+  await page.getByRole('button', { name: 'Cancel', exact: true }).click()
+  await expect(toggle).toContainText('Cancelled')
+  await expect(stop).toBeEnabled()
+  expect(cancels).toBe(1)
+  expect(stops).toBe(0)
+  await page.setViewportSize({ width: 390, height: 844 })
+  await expect(page.getByRole('button', { name: 'Apply now' })).toBeVisible()
+  await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
 })

@@ -142,13 +142,18 @@ func (r Requirement) Key() string {
 }
 
 type Evidence struct {
-	Source   string `json:"source"` // profile|preferences|confirmation
+	Origin   string `json:"origin,omitempty"` // cv|linkedin|candidate for profile evidence
+	Source   string `json:"source"`           // profile|preferences|confirmation
 	Path     string `json:"path"`
 	Revision string `json:"revision"`
 	Quote    string `json:"quote,omitempty"`
 }
 
 type Fact struct {
+	// The private vocabulary actually presented when a set was confirmed.
+	OptionDomain []string `json:"option_domain,omitempty"`
+	// Only typed confirmations require a matching versioned interpretation.
+	SemanticKey  string            `json:"semantic_key,omitempty"`
 	ID           string            `json:"id"`
 	Owner        string            `json:"-"`
 	Concept      string            `json:"concept"`
@@ -189,6 +194,7 @@ type Option struct {
 }
 
 type ControlSpec struct {
+	Locale     string      `json:"locale,omitempty"`
 	Kind       ControlKind `json:"kind"`
 	Required   bool        `json:"required"`
 	Validation string      `json:"validation,omitempty"`

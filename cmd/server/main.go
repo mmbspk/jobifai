@@ -37,6 +37,7 @@ import (
 	"github.com/user/jobifai/internal/resource"
 	"github.com/user/jobifai/internal/resume"
 	"github.com/user/jobifai/internal/retention"
+	"github.com/user/jobifai/internal/scraper"
 	"github.com/user/jobifai/internal/usage"
 	"github.com/user/jobifai/internal/version"
 	jobws "github.com/user/jobifai/internal/ws"
@@ -326,6 +327,7 @@ func main() {
 		StylesDir:            documents.StylesDirRelative,
 		FileToText:           resume.TextFromReader,
 		FetchJobPage:         resume.FetchJobPage,
+		FetchJobLocation:     scraper.FetchJobLocation,
 		JobPages:             pageStore,
 		QuestionCatalog:      &questions.Store{DB: database},
 		FetchVerifiedJobPage: botMgr.FetchJobPage,
@@ -420,6 +422,19 @@ func main() {
 			}
 			return resume.NewQuestionAnswerer(qC)
 		},
+		SalaryResearcherFactory: func(userID string) handler.JobSalaryResearcher {
+			_, _, _, client, _ := buildLLMDeps(userID, userTypeChecker, cfgStore, secretsStore, usageStore.For(userID), quotaSvc, usageLedger, policyStore, catalog, llmReuseStore)
+			if client == nil {
+				return nil
+			}
+			isAdmin, isTester := userTypeChecker(userID)
+			gs := config.ResolveOperationalSettings(cfgStore, userID, isAdmin || isTester)
+			salaryC, err := taskApply(client, gs, policyStore, catalog, "salary_research")
+			if err != nil {
+				return nil
+			}
+			return resume.NewSalaryResearcher(salaryC)
+		},
 		LLMConnectionTester: func(ctx context.Context, userID string) (string, string, int64, error) {
 			_, _, _, client, _ := buildLLMDeps(userID, userTypeChecker, cfgStore, secretsStore, usageStore.For(userID), quotaSvc, usageLedger, policyStore, catalog, llmReuseStore)
 			if client == nil {
@@ -441,6 +456,9 @@ func main() {
 
 	// ── Background: sweep expired verification tokens daily ─────────────
 	go func() {
+		if err := (&questions.Store{DB: database}).PruneTraining(shutdownCtx); err != nil {
+			log.Warn().Err(err).Msg("training retention sweep failed")
+		}
 		if err := pageStore.PurgePrivateCaptures(shutdownCtx); err != nil {
 			log.Error().Err(err).Msg("purge expired page captures")
 		}
@@ -449,6 +467,9 @@ func main() {
 		for {
 			select {
 			case <-ticker.C:
+				if err := (&questions.Store{DB: database}).PruneTraining(shutdownCtx); err != nil {
+					log.Warn().Err(err).Msg("training retention sweep failed")
+				}
 				if err := pageStore.PurgePrivateCaptures(shutdownCtx); err != nil {
 					log.Error().Err(err).Msg("purge expired page captures")
 				}

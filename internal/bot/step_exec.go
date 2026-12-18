@@ -18,6 +18,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"github.com/user/jobifai/internal/domain"
 	"time"
 )
 
@@ -143,9 +144,11 @@ type StepExecResult struct {
 
 // StepExecutor runs the bounded execution loop for one form step.
 type StepExecutor struct {
-	Bounds     StepExecBounds
-	Guard      *SubmitGuard
-	NoProgress *noProgressTracker
+	permissionLoader func() *domain.ResumeProfile
+	permissions      []permissionCheck
+	Bounds           StepExecBounds
+	Guard            *SubmitGuard
+	NoProgress       *noProgressTracker
 	// BeforeSideEffect rechecks attempt policy at every fill, navigation and submit.
 	BeforeSideEffect func(context.Context) error
 	// AfterFieldFill persists exact use evidence before navigation or Submit.
@@ -186,6 +189,16 @@ func (se *StepExecutor) ExecuteStep(ctx context.Context, snap StepSnapshot, inte
 		return result, nil
 	}
 
+	firstPermission := len(se.permissions)
+	for _, r := range interp.Fields {
+		if r.permission != nil && r.Action == ActionFill && !r.Pending {
+			f, ok := snap.FieldByRef(r.Ref)
+			if !ok {
+				return StepExecResult{Outcome: StepOutcomeError}, errAdaptiveQuestionReview
+			}
+			se.permissions = append(se.permissions, permissionCheck{StepSnapshot{Platform: snap.Platform, EmployerKey: snap.EmployerKey}, f, *r.permission, r.Value})
+		}
+	}
 	// Fill each non-pending, non-filled field.
 	filledThisStep := 0
 	attemptedThisStep := 0
@@ -240,6 +253,9 @@ func (se *StepExecutor) ExecuteStep(ctx context.Context, snap StepSnapshot, inte
 					result.Outcome, result.Err = StepOutcomeError, err
 					return result, err
 				}
+			}
+			if err := se.checkPermissions(); err != nil {
+				return StepExecResult{Outcome: StepOutcomeError, Err: err}, err
 			}
 			fillResult = filler.Fill(ctx, f, res)
 			if errors.Is(fillResult.Err, errAdaptiveDocumentReview) {
@@ -311,12 +327,24 @@ func (se *StepExecutor) ExecuteStep(ctx context.Context, snap StepSnapshot, inte
 		se.NoProgress.reset()
 	}
 
+	// The policy can change in the DOM after an input event. Re-read the
+	// current step's controls before leaving the page.
+	for _, c := range se.permissions[firstPermission:] {
+		checker, ok := filler.(permissionControlChecker)
+		if !ok || checker.checkPermissionControl(ctx, c.field) != nil {
+			err := fmt.Errorf("%w: permission control changed after fill", errAdaptiveQuestionReview)
+			return StepExecResult{Outcome: StepOutcomeError, Err: err}, err
+		}
+	}
 	// Check if submit button is ready.
 	if se.BeforeSideEffect != nil {
 		if err := se.BeforeSideEffect(ctx); err != nil {
 			result.Outcome, result.Err = StepOutcomeError, err
 			return result, err
 		}
+	}
+	if err := se.checkPermissions(); err != nil {
+		return StepExecResult{Outcome: StepOutcomeError, Err: err}, err
 	}
 	if filler != nil {
 		ready, err := filler.IsSubmitReady(ctx)
@@ -332,6 +360,9 @@ func (se *StepExecutor) ExecuteStep(ctx context.Context, snap StepSnapshot, inte
 					return ErrNoActiveAttempt
 				}
 				if err := ctx.Err(); err != nil {
+					return err
+				}
+				if err := se.checkPermissions(); err != nil {
 					return err
 				}
 				if err := se.Guard.PersistIntent(); err != nil {
@@ -400,4 +431,29 @@ func (t *noProgressTracker) increment() bool {
 
 func (t *noProgressTracker) reset() {
 	t.count = 0
+}
+
+type permissionCheck struct {
+	snap     StepSnapshot
+	field    SnapField
+	decision domain.PermissionDecision
+	value    string
+}
+
+// Keep earlier steps covered through submit, including expiry during a wait.
+func (se *StepExecutor) checkPermissions() error {
+	if len(se.permissions) == 0 {
+		return nil
+	}
+	if se.permissionLoader == nil {
+		return errAdaptiveQuestionReview
+	}
+	p := se.permissionLoader()
+	for _, c := range se.permissions {
+		r, ok := standingPermission(p, c.snap, c.field)
+		if !ok || r.permission == nil || *r.permission != c.decision || r.Value != c.value || r.Pending {
+			return fmt.Errorf("%w: permission changed before use", errAdaptiveQuestionReview)
+		}
+	}
+	return nil
 }

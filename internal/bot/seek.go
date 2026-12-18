@@ -65,17 +65,19 @@ func detectSeekEasyApply(page *rod.Page) bool {
 		}
 		function isExternalHref(href) {
 			if (!href) return false;
-			const h = href.toLowerCase().trim();
-			if (!h || h.startsWith('/') || h.includes('seek.com')) return false;
-			return h.startsWith('http');
+			try {
+				const u = new URL(href, location.href);
+				const host = u.hostname.toLowerCase();
+				return u.protocol !== 'https:' || !(host === 'seek.com' || host.endsWith('.seek.com') || host === 'seek.com.au' || host.endsWith('.seek.com.au'));
+			} catch { return true; }
 		}
 		function isSeekApplyHref(href) {
 			if (!href) return false;
-			let h = href.toLowerCase().trim();
-			if (!h) return false;
-			if (!h.startsWith('http')) h = 'https://www.seek.com.au' + (h.startsWith('/') ? h : '/' + h);
-			if (!h.includes('seek.com')) return false;
-			return h.includes('/apply') || h.includes('application');
+			if (isExternalHref(href)) return false;
+			try {
+				const u = new URL(href, location.href);
+				return /\/apply(?:\/|$)/.test(u.pathname);
+			} catch { return false; }
 		}
 		const controls = [
 			...document.querySelectorAll("[data-automation='job-detail-apply']"),
@@ -92,9 +94,6 @@ func detectSeekEasyApply(page *rod.Page) bool {
 			if (isExternalHref(href)) continue;
 			if (t.includes('quick apply')) viaQuickLabel = true;
 			if (isSeekApplyHref(href)) viaSeekHref = true;
-			if (!viaSeekHref && el.matches("[data-automation='job-detail-apply'], [data-automation='job-detail-apply-link']")) {
-				viaSeekHref = true;
-			}
 		}
 		return { match: viaQuickLabel || viaSeekHref, viaSeekHref };
 	}`
@@ -339,7 +338,7 @@ func runSeek(ctx context.Context, b *Bot) {
 		b.mu.Unlock()
 		return
 	}
-	defer func() { _ = br.Close() }()
+	defer func() { b.closeSearchBrowser(br, page) }()
 	defer b.installRunBrowser(&br, &page)()
 	defer func() {
 		if b.cfg.BrowserMeter != nil {
@@ -855,6 +854,12 @@ func (b *Bot) processSeekJob(ctx context.Context, br *rod.Browser, job seekJob) 
 }
 
 func (b *Bot) processSeekJobEvaluation(ctx context.Context, br *rod.Browser, job seekJob, reevaluate bool) bool {
+	release, err := b.reserveApplication(domain.PlatformSeek, job.URL, job.ID)
+	if err != nil {
+		b.log.Info().Msgf("seek: skip (%s)", err)
+		return false
+	}
+	defer release()
 	br, _ = b.currentRunBrowser(br, nil)
 	b.log.Info().Str("job_id", job.ID).Str("url", redactURL(job.URL)).Str("role", job.Title).Str("company", job.Company).Msgf("seek: processing, %q @ %s", job.Title, job.Company)
 
@@ -1293,10 +1298,16 @@ func (b *Bot) processTopMatchesQuickApply(ctx context.Context, br *rod.Browser, 
 		}
 		_ = page.Close()
 
+		release, reserveErr := b.reserveApplication(domain.PlatformSeek, p.link, p.jobID)
+		if reserveErr != nil {
+			b.log.Info().Err(reserveErr).Msgf("seek: top-matches recheck: application reservation denied for %q", p.role)
+			continue
+		}
 		job := seekJob{ID: p.jobID, Company: p.company, Title: p.role, Location: p.location, URL: p.link, EasyApply: true}
 		lazy := &lazyDocGen{b: b, ctx: ctx, job: linkedInJob{ID: p.jobID, Company: p.company, Title: p.role, URL: p.link, Location: p.location}, jobDesc: jobDetails.Description}
 
 		outcome := b.submitSeekApplication(ctx, br, job, lazy, p.score, "", p.halalVerdict, b.llmSnapshot())
+		release()
 		switch outcome {
 		case seekSubmitHeld:
 			return applied
@@ -2253,7 +2264,12 @@ func (b *Bot) seekPersistSession(page *rod.Page) {
 			SameSite: string(c.SameSite),
 		})
 	}
-	if raw, marshalErr := browser.MarshalCookies(fresh); marshalErr != nil {
+	storage, err := browser.CaptureLocalStorage(page, "seek")
+	if err != nil {
+		b.log.Warn().Err(err).Msg("seek: failed to capture refreshed authentication storage")
+		return
+	}
+	if raw, marshalErr := json.Marshal(browser.SessionState{Cookies: fresh, LocalStorage: storage}); marshalErr != nil {
 		b.log.Warn().Err(marshalErr).Msg("seek: failed to marshal refreshed session cookies")
 	} else if err := b.cfg.Sessions.Save(b.cfg.UserID, string(b.cfg.Platform), "session", raw); err != nil {
 		b.log.Warn().Err(err).Msg("seek: failed to refresh session cookies")

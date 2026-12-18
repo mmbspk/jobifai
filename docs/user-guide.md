@@ -72,6 +72,13 @@ Go to the **Dashboard**, select a platform (LinkedIn or Seek), and click **Start
 
 The Dashboard is the main control panel.
 
+AI Apply uses the same application-question side panel as the bot. When it shows
+**Action needed**, click **View questions** to answer there, rather than in the
+AI Apply card. Closing the side panel keeps your answer drafts.
+Skipped applications show **Skipped**, not **Action needed**. Deferred
+applications show **Ready to retry** after their answer is saved; use
+**View questions** to retry them.
+
 ### Bot status
 
 A status card at the top shows the current bot state:

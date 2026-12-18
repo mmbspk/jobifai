@@ -62,3 +62,36 @@ func TestAnswerOutcomesCountEachFieldOnceWithItsFinalOutcome(t *testing.T) {
 	require.NoError(t, db.QueryRow(`SELECT COUNT(*) FROM answer_outcomes`).Scan(&count))
 	assert.Equal(t, 2, count, "nothing is recorded without an attempt")
 }
+
+func TestTrainingOutcomeReplayAndOutage(t *testing.T) {
+	db := openMappingDB(t)
+	_, err := db.Exec("INSERT INTO users(id,email,password_hash) VALUES('candidate','candidate@fixture.test','fixture')")
+	require.NoError(t, err)
+	b := New(Config{DB: db, UserID: "candidate"})
+	lazy := &lazyDocGen{b: b, attemptID: "attempt-1"}
+	const secret = "private@fixture.test"
+	snap := makeSnap(SnapField{Ref: "f0", Type: SnapTypeText, Label: "Notice period"}, SnapField{Ref: "f1", Type: SnapTypeText, Label: secret, HelpText: secret, ValidationErr: secret})
+	snap.Platform = secret
+	interp := StepInterpretation{Fields: []FieldResolution{{Ref: "f0", Action: ActionFill, Source: SourceLLM, Value: secret}, {Ref: "f1", Pending: true, Action: ActionSkip, Reason: secret}}}
+	for range 2 {
+		b.recordAnswerOutcomes(context.Background(), lazy, snap, interp)
+		b.reportValidation(context.Background(), lazy, snap, interp, []string{"f0", "f1"}, []string{"f0"})
+	}
+	var count int
+	var raw string
+	require.NoError(t, db.QueryRow("SELECT COUNT(*),group_concat(metadata) FROM question_training_events").Scan(&count, &raw))
+	require.Equal(t, 4, count)
+	require.NotContains(t, raw, secret)
+	for _, term := range []string{"model", "abstained", "validation_rejected", "technical", "excluded"} {
+		require.Contains(t, raw, term)
+	}
+	require.NoError(t, db.QueryRow("SELECT group_concat(platform||reason||field_key) FROM answer_outcomes").Scan(&raw))
+	require.NotContains(t, raw, secret)
+	_, err = db.Exec("DROP TABLE question_training_events")
+	require.NoError(t, err)
+	lazy.attemptID = "attempt-2"
+	b.recordAnswerOutcomes(context.Background(), lazy, snap, interp)
+	b.reportValidation(context.Background(), lazy, snap, interp, []string{"f0", "f1"}, []string{"f0"})
+	require.NoError(t, db.QueryRow("SELECT COUNT(*) FROM answer_outcomes").Scan(&count))
+	require.Equal(t, 4, count)
+}

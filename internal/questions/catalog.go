@@ -10,8 +10,11 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"reflect"
 	"regexp"
+	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"unicode"
 
@@ -68,9 +71,10 @@ func Signature(s Shape) string {
 }
 
 var (
-	emailPattern = regexp.MustCompile(`[^\s@]+@[^\s@]+\.[^\s@]+`)
-	urlPattern   = regexp.MustCompile(`(?i)\b(https?://|www\.)`)
-	digitsRun    = regexp.MustCompile(`\d[\d\s().+-]{6,}\d`)
+	identifierPattern = regexp.MustCompile(`(?i)(?:\b(?:candidate|account|employee|applicant|application|customer|passport|tax|user|employer)[ _-]*(?:id|number|no\b)|\b[0-9a-f]{8}-[0-9a-f-]{20,}|\b[a-z][a-z0-9_-]*[0-9]{4,}[a-z0-9_-]*\b|[a-z0-9-]+\.(?:com|org|net|io|dev|test|example)\b|[\x00-\x08\x0b\x0c\x0e-\x1f@]|\p{Cf})`)
+	emailPattern      = regexp.MustCompile(`[^\s@]+@[^\s@]+\.[^\s@]+`)
+	urlPattern        = regexp.MustCompile(`(?i)\b(https?://|www\.)`)
+	digitsRun         = regexp.MustCompile(`\d[\d\s().+-]{6,}\d`)
 )
 
 const maxShareableLength = 600
@@ -80,24 +84,28 @@ const maxShareableLength = 600
 // private tokens (name, email, phone, address...) stays private.
 func Shareable(s Shape, privateTokens []string) bool {
 	n := Normalize(s)
-	if n.Text == "" || n.Kind == "" || n.Kind == answerkit.UploadControl {
+	if n.Text == "" || !slices.Contains([]answerkit.ControlKind{answerkit.TextControl, answerkit.TextareaControl, answerkit.NumberControl, answerkit.DateControl, answerkit.ChooseOne, answerkit.ChooseMany, answerkit.AutocompleteControl}, n.Kind) {
 		return false
 	}
 	parts := append([]string{n.Text, n.Help}, n.Options...)
 	total := 0
 	for _, p := range parts {
 		total += len(p)
-		if emailPattern.MatchString(p) || urlPattern.MatchString(p) || digitsRun.MatchString(p) {
+		if identifierPattern.MatchString(p) || emailPattern.MatchString(p) || urlPattern.MatchString(p) || digitsRun.MatchString(p) {
 			return false
 		}
 	}
 	if total > maxShareableLength {
 		return false
 	}
-	joined := " " + strings.Join(parts, " ") + " "
+	words := func(text string) string {
+		return " " + strings.Join(strings.FieldsFunc(text, func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsNumber(r) }), " ") + " "
+	}
+	joined := strings.Join(parts, " ")
+	normalizedWords := words(joined)
 	for _, token := range privateTokens {
 		t := normalize(token)
-		if len([]rune(t)) >= 3 && strings.Contains(joined, " "+t+" ") || len([]rune(t)) >= 6 && strings.Contains(joined, t) {
+		if len([]rune(t)) >= 2 && words(t) != "  " && strings.Contains(normalizedWords, words(t)) || len([]rune(t)) >= 6 && strings.Contains(joined, t) {
 			return false
 		}
 	}
@@ -122,11 +130,65 @@ func shareableRequirement(r answerkit.Requirement) (answerkit.Requirement, error
 	return r, nil
 }
 
+// A verifier may return structured fields that never appeared in the DOM.
+// Only known public units, placeholders and grounded qualifiers may be shared.
+func publicParameters(s Shape, r answerkit.Requirement, tokens []string) bool {
+	switch r.Unit {
+	case "", "days", "weeks", "months", "years", "hours/week", "hours", "percent":
+	default:
+		return false
+	}
+	text := normalize(s.Text + " " + s.Help)
+	if t := r.Threshold; t != nil {
+		if t.Kind != answerkit.Number || t.Validate() != nil || !slices.Contains([]string{"years", "months", "weeks", "days", "hours/week", "percent"}, t.Unit) || !strings.Contains(text, strconv.FormatFloat(*t.Numeric, 'f', -1, 64)) {
+			return false
+		}
+	}
+	for k, v := range r.Qualifiers {
+		switch k {
+		case "country", "skill", "language", "licence", "credential", "issuer", "level", "subject":
+			if k == "country" && v == "@job.country" {
+				continue
+			}
+			if normalize(v) == "" || !strings.Contains(text, normalize(v)) || !Shareable(Shape{Kind: answerkit.TextControl, Text: v}, tokens) {
+				return false
+			}
+		case "currency":
+			if len(v) != 3 || !strings.Contains(text, strings.ToLower(v)) {
+				return false
+			}
+		case "basis":
+			if !slices.Contains([]string{"base", "total"}, v) {
+				return false
+			}
+		case "pay_period":
+			if !slices.Contains([]string{"hour", "day", "week", "month", "year"}, v) {
+				return false
+			}
+		case "willing_up_to":
+			if Describe(s.Text, s.Help).Requirement.Qualifiers[k] != v {
+				return false
+			}
+		default:
+			return false
+		}
+	}
+	return true
+}
+
 var ErrNotShareable = errors.New("question meaning is not shareable")
 
 type Store struct{ DB *sql.DB }
 
 // Lookup returns a meaning confirmed by enough distinct users and undisputed.
+// Unseen distinguishes a new shape from pending or disputed interpretations.
+// A private literal match must never bypass shared review or rejection.
+func (s *Store) Unseen(ctx context.Context, shape Shape) bool {
+	var seen bool
+	err := s.DB.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM question_meanings WHERE signature=?)", Signature(shape)).Scan(&seen)
+	return err == nil && !seen
+}
+
 func (s *Store) Lookup(ctx context.Context, shape Shape) (Meaning, bool, error) {
 	sig := Signature(shape)
 	var req, opts string
@@ -156,12 +218,46 @@ func (s *Store) RecordVerified(ctx context.Context, user string, shape Shape, re
 	if user == "" {
 		return errors.New("question sighting requires an owner")
 	}
-	if !Shareable(shape, privateTokens) {
+	privateTokens = append(slices.Clone(privateTokens), req.Scope.Employer, req.Scope.Job)
+	if !Shareable(shape, privateTokens) || !publicParameters(shape, req, privateTokens) {
 		return ErrNotShareable
 	}
 	req, err := shareableRequirement(req)
 	if err != nil {
 		return errors.Join(ErrNotShareable, err)
+	}
+	if shape.Kind == answerkit.ChooseMany {
+		// Recompute from the public shape. Never persist a supplied selection.
+		derived, ok := ManyOptions(shape, req)
+		if !ok {
+			return ErrNotShareable
+		}
+		options = derived
+	}
+	if shape.Kind == answerkit.ChooseOne {
+		derived, ok := DeriveOptionMeanings(req, shape.Options)
+		if !ok || len(derived) != len(options) {
+			return ErrNotShareable
+		}
+		// Reject injected option payloads even if their labels look harmless.
+		expected := map[string]OptionMeaning{}
+		for _, o := range derived {
+			o.Label = normalize(o.Label)
+			expected[o.Label] = o
+		}
+		for _, o := range options {
+			o.Label = normalize(o.Label)
+			if !reflect.DeepEqual(expected[o.Label], o) {
+				return ErrNotShareable
+			}
+			delete(expected, o.Label)
+		}
+		if len(expected) != 0 {
+			return ErrNotShareable
+		}
+		options = derived
+	} else if shape.Kind != answerkit.ChooseMany && (len(options) > 0 || len(shape.Options) > 0) {
+		return ErrNotShareable
 	}
 	norm := Normalize(shape)
 	normalized := make([]OptionMeaning, 0, len(options))
@@ -339,7 +435,10 @@ func Bind(m Meaning, scope answerkit.Scope, context map[string]string) (answerki
 func Options(m Meaning, current []answerkit.Option) ([]answerkit.Option, bool) {
 	byLabel := make(map[string]OptionMeaning, len(m.Options))
 	for _, o := range m.Options {
-		byLabel[o.Label] = o
+		if _, exists := byLabel[normalize(o.Label)]; exists {
+			return nil, false
+		}
+		byLabel[normalize(o.Label)] = o
 	}
 	// Pay bands are read again from the current labels, so a band stored
 	// before a reading rule was tightened (such as "€100.000" taken as 100)
@@ -354,8 +453,14 @@ func Options(m Meaning, current []answerkit.Option) ([]answerkit.Option, bool) {
 		}
 	}
 	out := make([]answerkit.Option, len(current))
+	seen := map[string]bool{}
 	for i, o := range current {
-		meaning, ok := byLabel[normalize(o.Label)]
+		label := normalize(o.Label)
+		if label == "" || seen[label] {
+			return nil, false
+		}
+		seen[label] = true
+		meaning, ok := byLabel[label]
 		if !ok {
 			return nil, false
 		}

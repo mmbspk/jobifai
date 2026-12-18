@@ -31,3 +31,7 @@ type ExportedFormFieldOption = formFieldOption
 func ExportCaptureStepSnapshot(fields []formField, navActions []SnapNav, platform string, stepIndex int, stepTitle string) StepSnapshot {
 	return captureStepSnapshot(fields, navActions, platform, stepIndex, stepTitle)
 }
+
+func (m *Manager) AcquireApplyStreamForTest(ctx context.Context, userID string) (string, func(), error) {
+	return m.acquireStream(ctx, userID, "manual-stream", true)
+}

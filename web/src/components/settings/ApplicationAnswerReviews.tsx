@@ -4,6 +4,8 @@ import { Check } from 'lucide-react'
 import { settingsApi, type ApplicationAnswerReview, type AnswerMeaningConfirmation } from '../../api/settings'
 import { ApiError } from '../../api/client'
 import { Button } from '../Button'
+import { PermissionScope } from './PermissionScope'
+import { permissionInstruction } from '../../lib/applicationInput'
 import { OriginalAnswerControl } from './OriginalAnswerControl'
 import { AnswerMeaningControl } from './AnswerMeaningControl'
 import { answerJobContext, answerMeaningDraft } from '../../lib/applicationAnswerContext'
@@ -23,7 +25,7 @@ function requiredState(item: ApplicationAnswerReview) {
 
 function requiredHint(item: ApplicationAnswerReview) {
   switch (item.category) {
-    case 'permission': return 'Decide whether you give this permission. It is used only within the scope you choose.'
+    case 'permission': return item.verification_method ? 'Only this application by default.' : 'Your decision applies only to this question in the linked applications.'
     case 'conflict': return 'Your saved information allows more than one answer. Choose the answer to use.'
     case 'composition': return 'Write the answer you want to give.'
     case 'verification': return 'Check the answer for future use.'
@@ -33,6 +35,7 @@ function requiredHint(item: ApplicationAnswerReview) {
 
 export function ApplicationAnswerReviewRow({ item }: { item: ApplicationAnswerReview }) {
   const qc = useQueryClient()
+  const permission = item.category === 'permission'
   const original = item.suggested_answer ?? item.answer_used ?? ''
   const [editing, setEditing] = useState(false)
   const [answer, setAnswer] = useState(original)
@@ -46,10 +49,12 @@ export function ApplicationAnswerReviewRow({ item }: { item: ApplicationAnswerRe
     setEditField(item.field)
     setEditQuestion(item.question)
     setAnswer(original)
-    setReuse(answerMeaningDraft(item.question, original))
+    setReuse(permission ? undefined : answerMeaningDraft(item.question, original))
     setEditing(true)
   }
+  const instruction = permission && editVersion.revision === item.revision ? permissionInstruction(editQuestion, item.verification_method, answer) : undefined
   const changeAnswer = (value: string) => {
+    if (permission) { setReuse(undefined); setAnswer(value); return }
     if (reuse?.meaning.statement === answerMeaningDraft(editQuestion, answer).meaning.statement) {
       setReuse({ ...reuse, meaning: { ...reuse.meaning, statement: answerMeaningDraft(editQuestion, value).meaning.statement } })
     }
@@ -71,7 +76,8 @@ export function ApplicationAnswerReviewRow({ item }: { item: ApplicationAnswerRe
     onSuccess: async fresh => {
       setEditVersion({ revision: fresh.revision, profile_revision: fresh.profile_revision })
       setEditField(fresh.field)
-      if (reuse?.meaning.statement === answerMeaningDraft(editQuestion, answer).meaning.statement) {
+      if (permission) setReuse(undefined)
+      else if (reuse?.meaning.statement === answerMeaningDraft(editQuestion, answer).meaning.statement) {
         setReuse({ ...reuse, meaning: { ...reuse.meaning, statement: answerMeaningDraft(fresh.question, answer).meaning.statement } })
       }
       setEditQuestion(fresh.question)
@@ -85,7 +91,7 @@ export function ApplicationAnswerReviewRow({ item }: { item: ApplicationAnswerRe
   const fieldUnavailable = editField && (editField.version !== 1 || editField.truncated || !['select', 'radio', 'checkbox', 'number', 'text', 'textarea', 'date'].includes(editField.type) || ['select', 'radio', 'checkbox'].includes(editField.type) && !editField.options?.length)
   const invalidChoice = editField && ['select', 'radio'].includes(editField.type) && !editField.options?.includes(answer)
   const invalidMeaning = reuse && (!reuse.meaning.statement.trim() || reuse.meaning.kind === 'verification_consent' && (!reuse.meaning.decision || !reuse.meaning.methods?.length))
-  const state = item.source === 'profile_information' && !actionable ? 'Answered from your profile' : item.lifecycle === 'optional' ? 'Optional question. Answer it if you want it filled next time' : !actionable ? { resolved: 'Confirmed for future use', dismissed: 'Review dismissed', outdated: 'Saved facts changed since this review', superseded: 'A newer decision replaced this review' }[item.lifecycle as 'resolved'] || 'Previous review' : item.status === 'required' ? requiredState(item) : item.status === 'used' ? item.use_status === 'submitted' ? 'Answer submitted. Confirm for future use' : item.use_status === 'submission_unknown' ? 'Answer filled. Submission outcome unknown' : item.use_status === 'filled' ? 'Answer filled. Submission not confirmed' : 'Answer used. Confirm for future use' : 'Suggestion. Not used in an application'
+  const state = item.confirmation?.scope.exact_jobs?.length ? 'Application-only decision' : item.source === 'profile_information' && !actionable ? 'Answered from your profile' : item.lifecycle === 'optional' ? 'Optional question. Answer it if you want it filled next time' : !actionable ? { resolved: 'Confirmed for future use', dismissed: 'Review dismissed', outdated: 'Saved facts changed since this review', superseded: 'A newer decision replaced this review' }[item.lifecycle as 'resolved'] || 'Previous review' : item.status === 'required' ? requiredState(item) : item.status === 'used' ? item.use_status === 'submitted' ? 'Answer submitted. Confirm for future use' : item.use_status === 'submission_unknown' ? 'Answer filled. Submission outcome unknown' : item.use_status === 'filled' ? 'Answer filled. Submission not confirmed' : 'Answer used. Confirm for future use' : 'Suggestion. Not used in an application'
   return <article className="space-y-3 rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] p-4 sm:p-5">
     <p className="text-xs font-medium text-[var(--color-text-dim)]">{state}</p>
     {item.source === 'profile_information' && <p className="text-xs text-[var(--color-text-dim)]">Supported by current profile facts and independently verified. No further confirmation is needed.</p>}
@@ -96,23 +102,24 @@ export function ApplicationAnswerReviewRow({ item }: { item: ApplicationAnswerRe
     {item.use_status === 'replaced' && <p className="text-xs text-[var(--color-text-dim)]">This answer was filled, then replaced before submission.</p>}
     {item.answer_used && <div><p className="text-xs text-[var(--color-text-dim)]">Answer actually used</p><p className="mt-1 whitespace-pre-wrap break-words text-sm">{item.answer_used}</p></div>}
     {item.suggested_answer && item.suggested_answer !== item.answer_used && <div><p className="text-xs text-[var(--color-text-dim)]">Suggested answer for future use</p><p className="mt-1 whitespace-pre-wrap break-words text-sm">{item.suggested_answer}</p></div>}
-    {item.status === 'required' && <p className="text-sm text-[var(--color-text-dim)]">{requiredHint(item)} Other eligible applications can continue.</p>}
+    {actionable && item.status === 'required' && <p className="text-sm text-[var(--color-text-dim)]">{requiredHint(item)} Other eligible applications can continue.</p>}
     <p className="break-words text-xs text-[var(--color-text-dim)]">{context.label || 'Application context unavailable'}{(item.occurrence_count ?? 0) > 1 ? ` · ${item.occurrence_count} recorded encounters` : ''}</p>
     {item.evidence?.length ? <details className="text-xs text-[var(--color-text-dim)]"><summary className="min-h-8 cursor-pointer text-[var(--color-accent)] focus-visible:outline-2 focus-visible:outline-[var(--color-accent)]">View context and evidence</summary><ul className="list-disc space-y-1 pl-4">{item.evidence.map((e, i) => <li key={i}>{e}</li>)}</ul></details> : null}
     {actionable && (editing ? <form className="space-y-3" onSubmit={e => { e.preventDefault(); if (!conflict && !fieldUnavailable && !invalidChoice && !invalidMeaning) save.mutate({ value: answer, version: editVersion }) }}>
       <OriginalAnswerControl field={editField} value={answer} onChange={changeAnswer} />
-      {reuse && <AnswerMeaningControl value={reuse} onChange={setReuse} employer={context.employer} country={item.country} />}
-      <p className="text-xs text-[var(--color-text-dim)]">Confirm the information once. Jobifai can form answers to equivalent questions using different wording or input choices within your selected scope.</p>
+      {instruction && <PermissionScope instruction={instruction} scope={reuse?.scope ?? 'question'} employer={context.employer} country={item.country} onChange={scope => setReuse(scope === 'question' ? undefined : { ...instruction, scope })} />}
+      {!permission && reuse && <AnswerMeaningControl value={reuse} onChange={setReuse} employer={context.employer} country={item.country} />}
+      {!permission && <p className="text-xs text-[var(--color-text-dim)]">Confirm the information once. Jobifai can form answers to equivalent questions using different wording or input choices within your selected scope.</p>}
       <div className="flex flex-wrap gap-2">
-        <Button type="submit" disabled={!answer.trim() || conflict || !!fieldUnavailable || !!invalidChoice || !!invalidMeaning} loading={save.isPending}>Save and confirm for future use</Button>
+        <Button type="submit" disabled={!answer.trim() || conflict || !!fieldUnavailable || !!invalidChoice || !!invalidMeaning} loading={save.isPending}>{permission ? 'Save decision' : 'Save and confirm for future use'}</Button>
         <Button variant="secondary" disabled={save.isPending} onClick={() => { setEditing(false); setReuse(undefined) }}>Cancel</Button>
       </div>
     </form> : <div className="flex flex-wrap gap-2">
-      <Button disabled={!original.trim()} onClick={beginEditing}>Confirm for future use</Button>
-      <Button variant="secondary" onClick={beginEditing}>{original ? 'Edit for future use' : 'Add answer'}</Button>
+      {!permission && <Button disabled={!original.trim()} onClick={beginEditing}>Confirm for future use</Button>}
+      <Button variant="secondary" onClick={beginEditing}>{permission ? 'Answer question' : original ? 'Edit for future use' : 'Add answer'}</Button>
       <Button variant="secondary" loading={dismiss.isPending} disabled={save.isPending} onClick={() => dismiss.mutate()}>Dismiss review</Button>
     </div>)}
-    {actionable && !editing && <p className="text-xs text-[var(--color-text-dim)]">Review the information to remember and where Jobifai can reuse it before confirming.</p>}
+    {actionable && !permission && !editing && <p className="text-xs text-[var(--color-text-dim)]">Review the information to remember and where Jobifai can reuse it before confirming.</p>}
     {context.url && <a className="inline-flex min-h-11 items-center text-xs text-[var(--color-accent)] hover:underline focus-visible:outline-2 focus-visible:outline-[var(--color-accent)]" href={context.url} target="_blank" rel="noopener noreferrer">View job description</a>}
     {save.isError && <p role="alert" className="text-sm text-red-400">{save.error instanceof Error ? save.error.message : 'Could not confirm this answer.'} Your draft is still here.</p>}
     {conflict && <Button variant="secondary" loading={refresh.isPending} onClick={() => refresh.mutate()}>Refresh review before retrying</Button>}

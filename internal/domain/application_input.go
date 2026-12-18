@@ -1,6 +1,7 @@
 package domain
 
 import (
+	"context"
 	"errors"
 	"fmt"
 )
@@ -43,18 +44,30 @@ type ApplicationInputJob struct {
 	Source   string `json:"source"`
 }
 
+type ApplicationInputGroup struct {
+	Key         string   `json:"key"`
+	Options     []string `json:"options,omitempty"`
+	CanRemember bool     `json:"can_remember,omitempty"`
+}
+
 // ApplicationInputRequest asks the candidate for one required answer. It is
 // linked to the existing application answer review, which stays the only
 // authority for the saved answer.
 type ApplicationInputRequest struct {
-	ID       string                  `json:"id"`
-	ReviewID string                  `json:"review_id"`
-	Kind     ApplicationInputKind    `json:"kind"`
-	State    ApplicationInputState   `json:"state"`
-	Question string                  `json:"question"`
-	Reason   string                  `json:"reason"`
-	Field    *ApplicationAnswerField `json:"field,omitempty"`
-	Country  string                  `json:"country,omitempty"`
+	Group               *ApplicationInputGroup  `json:"group,omitempty"`
+	LiveAtAnswer        *bool                   `json:"live_at_answer,omitempty"`
+	ReviewReason        string                  `json:"-"`
+	EmployerScope       string                  `json:"-"`
+	PermissionDecisions []string                `json:"permission_decisions,omitempty"`
+	VerificationMethod  string                  `json:"verification_method,omitempty"`
+	ID                  string                  `json:"id"`
+	ReviewID            string                  `json:"review_id"`
+	Kind                ApplicationInputKind    `json:"kind"`
+	State               ApplicationInputState   `json:"state"`
+	Question            string                  `json:"question"`
+	Reason              string                  `json:"reason"`
+	Field               *ApplicationAnswerField `json:"field,omitempty"`
+	Country             string                  `json:"country,omitempty"`
 	// Evidence quotes saved information relevant to the question, from the
 	// linked review. Bounded and never secrets.
 	Evidence []string              `json:"evidence,omitempty"`
@@ -120,4 +133,14 @@ func (s ApplicationInputSettings) Normalized() ApplicationInputSettings {
 		s.MaxWaiting = d.MaxWaiting
 	}
 	return s
+}
+
+type applyTaskKey struct{}
+
+func WithApplyTaskID(ctx context.Context, id string) context.Context {
+	return context.WithValue(ctx, applyTaskKey{}, id)
+}
+func ApplyTaskID(ctx context.Context) string {
+	id, _ := ctx.Value(applyTaskKey{}).(string)
+	return id
 }
