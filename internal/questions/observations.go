@@ -39,8 +39,18 @@ func (s *Store) Observe(ctx context.Context, source TrainingSource, replay strin
 // Withdraw is owner scoped and idempotent. The receipt remains marked as
 // withdrawn until expiry so replay cannot reactivate an existing grant.
 func (s *Store) Withdraw(ctx context.Context, owner string) error {
-	_, err := s.DB.ExecContext(ctx, `UPDATE question_training_grants SET withdrawn_at=CURRENT_TIMESTAMP WHERE withdrawn_at IS NULL AND event_id IN (SELECT id FROM question_training_events WHERE user_id=?)`, owner)
-	return err
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err = tx.ExecContext(ctx, `UPDATE question_training_consents SET withdrawn_at=CURRENT_TIMESTAMP WHERE withdrawn_at IS NULL AND event_id IN (SELECT id FROM question_training_events WHERE user_id=?)`, owner); err != nil {
+		return err
+	}
+	if _, err = tx.ExecContext(ctx, `UPDATE question_training_grants SET withdrawn_at=CURRENT_TIMESTAMP WHERE withdrawn_at IS NULL AND event_id IN (SELECT id FROM question_training_events WHERE user_id=?)`, owner); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 func (s *Store) PruneTraining(ctx context.Context) error {

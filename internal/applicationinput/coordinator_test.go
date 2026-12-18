@@ -875,3 +875,45 @@ func TestStandingPermissionAPIs(t *testing.T) {
 		})
 	}
 }
+
+func TestWorldwidePermissionRoundTripAndNarrowing(t *testing.T) {
+	for _, settings := range []bool{false, true} {
+		t.Run(fmt.Sprintf("settings=%v", settings), func(t *testing.T) {
+			f := newFixture(t)
+			ctx := t.Context()
+			item := f.review(t, "Do you consent to a pre-employment background check?", "Acme")
+			item.Kind = domain.ApplicationInputPermission
+			item.Country = "Germany"
+			_, err := f.db.Exec("UPDATE application_answer_reviews SET country=? WHERE id=?", item.Country, item.ReviewID)
+			require.NoError(t, err)
+			_, err = f.db.Exec("UPDATE application_answer_encounters SET reason=?,job_id='linked' WHERE review_id=?", domain.ApplicationAnswerPermissionReason, item.ReviewID)
+			require.NoError(t, err)
+			_, err = f.coord.Await(ctx, WaitRequest{UserID: "candidate", Job: job("linked"), Items: []Item{item}})
+			require.NoError(t, err)
+			r := f.only(t, "candidate")
+			reuse := &domain.AnswerMeaningConfirmation{Scope: "equivalent", Meaning: domain.AnswerMeaning{Worldwide: true, PolicyVersion: 1, Kind: "verification_consent", Methods: []string{"background_check"}, Decision: "allow", Statement: "Question: " + item.Question + "\nConfirmed answer: Yes"}}
+			if settings {
+				_, err = f.answers.Confirm(ctx, "candidate", item.ReviewID, domain.ApplicationAnswerConfirmation{Revision: 1, Answer: "Yes", Reuse: reuse})
+			} else {
+				_, err = f.coord.Answer(ctx, "candidate", r.ID, AnswerRequest{Revision: r.Revision, Answer: "Yes", Reuse: reuse})
+			}
+			require.NoError(t, err)
+			records, err := f.answers.LoadConfirmedAnswers(ctx, "candidate")
+			require.NoError(t, err)
+			require.Len(t, records, 1)
+			a := records[0]
+			require.Equal(t, "Germany", a.Original.Country)
+			require.Empty(t, a.Scope.Country)
+			target := domain.PermissionTarget{Employer: "Other", Country: "Austria", Method: "background_check"}
+			require.Equal(t, "allow", domain.ResolvePermission(target, records, time.Now()).Decision)
+			m := a.Meaning
+			m.Worldwide = false
+			narrowed, err := f.answers.UpdateConfirmedAnswer(ctx, "candidate", a.ID, domain.ConfirmedAnswerUpdate{Revision: a.Revision, Scope: "equivalent", Meaning: &m})
+			require.NoError(t, err)
+			require.Equal(t, "Germany", narrowed.Scope.Country)
+			require.Equal(t, "ask", domain.ResolvePermission(target, []domain.ConfirmedApplicationAnswer{narrowed}, time.Now()).Decision)
+			_, err = f.answers.UpdateConfirmedAnswer(ctx, "candidate", a.ID, domain.ConfirmedAnswerUpdate{Revision: narrowed.Revision, Scope: "equivalent", Meaning: &a.Meaning})
+			require.Error(t, err)
+		})
+	}
+}

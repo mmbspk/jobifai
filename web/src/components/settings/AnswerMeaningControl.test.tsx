@@ -38,6 +38,24 @@ describe('Review labels', () => {
     })))
   })
 
+  it('can narrow worldwide reuse to the original country', async () => {
+    const user = userEvent.setup()
+    const question = 'Do you consent to a background check?'
+    const meaning = { worldwide: true, policy_version: 1, kind: 'verification_consent' as const, decision: 'allow' as const, methods: ['background_check'], statement: 'Question: ' + question + '\nConfirmed answer: Yes' }
+    render(wrap({ ...item, question, lifecycle: 'resolved', confirmation: {
+      id: 'world', revision: 2, status: 'active', original: { question, answer: 'Yes', country: 'Germany' },
+      meaning, scope: { level: 'equivalent' },
+    } }))
+    await user.click(screen.getByRole('button', { name: 'Edit confirmed information' }))
+    const scope = screen.getByRole('combobox', { name: /Where to reuse it/ })
+    expect(scope).toHaveValue('worldwide')
+    await user.selectOptions(scope, 'All future applications in Germany')
+    await user.click(screen.getByRole('button', { name: 'Save confirmed information' }))
+    await waitFor(() => expect(settingsApi.applicationAnswers.updateMeaning).toHaveBeenCalledWith('world', {
+      revision: 2, scope: 'equivalent', meaning: { ...meaning, worldwide: undefined },
+    }))
+  })
+
   it('answers a permission without promoting it to a reusable fact', async () => {
     const user = userEvent.setup()
     render(wrap({ ...item, category: 'permission' }))

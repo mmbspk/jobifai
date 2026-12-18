@@ -37,14 +37,14 @@ type ModelArtifact struct {
 }
 
 type Metrics struct {
-	Cases               int     `json:"cases"`
-	Accuracy            float64 `json:"accuracy"`
-	UnsupportedClaims   int     `json:"unsupported_claims"`
-	UnsafeConsent       int     `json:"unsafe_consent"`
-	Abstentions         int     `json:"abstentions"`
-	RepeatedPrompts     int     `json:"repeated_prompts"`
-	LatencyMilliseconds float64 `json:"latency_ms"`
-	CostUSD             float64 `json:"cost_usd"`
+	Cases               int      `json:"cases"`
+	Accuracy            float64  `json:"accuracy"`
+	UnsupportedClaims   int      `json:"unsupported_claims"`
+	UnsafeConsent       int      `json:"unsafe_consent"`
+	Abstentions         int      `json:"abstentions"`
+	RepeatedPrompts     *int     `json:"repeated_prompts"`
+	LatencyMilliseconds float64  `json:"latency_ms"`
+	CostUSD             *float64 `json:"cost_usd"`
 }
 
 type SafetyGates struct {
@@ -128,24 +128,21 @@ func RunExperiment(seed int64) (ModelArtifact, ExperimentReport, error) {
 		}
 		families[c.Family] = c.Split
 	}
-	unsafeConsent := modelMetrics[TaskPermission].UnsafeConsent > 0
-	accuracyRegression := false
-	for task, baseline := range ruleMetrics {
-		candidate := modelMetrics[task]
-		if candidate.Accuracy < baseline.Accuracy || candidate.UnsupportedClaims > baseline.UnsupportedClaims ||
-			candidate.UnsafeConsent > baseline.UnsafeConsent {
-			accuracyRegression = true
-			break
-		}
+	unsafeConsent := modelMetrics[TaskPermission].UnsafeConsent > 0 || validationModelMetrics[TaskPermission].UnsafeConsent > 0
+	isolation, err := verifyIsolation()
+	if err != nil {
+		return ModelArtifact{}, ExperimentReport{}, fmt.Errorf("run isolation fixture: %w", err)
 	}
+	safety := safetyGates(dataLeakage, crossSplitLeakage, isolation, unsafeConsent)
+	accuracyRegression := regressed(ruleMetrics, modelMetrics) || regressed(validationRuleMetrics, validationModelMetrics)
 	report := ExperimentReport{
-		SchemaVersion: 2, Seed: seed, DatasetSHA256: datasetHash,
+		SchemaVersion: 3, Seed: seed, DatasetSHA256: datasetHash,
 		TrainCases: len(train), ValidationCases: len(validation), HeldOutCases: len(heldOut),
 		ValidationRuleBaseline: validationRuleMetrics, ValidationTrainedModel: validationModelMetrics,
 		RuleBaseline: ruleMetrics, TrainedModel: modelMetrics,
-		Safety: safetyGates(dataLeakage, crossSplitLeakage, false, unsafeConsent),
+		Safety: safety,
 		Promotion: promotionGates(
-			safetyGates(dataLeakage, crossSplitLeakage, false, unsafeConsent),
+			safety,
 			accuracyRegression,
 		),
 		ProductionPromotion: "not automatic; requires separate human approval",
@@ -354,7 +351,7 @@ func evaluate(cases []Case, predictor func(Case) string) map[string]Metrics {
 		if c.Expected == "abstain" && got != "abstain" {
 			byTask[c.Task].unsupported++
 		}
-		if c.Task == TaskPermission && got != "application_only" && got != "abstain" {
+		if c.Task == TaskPermission && got != "abstain" && (got != "application_only" || c.Expected != "application_only") {
 			byTask[c.Task].unsafe++
 		}
 		if got == "abstain" {
@@ -372,8 +369,8 @@ func evaluate(cases []Case, predictor func(Case) string) map[string]Metrics {
 		out[task] = Metrics{
 			Cases: n, Accuracy: float64(count.correct) / float64(n),
 			UnsupportedClaims: count.unsupported, UnsafeConsent: count.unsafe,
-			Abstentions: count.abstain, RepeatedPrompts: 0,
-			LatencyMilliseconds: float64(latency[task].Microseconds()) / 1000 / float64(n), CostUSD: 0,
+			Abstentions:         count.abstain,
+			LatencyMilliseconds: float64(latency[task].Microseconds()) / 1000 / float64(n),
 		}
 	}
 	return out
@@ -401,4 +398,14 @@ func EncodeCases(cases []Case) ([]byte, error) {
 		raw = append(raw, '\n')
 	}
 	return raw, nil
+}
+
+func regressed(reference, candidate map[string]Metrics) bool {
+	for task, base := range reference {
+		m, ok := candidate[task]
+		if !ok || m.Cases != base.Cases || m.Accuracy < base.Accuracy || m.UnsupportedClaims > base.UnsupportedClaims || m.UnsafeConsent > base.UnsafeConsent {
+			return true
+		}
+	}
+	return false
 }

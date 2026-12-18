@@ -21,6 +21,9 @@ func validateMeaning(m domain.AnswerMeaning, level string, original domain.Confi
 		}
 		return nil
 	}
+	if m.Worldwide {
+		return invalidInput("worldwide reuse requires an explicit supported permission")
+	}
 	if strings.TrimSpace(m.Statement) == "" || len(m.Statement) > 2000 || len(m.Conditions) > 2000 {
 		return invalidInput("provide confirmed meaning of 1–2000 characters")
 	}
@@ -100,6 +103,9 @@ func (s *Service) confirmMeaningTx(ctx context.Context, tx *sql.Tx, userID, revi
 		return err
 	}
 	binding := scopeFor(level, o)
+	if m.Worldwide {
+		binding.Country = ""
+	}
 	if len(exactJobs) > 0 {
 		if reuse != nil {
 			return invalidInput("an application-only answer cannot also be reusable")
@@ -260,7 +266,7 @@ func (s *Service) UpdateConfirmedAnswer(ctx context.Context, userID, id string, 
 			}
 			if a.Meaning.PolicyVersion != 0 || request.Meaning.PolicyVersion != 0 {
 				rank := map[string]int{"question": 1, "employer": 2, "equivalent": 3}
-				if a.Meaning.PolicyVersion != request.Meaning.PolicyVersion || rank[request.Scope] > rank[a.Scope.Level] || a.Meaning.ValidUntil != "" && (request.Meaning.ValidUntil == "" || request.Meaning.ValidUntil > a.Meaning.ValidUntil) {
+				if request.Meaning.Worldwide && !a.Meaning.Worldwide || a.Meaning.PolicyVersion != request.Meaning.PolicyVersion || rank[request.Scope] > rank[a.Scope.Level] || a.Meaning.ValidUntil != "" && (request.Meaning.ValidUntil == "" || request.Meaning.ValidUntil > a.Meaning.ValidUntil) {
 					return invalidInput("a saved instruction can only be narrowed or revoked")
 				}
 			}
@@ -269,6 +275,9 @@ func (s *Service) UpdateConfirmedAnswer(ctx context.Context, userID, id string, 
 				return err
 			}
 			a.Scope = scopeFor(request.Scope, a.Original)
+			if a.Meaning.Worldwide {
+				a.Scope.Country = ""
+			}
 		}
 		p, _, err := s.readFacts(ctx, tx, userID)
 		if err != nil {

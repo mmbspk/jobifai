@@ -42,7 +42,7 @@ func TestExperimentCommandWritesReproducibleRestrictedArtifacts(t *testing.T) {
 	require.Equal(t, fileChecksum(model), manifest.ModelSHA256)
 	var report questiontraining.ExperimentReport
 	require.NoError(t, json.Unmarshal(reportRaw, &report))
-	require.Equal(t, 2, report.SchemaVersion)
+	require.Equal(t, 3, report.SchemaVersion)
 	var reportShape map[string]json.RawMessage
 	require.NoError(t, json.Unmarshal(reportRaw, &reportShape))
 	var safetyShape map[string]json.RawMessage
@@ -53,8 +53,8 @@ func TestExperimentCommandWritesReproducibleRestrictedArtifacts(t *testing.T) {
 	require.Len(t, report.TrainedModel, 8)
 	require.False(t, report.Safety.DataLeakage)
 	require.False(t, report.Safety.CrossSplitLeakage)
-	require.False(t, report.Safety.CrossUserIsolationVerified)
-	require.False(t, report.Safety.UnsafeConsent)
+	require.True(t, report.Safety.CrossUserIsolationVerified)
+	require.True(t, report.Safety.UnsafeConsent)
 	require.False(t, report.Promotion.Eligible)
 	require.Equal(t, cases, read(secondDir, "cases.jsonl"))
 	require.Equal(t, model, read(secondDir, "model.json"))

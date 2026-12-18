@@ -94,11 +94,12 @@ export function ApplicationInputItem({ item, outcome, receivedAt = 0, headingLev
   const complete = !decisions || (decisions.length === options.length && decisions.every(Boolean))
   const isPermission = item.kind === 'permission'
   const verification = verificationReuse(item, answer)
-  const [optIn, setOptIn] = useState<{ key: string; scope: 'question' | 'employer' | 'equivalent' }>()
+  const [optIn, setOptIn] = useState<{ key: string; worldwide?: boolean; scope: 'question' | 'employer' | 'equivalent' }>()
   const permissionKey = JSON.stringify([decisionKey, verification, item.country, item.jobs])
   const scope = optIn?.key === permissionKey ? optIn.scope : 'question'
   const reuse = draft?.reuse ?? answerMeaningDraft(item.question, answer)
-  const requestedReuse = isPermission ? (verification && scope !== 'question' ? { ...verification, scope } : undefined) : reuse.scope === 'question' ? undefined : reuse
+  const worldwide = scope === 'equivalent' && optIn?.worldwide
+  const requestedReuse = isPermission ? (verification && scope !== 'question' ? { ...verification, scope, meaning: { ...verification.meaning, worldwide: worldwide || undefined } } : undefined) : reuse.scope === 'question' ? undefined : reuse
   const employer = sharedEmployer(item)
 
   const refreshAll = () => {
@@ -257,7 +258,7 @@ export function ApplicationInputItem({ item, outcome, receivedAt = 0, headingLev
       </div> : <OriginalAnswerControl field={field} value={answer} onChange={changeAnswer} label="Your answer" />}
       <div className="space-y-2 rounded-lg bg-[var(--color-surface-2)] p-3">
         {isPermission ? <>
-          {verification ? <PermissionScope instruction={verification} scope={scope} onChange={scope => setOptIn({ key: permissionKey, scope })} employer={employer} country={item.country} linked={item.jobs.length > 1} />
+          {verification ? <PermissionScope instruction={verification} scope={scope} worldwide={worldwide} onChange={(scope, worldwide) => setOptIn({ key: permissionKey, scope, worldwide })} employer={employer} country={item.country} linked={item.jobs.length > 1} />
             : <p className="text-xs text-[var(--color-text-muted)]">{item.jobs.length > 1 ? 'Only for this question in the listed applications.' : reuseSummary(item, 'question')}</p>}
         </> : <>
           <p className="text-xs text-[var(--color-text-muted)]">{reuseSummary(item, reuse.scope)}</p>

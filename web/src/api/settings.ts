@@ -83,6 +83,7 @@ export type ApplicationAnswerReviewCategory = 'missing_information' | 'permissio
 export interface AnswerMeaning {
   statement: string
   kind: 'fact' | 'verification_consent' | 'privacy_consent'
+  worldwide?: boolean
   policy_version?: number
   decision?: 'allow' | 'decline'
   methods?: string[]
@@ -96,7 +97,7 @@ export interface ConfirmedApplicationAnswer {
   status: 'active' | 'revoked'
   meaning: AnswerMeaning | { kind: 'answer_only'; statement: '' }
   scope: { level: AnswerMeaningConfirmation['scope']; exact_jobs?: string[]; employer?: string; country?: string; job_id?: string }
-  original: { question: string; answer: string }
+  original: { question: string; answer: string; country?: string }
 }
 
 export interface ApplicationAnswerField {
@@ -126,7 +127,21 @@ export interface ApplicationAnswerReviewsResponse {
   next_cursor?: string
 }
 
+export type TrainingAction = 'consent' | 'withdraw' | 'approve' | 'reject'
+export interface TrainingChoice {
+  id: string
+  state: 'available' | 'pending' | 'approved' | 'withdrawn' | 'rejected'
+  expires_at: string
+  event: { concept: string; control: string; prediction: string; correction: string; outcome: string; policy_version: number; model_version?: number; prompt_version?: number }
+}
+
+const trainingPath = (review: boolean) => review ? '/admin/answer-training' : '/settings/application-answers/training'
+
 export const settingsApi = {
+  training: {
+    list: (review: boolean) => apiGet<TrainingChoice[]>(trainingPath(review)),
+    decide: (review: boolean, id: string, action: TrainingAction) => apiPost<void>(trainingPath(review), { id, action, purpose: 'qa_metadata_v1' }),
+  },
   applicationAnswers: {
     get: () => apiGet<ApplicationAnswersResponse>('/settings/application-answers'),
     set: (body: { topics: Record<string, unknown>; revision: string }) => apiPatch<ApplicationAnswersResponse>('/settings/application-answers', body),

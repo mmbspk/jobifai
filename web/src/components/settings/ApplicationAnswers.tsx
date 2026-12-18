@@ -6,6 +6,7 @@ import { settingsApi, type ApplicationAnswersResponse, type ApplicationAnswerSou
 import type { ApplicationDefaults, Certification } from '../../types'
 import { validateApplicationDefaults } from '../../lib/applicationDefaults'
 import { Button } from '../Button'
+import { TrainingConsent } from './TrainingConsent'
 import { CommonApplicationAnswers } from './CommonApplicationAnswers'
 import { applicationAnswerTopicLabels, applicationTopicValues } from '../../lib/applicationAnswerTopics'
 import { ApplicationAnswerReviews, ApplicationAnswerReviewRow } from './ApplicationAnswerReviews'
@@ -180,5 +181,6 @@ export function ApplicationAnswers({ onEditProfile, initialView = 'common', revi
         </div></section>
       </Tabs.Content>
     </Tabs.Root>
+    {!profileDraft && <TrainingConsent />}
   </div>
 }

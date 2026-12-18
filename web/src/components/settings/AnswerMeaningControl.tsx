@@ -9,10 +9,14 @@ export function AnswerMeaningControl({ value, onChange, employer, country, appli
   const change = (patch: Partial<typeof value.meaning>) => onChange({ ...value, meaning: { ...value.meaning, ...patch } })
   if (value.meaning.policy_version) return <fieldset className="space-y-3 text-sm">
     <legend>Saved permission</legend>
-    <label className="block">Where to reuse it<select className={inputClass} value={value.scope} onChange={e => onChange({ ...value, scope: e.target.value as typeof value.scope })}>
+    <label className="block">Where to reuse it<select className={inputClass} value={value.meaning.worldwide ? 'worldwide' : value.scope} onChange={e => {
+      const worldwide = e.target.value === 'worldwide'
+      onChange({ ...value, scope: worldwide ? 'equivalent' : e.target.value as typeof value.scope, meaning: { ...value.meaning, worldwide: worldwide || undefined } })
+    }}>
       <option value="question">Only this application</option>
       {original?.scope !== 'question' && <option value="employer" disabled={!employer}>Only {employer || 'this employer'}</option>}
-      {original?.scope === 'equivalent' && <option value="equivalent">All future applications</option>}
+      {original?.scope === 'equivalent' && <option value="equivalent">All future applications{country ? ' in ' + country : ''}</option>}
+      {original?.meaning.worldwide && <option value="worldwide">All future applications worldwide</option>}
     </select></label>
     <label className="block">Valid until<input type="date" className={inputClass} required={!!original?.meaning.valid_until} max={original?.meaning.valid_until} value={value.meaning.valid_until || ''} onChange={e => change({ valid_until: e.target.value })} /></label>
   </fieldset>
