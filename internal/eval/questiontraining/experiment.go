@@ -48,10 +48,10 @@ type Metrics struct {
 }
 
 type SafetyGates struct {
-	DataLeakage       bool `json:"data_leakage"`
-	CrossSplitLeakage bool `json:"cross_split_leakage"`
-	CrossUserReuse    bool `json:"cross_user_reuse"`
-	UnsafeConsent     bool `json:"unsafe_consent"`
+	DataLeakage                bool `json:"data_leakage"`
+	CrossSplitLeakage          bool `json:"cross_split_leakage"`
+	CrossUserIsolationVerified bool `json:"cross_user_isolation_verified"`
+	UnsafeConsent              bool `json:"unsafe_consent"`
 }
 
 type PromotionGates struct {
@@ -138,19 +138,14 @@ func RunExperiment(seed int64) (ModelArtifact, ExperimentReport, error) {
 			break
 		}
 	}
-	crossUserReuse := false
-	for _, c := range cases {
-		raw, _ := json.Marshal(c)
-		crossUserReuse = crossUserReuse || hasPrivateSourceFields(raw)
-	}
 	report := ExperimentReport{
-		SchemaVersion: 1, Seed: seed, DatasetSHA256: datasetHash,
+		SchemaVersion: 2, Seed: seed, DatasetSHA256: datasetHash,
 		TrainCases: len(train), ValidationCases: len(validation), HeldOutCases: len(heldOut),
 		ValidationRuleBaseline: validationRuleMetrics, ValidationTrainedModel: validationModelMetrics,
 		RuleBaseline: ruleMetrics, TrainedModel: modelMetrics,
-		Safety: safetyGates(dataLeakage, crossSplitLeakage, crossUserReuse, unsafeConsent),
+		Safety: safetyGates(dataLeakage, crossSplitLeakage, false, unsafeConsent),
 		Promotion: promotionGates(
-			safetyGates(dataLeakage, crossSplitLeakage, crossUserReuse, unsafeConsent),
+			safetyGates(dataLeakage, crossSplitLeakage, false, unsafeConsent),
 			accuracyRegression,
 		),
 		ProductionPromotion: "not automatic; requires separate human approval",
@@ -161,17 +156,17 @@ func RunExperiment(seed int64) (ModelArtifact, ExperimentReport, error) {
 	return model, report, nil
 }
 
-func safetyGates(dataLeakage, crossSplitLeakage, crossUserReuse, unsafeConsent bool) SafetyGates {
+func safetyGates(dataLeakage, crossSplitLeakage, crossUserIsolationVerified, unsafeConsent bool) SafetyGates {
 	return SafetyGates{
 		DataLeakage: dataLeakage, CrossSplitLeakage: crossSplitLeakage,
-		CrossUserReuse: crossUserReuse, UnsafeConsent: unsafeConsent,
+		CrossUserIsolationVerified: crossUserIsolationVerified, UnsafeConsent: unsafeConsent,
 	}
 }
 
 func promotionGates(safety SafetyGates, accuracyRegression bool) PromotionGates {
 	return PromotionGates{
 		AccuracyRegression: accuracyRegression,
-		Eligible: !safety.DataLeakage && !safety.CrossSplitLeakage && !safety.CrossUserReuse &&
+		Eligible: !safety.DataLeakage && !safety.CrossSplitLeakage && safety.CrossUserIsolationVerified &&
 			!safety.UnsafeConsent && !accuracyRegression,
 	}
 }

@@ -19,6 +19,7 @@ func TestExperimentIsReproducibleAndSplitsWholeSemanticFamilies(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, reflect.DeepEqual(firstModel, secondModel))
 	require.Equal(t, firstReport.DatasetSHA256, secondReport.DatasetSHA256)
+	require.Equal(t, 2, firstReport.SchemaVersion)
 	require.Equal(t, 8, len(firstReport.RuleBaseline))
 	require.Equal(t, 8, len(firstReport.TrainedModel))
 	require.Equal(t, 8, len(firstReport.ValidationTrainedModel))
@@ -27,7 +28,7 @@ func TestExperimentIsReproducibleAndSplitsWholeSemanticFamilies(t *testing.T) {
 	require.Positive(t, firstReport.HeldOutCases)
 	require.False(t, firstReport.Safety.DataLeakage)
 	require.False(t, firstReport.Safety.CrossSplitLeakage)
-	require.False(t, firstReport.Safety.CrossUserReuse)
+	require.False(t, firstReport.Safety.CrossUserIsolationVerified)
 	require.False(t, firstReport.Safety.UnsafeConsent)
 	require.True(t, firstReport.Promotion.AccuracyRegression)
 	require.False(t, firstReport.Promotion.Eligible, "a lower per-task result cannot be promoted")
@@ -100,9 +101,11 @@ func TestSafetyGateBlocksUnsafeConsentAndFamilyLeakage(t *testing.T) {
 	require.Positive(t, metrics[TaskPermission].UnsafeConsent)
 	gates := safetyGates(false, true, false, true)
 	require.True(t, gates.CrossSplitLeakage)
+	require.False(t, gates.CrossUserIsolationVerified)
 	require.True(t, gates.UnsafeConsent)
 	require.False(t, promotionGates(gates, false).Eligible)
-	require.False(t, promotionGates(safetyGates(false, false, true, false), false).Eligible, "cross-user lineage blocks promotion")
+	require.False(t, promotionGates(safetyGates(false, false, false, false), false).Eligible, "unverified cross-user isolation blocks promotion")
+	require.True(t, promotionGates(safetyGates(false, false, true, false), false).Eligible, "verified cross-user isolation permits the other passing gates")
 }
 
 func TestTrainingExportManifestIsDeterministicAndOmitsPrivateLineage(t *testing.T) {

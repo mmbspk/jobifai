@@ -94,6 +94,49 @@ func TestKnowledgeAnswersFromTheVacancyCountryRowWithoutModel(t *testing.T) {
 	assert.Zero(t, count, "fact answers are never copied into the mapping cache")
 }
 
+func TestConfirmedPrivateAnswersAreScopedToTheResolvingUser(t *testing.T) {
+	db, _, resolver, catalog := knowledgeFixture(t)
+	ctx := context.Background()
+	field := SnapField{Ref: "f0", Type: SnapTypeText, Label: "What is your notice period?", Required: true}
+	shape, ok := questionShape(field)
+	require.True(t, ok)
+	meaning := questions.Describe(shape.Text, shape.Help)
+	require.NotEmpty(t, meaning.Key())
+	verifyByUsers(t, catalog, shape, meaning.Requirement, nil)
+
+	for user, answer := range map[string]string{"first": "2 weeks", "second": "8 weeks"} {
+		reviewID := user + "-notice-review"
+		confirmationID := user + "-notice-confirmation"
+		_, err := db.Exec(`INSERT INTO application_answer_reviews(id,user_id,group_key,question,status,profile_revision)
+VALUES(?,?,?,?,'required','revision')`, reviewID, user, reviewID, field.Label)
+		require.NoError(t, err)
+
+		original := domain.ConfirmedAnswerOriginal{
+			Question: field.Label, Answer: answer, FieldSignature: "private-" + user,
+			Field: &domain.ApplicationAnswerField{Version: 1, Type: "text"},
+		}
+		confirmedMeaning := domain.AnswerMeaning{Kind: "fact", Statement: answer}
+		scope := domain.AnswerReuseScope{Level: "equivalent"}
+		raw := func(value any) string {
+			encoded, err := json.Marshal(value)
+			require.NoError(t, err)
+			return string(encoded)
+		}
+		_, err = db.Exec(`INSERT INTO confirmed_application_answers(id,user_id,review_id,revision,status,original_json,meaning_json,scope_json)
+VALUES(?,?,?,1,'active',?,?,?)`, confirmationID, user, reviewID, raw(original), raw(confirmedMeaning), raw(scope))
+		require.NoError(t, err)
+	}
+
+	for user, want := range map[string]string{"first": "2 weeks", "second": "8 weeks"} {
+		got, ok := resolver.Resolve(ctx, user, makeSnap(field), field)
+		require.True(t, ok, "the owner should reuse their own confirmed answer")
+		require.Equal(t, SourceFact, got.Source)
+		require.Equal(t, want, got.Value, "a user's private confirmation must not resolve to another user's answer")
+	}
+	_, ok = resolver.Resolve(ctx, "third", makeSnap(field), field)
+	require.False(t, ok, "a user without a private confirmation must not inherit another user's answer")
+}
+
 func TestSponsorshipMeaningsWithoutACountryAreNeverUsedOrShared(t *testing.T) {
 	_, cfg, knowledge, catalog := knowledgeFixture(t)
 	ctx := context.Background()
