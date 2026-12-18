@@ -1,0 +1,72 @@
+# Typed knowledge qualification record (#220)
+
+Qualification evidence for epic #242 on the shared AI Apply and Automation Bot path. It maps each #220 requirement to automated tests, lists what is not yet proven, and gives the operator runbook, rollback and monitoring guidance. For architecture see `QA_TYPED_KNOWLEDGE.md`; for the answer pipeline see `answer-knowledge.md`.
+
+Record the build SHA and CI run when signing off. Evidence below is automated and offline unless marked otherwise. Nothing here claims a fully initialised universal question map.
+
+## Evidence matrix
+
+| #220 requirement | Automated evidence | Status |
+| --- | --- | --- |
+| Upgrade fixture: legacy `mapping_UUID`, confirmed permissions, empty catalog, dirty or absent projection, no mandatory Profile save | `TestApplicationAnswersMigrationPreservesFactsMappingsAndAttempts`, `TestConfirmedMeaningMigrationKeepsLegacyConfirmationNarrow`, `TestOriginalAnswerFieldMigrationPreservesExistingRecords`, `TestQuestionTrainingMigrationRollsBackWithoutChangingCatalog`, projection v3 to v4 refresh test (see `QA_TYPED_KNOWLEDGE.md`) | Partial. Each case is tested separately; there is no single sanitized fixture that combines all of them. |
+| Corpus: education, work rights, compound sponsorship, salary, dates, availability, relocation, durations, permissions | `TestCompoundSponsorshipIsAnsweredFromSavedAnswersWithoutAModel`, `TestApplicationAnswerSponsorshipTimingAndScopedEvidence`, `TestCurrentProfileFacts_*Salary*`, `TestProfileBinding_NullableRelocationAndSponsorshipStayIndependent`, `TestDateControlsAreFilledInTheirExactFormat`, `internal/eval/questiontraining` semantic-family fixtures | Partial. Provider-call counts are not measured on one paraphrase and option-order corpus. |
+| Negative: unknown, contradictory or expired facts, changed consent, pay qualifiers, unsupported controls, hostile text; never infer No or consent | `TestBuildApplicationQuestionsPrompt_SponsorshipMissingIsNotNo`, `TestDottedSalaryBandsAreNeverAnsweredFromFacts`, `TestCVEvidence_ContradictionInUnquotedTextPreventsHydration`, `TestCurrentProfileFacts_CachedWorkRightsExpireAtSiblingVisaDate`, `TestJobPageModelHostileTextCannotGrantActions`, `TestApplicationAnswerUnplannedControlCannotCallLegacyProvider` | Covered |
+| Both entry points: durable wait, answer, resume, dedupe, tab ownership, backpressure, timeout and deferred retry, restart | `internal/applicationinput` coordinator suite, `TestHeldApplicationResumesOnItsOwnTab`, `TestStopAndRestartTurnLiveWaitsIntoDeferrals`, `TestDeferredRequestResolvedElsewhereIsReadyToRetry`, `TestApplicationInputHTTP_DeferredLaterSkipRetryAndCannotApply` | Covered offline. Browser reconnect against a live site is not tested. |
+| Review enabled and disabled preserve submission settings, freshness, quotas, duplicate protection | Existing bot submission and review suites, run in full CI with `-race` | Covered by existing suites; no new dedicated test. |
+| Review UI edits long dropdowns, diagnoses missing permission versus capture issue | `web/e2e/application-input.spec.ts`, `FormMappingReview.test.tsx`, `OriginalAnswerControl.test.tsx` | Covered offline |
+| Dates: native min, max and step, stated formats, split boxes, picker reformat, ISO rejection | `TestBindingConditions_NativeNumberBoundsAndStep`, `TestCaptureDateFormatReadsOnlyExplicitRepresentations`, `TestDateFillMustSurviveThePickerSettling`, `TestDateFormatRejectsISOValuesFromOtherPaths`, `TestDatePartListsMustOfferEveryExpectedValue` | Covered offline |
+| Desktop and mobile keyboard and dark-mode flows | `web/e2e/workspace-design.spec.ts`, `design-coverage.spec.ts`, `navigation.spec.ts` | Not verified for the AI Apply banner and panel specifically. |
+| #228 LinkedIn duplicate and unchanged-Review sequence | None added in this epic | **Open**. Needs a sanitized fixture and observed diagnostics. |
+| Exact-head Go race, frontend and E2E | CI on the PR head | Passing on `90a33d1` (run 50234535032). Re-check on the final head. |
+| Live LinkedIn or SEEK testing | None | Optional, needs explicit authorisation, must stop before submission. |
+
+## Not yet proven
+
+1. A single combined sanitized upgrade fixture.
+2. Provider-call measurement over a paraphrase and option-order corpus.
+3. Keyboard, mobile and dark-mode checks for the AI Apply banner, panel and inline controls.
+4. #228.
+5. Any live-site behaviour. Offline fixtures do not prove selector stability on a changed site.
+
+## Operator runbook
+
+Three separate mechanisms exist; do not diagnose one as another.
+
+| Symptom | Mechanism | Check |
+| --- | --- | --- |
+| A question is asked that the profile already answers | Available facts. The projection rebuilds on lookup without a Profile save. | Compare `candidate_fact_projections.dirty` and `projection_version` with `QA_TYPED_KNOWLEDGE.md`. Check the fact has the right scope, unit and expiry. |
+| The same wording is asked of many users | Catalog learning. A meaning needs verified readings before it answers. | Look at admin eligibility counts. A missing meaning is a coverage limit, not a fault. |
+| Gaps are released late or labelled "background" | Background answering, with its own credit limit. | Usage page label and the existing limits. |
+
+Safe retry: a timed-out or deferred request is retried only through the existing deferred path, never in the same run. Use Later or Skip in the application input panel. Never edit the database to answer a request. The three-minute timeout, three pending applications and pause/stop behaviour are unchanged.
+
+## Rollback
+
+- The Phase 7 tooling is offline and affects no live path; stop running it to roll it back. Run `question-training purge` to remove exports in a directory. Copies made elsewhere cannot be revoked.
+- Migration 081 rolls back without touching the catalog (`TestQuestionTrainingMigrationRollsBackWithoutChangingCatalog`). Training grants are separate and withdrawable.
+- To return to the Phase 2 reader deploy `9575e4e` and its web bundle. Facts, confirmations, requests and application history are preserved. Do not run two projection versions at once.
+- Follow existing admin rollout conventions for activation. Training collection stays off unless an admin enables it and a separate grant exists.
+
+## Monitoring
+
+Watch after rollout:
+
+- Free-answer share after ARIA gating.
+- Requests for information the user already supplied.
+- Waits, timeouts and deferrals.
+- Provider cost and background-answering usage.
+- Wrong reuse reports and disputes.
+
+Sampling stays enabled by default. Zero is an explicit admin choice, and the existing server-log audit of sampling changes is retained.
+
+## Suggested user smoke checklist
+
+Run on a test account with a synthetic profile. Stop before submission.
+
+- A date is retained without swapping day and month.
+- A salary band covers the range exactly; decline is never selected.
+- Short factual editor text is retained.
+- No question is repeated for an existing scoped answer.
+- A pending prompt resumes the same job.
+- An optional list is nonblocking.
+- Usage labels background answering separately.
