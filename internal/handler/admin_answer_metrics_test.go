@@ -42,6 +42,8 @@ func TestAdminAnswerMetricsSummarizeOutcomesCostsAndCatalog(t *testing.T) {
 	require.Equal(t, http.StatusOK, res.Code)
 	var m handler.AnswerMetrics
 	require.NoError(t, json.Unmarshal(res.Body.Bytes(), &m))
+	require.NotNil(t, m.Training)
+	assert.Equal(t, 2, m.Training.Quarantined)
 	assert.Equal(t, 7, m.Fields.Total)
 	assert.Equal(t, 2, m.Fields.ByOutcome["profile"])
 	require.NotNil(t, m.Fields.FreeShare)

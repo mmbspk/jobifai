@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/user/jobifai/internal/answerkit"
+	"github.com/user/jobifai/internal/applicationanswers"
 	"github.com/user/jobifai/internal/config"
 	"github.com/user/jobifai/internal/domain"
 	"github.com/user/jobifai/internal/facts"
@@ -91,6 +92,49 @@ func TestKnowledgeAnswersFromTheVacancyCountryRowWithoutModel(t *testing.T) {
 	var count int
 	require.NoError(t, db.QueryRow(`SELECT COUNT(*) FROM form_field_mappings`).Scan(&count))
 	assert.Zero(t, count, "fact answers are never copied into the mapping cache")
+}
+
+func TestConfirmedPrivateAnswersAreScopedToTheResolvingUser(t *testing.T) {
+	db, _, resolver, catalog := knowledgeFixture(t)
+	ctx := context.Background()
+	field := SnapField{Ref: "f0", Type: SnapTypeText, Label: "What is your notice period?", Required: true}
+	shape, ok := questionShape(field)
+	require.True(t, ok)
+	meaning := questions.Describe(shape.Text, shape.Help)
+	require.NotEmpty(t, meaning.Key())
+	verifyByUsers(t, catalog, shape, meaning.Requirement, nil)
+
+	for user, answer := range map[string]string{"first": "2 weeks", "second": "8 weeks"} {
+		reviewID := user + "-notice-review"
+		confirmationID := user + "-notice-confirmation"
+		_, err := db.Exec(`INSERT INTO application_answer_reviews(id,user_id,group_key,question,status,profile_revision)
+VALUES(?,?,?,?,'required','revision')`, reviewID, user, reviewID, field.Label)
+		require.NoError(t, err)
+
+		original := domain.ConfirmedAnswerOriginal{
+			Question: field.Label, Answer: answer, FieldSignature: "private-" + user,
+			Field: &domain.ApplicationAnswerField{Version: 1, Type: "text"},
+		}
+		confirmedMeaning := domain.AnswerMeaning{Kind: "fact", Statement: answer}
+		scope := domain.AnswerReuseScope{Level: "equivalent"}
+		raw := func(value any) string {
+			encoded, err := json.Marshal(value)
+			require.NoError(t, err)
+			return string(encoded)
+		}
+		_, err = db.Exec(`INSERT INTO confirmed_application_answers(id,user_id,review_id,revision,status,original_json,meaning_json,scope_json)
+VALUES(?,?,?,1,'active',?,?,?)`, confirmationID, user, reviewID, raw(original), raw(confirmedMeaning), raw(scope))
+		require.NoError(t, err)
+	}
+
+	for user, want := range map[string]string{"first": "2 weeks", "second": "8 weeks"} {
+		got, ok := resolver.Resolve(ctx, user, makeSnap(field), field)
+		require.True(t, ok, "the owner should reuse their own confirmed answer")
+		require.Equal(t, SourceFact, got.Source)
+		require.Equal(t, want, got.Value, "a user's private confirmation must not resolve to another user's answer")
+	}
+	_, ok = resolver.Resolve(ctx, "third", makeSnap(field), field)
+	require.False(t, ok, "a user without a private confirmation must not inherit another user's answer")
 }
 
 func TestSponsorshipMeaningsWithoutACountryAreNeverUsedOrShared(t *testing.T) {
@@ -580,4 +624,138 @@ func TestSalaryBandsAreLearnedAndChosenOnlyWhenOneBandHoldsTheExpectation(t *tes
 	require.NoError(t, cfg.Set("first", "resume_profile", p))
 	_, ok = knowledge.Resolve(ctx, "first", makeSnap(field), field)
 	assert.True(t, ok)
+}
+
+func TestTypedConfirmationReplayAndClarification(t *testing.T) {
+	db, cfg, k, _ := knowledgeFixture(t)
+	svc := applicationanswers.NewService(db, cfg)
+	p := domain.ResumeProfile{}
+	require.NoError(t, cfg.Set("first", "resume_profile", &p))
+	confirm := func(id, question, answer, level string) {
+		e := domain.ApplicationAnswerEncounter{ID: id, JobID: id, Employer: "Acme", Platform: "linkedin", FieldSignature: "field-" + id, Question: question, Status: "required", ProfileRevision: applicationanswers.ProfileRevision(&p), Field: &domain.ApplicationAnswerField{Version: 1, Type: "text"}}
+		review, err := svc.RecordEncounter(t.Context(), "first", e)
+		require.NoError(t, err)
+		_, err = svc.Confirm(t.Context(), "first", review, domain.ApplicationAnswerConfirmation{Revision: 1, Answer: answer, Reuse: &domain.AnswerMeaningConfirmation{Scope: level, Meaning: domain.AnswerMeaning{Kind: "fact", Statement: "Question: " + question + "\nConfirmed answer: " + answer}}})
+		require.NoError(t, err)
+	}
+	confirm("1", "Notice period", "three months", "employer")
+	f := SnapField{Ref: "new", Label: "What is your notice period in months?", JobID: "new-job", Type: SnapTypeNumber, Required: true}
+	snap := makeSnap(f)
+	snap.EmployerKey = "Acme"
+	model := &stubLLM{}
+	si := &StepInterpreter{LLM: model, Knowledge: k, KnowledgeUser: "first"}
+	result := interpretOne(t, si, snap, &p)
+	require.Equal(t, SourceFact, result.Source)
+	require.Equal(t, "3", result.Value)
+	for _, tc := range []struct {
+		field SnapField
+		want  string
+	}{
+		{SnapField{Type: SnapTypeText, Label: "Notice period"}, "3 months"},
+		{SnapField{Type: SnapTypeTextarea, Label: "Notice period"}, "3 months"},
+		{SnapField{Type: SnapTypeSelect, Label: "Notice period", Options: []string{"1 month", "3 months", "6 months"}}, "3 months"},
+		{SnapField{Type: SnapTypeNumber, Label: "Notice period"}, ""},
+		{SnapField{Type: SnapTypeSelect, Label: "Notice period", Options: []string{"1-3 months", "3-6 months"}}, ""},
+	} {
+		r, found := k.Resolve(t.Context(), "first", snap, tc.field)
+		assert.Equal(t, tc.want != "", found, tc.field.Label)
+		assert.Equal(t, tc.want, r.Value)
+	}
+	_, ok := k.Resolve(t.Context(), "second", snap, f)
+	require.False(t, ok)
+	changed := snap
+	changed.EmployerKey = "Other"
+	_, ok = k.Resolve(t.Context(), "first", changed, f)
+	require.False(t, ok)
+	for _, label := range []string{"What is your notice period in days?", "Earliest start date"} {
+		other := f
+		other.Label = label
+		_, ok = k.Resolve(t.Context(), "first", snap, other)
+		require.False(t, ok)
+	}
+	p.ApplicationDefaults.NoticePeriod = "six months"
+	require.NoError(t, cfg.Set("first", "resume_profile", p))
+	plain := makeSnap(SnapField{Ref: "local", Label: "Notice period", Type: SnapTypeText, Required: true, JobID: "new-job"})
+	plain.EmployerKey = "Acme"
+	require.Equal(t, PendingAmbiguous, interpretOne(t, si, plain, &p).Reason)
+	p.ApplicationDefaults.NoticePeriod = ""
+	require.NoError(t, cfg.Set("first", "resume_profile", p))
+	confirm("2", "What is your notice period in months?", "at least six months", "employer")
+	result = interpretOne(t, si, snap, &p)
+	require.True(t, result.Pending)
+	require.Equal(t, PendingAmbiguous, result.Reason)
+	require.Equal(t, PendingAmbiguous, interpretOne(t, si, plain, &p).Reason, "a generic control cannot choose between conflicting quantities")
+	require.Zero(t, model.calls)
+	var count int
+	require.NoError(t, db.QueryRow("SELECT count(*) FROM question_meanings").Scan(&count))
+	require.Zero(t, count)
+}
+
+func TestTypedPreferenceUsesCurrentOptionsAndHonorsDisputes(t *testing.T) {
+	db, cfg, k, _ := knowledgeFixture(t)
+	svc := applicationanswers.NewService(db, cfg)
+	p := domain.ResumeProfile{}
+	require.NoError(t, cfg.Set("first", "resume_profile", p))
+	question := "Are you willing to travel up to 25%?"
+	id, err := svc.RecordEncounter(t.Context(), "first", domain.ApplicationAnswerEncounter{ID: "travel", JobID: "original", Employer: "Acme", Platform: "linkedin", FieldSignature: "old-control", Question: question, Status: "required", ProfileRevision: applicationanswers.ProfileRevision(&p), Field: &domain.ApplicationAnswerField{Version: 1, Type: "radio", Options: []string{"Yes", "No"}, OptionValues: []string{"private-y", "private-n"}}})
+	require.NoError(t, err)
+	_, err = svc.Confirm(t.Context(), "first", id, domain.ApplicationAnswerConfirmation{Revision: 1, Answer: "No", Reuse: &domain.AnswerMeaningConfirmation{Scope: "equivalent", Meaning: domain.AnswerMeaning{Kind: "fact", Statement: "No"}}})
+	require.NoError(t, err)
+	field := SnapField{Ref: "new", Type: SnapTypeSelect, Label: question, Options: []string{"No", "Yes"}, OptionValues: []string{"new-0", "new-1"}, Required: true}
+	snap := makeSnap(field)
+	result, ok := k.Resolve(t.Context(), "first", snap, field)
+	require.True(t, ok)
+	require.Equal(t, "No", result.Value)
+	for _, label := range []string{"Are you willing to travel up to 10%?", "What is your maximum travel percentage?"} {
+		changed := field
+		changed.Label = label
+		_, ok = k.Resolve(t.Context(), "first", snap, changed)
+		require.False(t, ok)
+	}
+	shape, ok := questionShape(field)
+	require.True(t, ok)
+	_, err = db.Exec("INSERT INTO question_meanings(signature,shape_json,requirement_json,state) VALUES(?,'{}','{}','disputed')", questions.Signature(shape))
+	require.NoError(t, err)
+	_, ok = k.Resolve(t.Context(), "first", snap, field)
+	require.False(t, ok)
+}
+
+func TestTypedCheckboxReplay(t *testing.T) {
+	db, cfg, k, catalog := knowledgeFixture(t)
+	ctx := t.Context()
+	p := domain.ResumeProfile{}
+	require.NoError(t, cfg.Set("first", "resume_profile", p))
+	svc := applicationanswers.NewService(db, cfg)
+	f := SnapField{Ref: "f0", Type: SnapTypeCheckbox, Label: "Which work arrangements do you prefer?", Options: []string{"Remote, full time", "Hybrid", "On-site"}, OptionValues: []string{"private-a", "private-b", "private-c"}, Required: true}
+	id, err := svc.RecordEncounter(ctx, "first", domain.ApplicationAnswerEncounter{ID: "selected", JobID: "old", Employer: "Acme", Platform: "linkedin", FieldSignature: "old", Question: f.Label, Status: "required", ProfileRevision: applicationanswers.ProfileRevision(&p), Field: &domain.ApplicationAnswerField{Version: 1, Type: "checkbox", Options: f.Options, OptionValues: f.OptionValues}})
+	require.NoError(t, err)
+	_, err = svc.Confirm(ctx, "first", id, domain.ApplicationAnswerConfirmation{Revision: 1, Answer: `"Remote, full time",Hybrid`, Reuse: &domain.AnswerMeaningConfirmation{Scope: "equivalent", Meaning: domain.AnswerMeaning{Kind: "fact", Statement: `"Remote, full time",Hybrid`}}})
+	require.NoError(t, err)
+	shape, ok := questionShape(f)
+	require.True(t, ok)
+	for _, user := range []string{"first", "second"} {
+		k.Learn(ctx, user, nil, f, questions.Describe(f.Label, "").Requirement)
+	}
+	m, ok, err := catalog.Lookup(ctx, shape)
+	require.NoError(t, err)
+	require.True(t, ok)
+	require.Len(t, m.Options, 3)
+	data, err := json.Marshal(m)
+	require.NoError(t, err)
+	require.NotContains(t, string(data), "private-")
+	require.NotContains(t, string(data), "selected")
+	f.Options = []string{"Hybrid", "On-site", "Remote, full time"}
+	f.OptionValues = []string{"new-c", "new-b", "new-a"}
+	r, ok := k.Resolve(ctx, "first", makeSnap(f), f)
+	require.True(t, ok)
+	require.Equal(t, `Hybrid,"Remote, full time"`, r.Value)
+	_, ok = k.Resolve(ctx, "second", makeSnap(f), f)
+	require.False(t, ok)
+	for _, opts := range [][]string{{"Hybrid", "On-site"}, {"Hybrid", "Hybrid", "Remote, full time"}, {"Hybrid", "Remote, full time", "Not remote"}, {"Remote", "Hybrid", "Remote, full time"}} {
+		f.Options = opts
+		f.OptionValues = nil
+		r, _ = k.Resolve(ctx, "first", makeSnap(f), f)
+		require.Empty(t, r.Value)
+		require.Equal(t, PendingAmbiguous, r.Reason, opts)
+	}
 }

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/user/jobifai/internal/applicationinput"
 	"github.com/user/jobifai/internal/domain"
 	"github.com/user/jobifai/internal/recovery"
 )
@@ -129,6 +130,7 @@ func (b *Bot) prepareAnswerReviews(ctx context.Context, lazy *lazyDocGen, snap S
 		// to the catalog entry that interpreted the question.
 		factUse := r.Source == SourceFact && !r.Pending && r.Action == ActionFill && len(r.factEvidence) > 0
 		confirmedUse := confirmedResolutionUsed(profile, snap, f, r)
+
 		if !candidatePending(r) && !provisional && !factUse && !confirmedUse && !r.optionalGap {
 			continue
 		}
@@ -139,7 +141,7 @@ func (b *Bot) prepareAnswerReviews(ctx context.Context, lazy *lazyDocGen, snap S
 		encounter.ID, encounter.Status, encounter.ProposedAnswer, encounter.Reason, encounter.Source = newAttemptID(), "suggested", r.Value, "Supported phrasing needs your confirmation", string(r.Source)
 		if provisional {
 			encounter.Source = "profile_information"
-			encounter.Reason = "Answered from current profile evidence with independent verification"
+			encounter.Reason = domain.VerifiedProfileProposalReason
 		}
 		if factUse {
 			encounter.Source = "profile_information"
@@ -148,6 +150,9 @@ func (b *Bot) prepareAnswerReviews(ctx context.Context, lazy *lazyDocGen, snap S
 				encounter.Reason = "Answered from your current profile information"
 			}
 			encounter.Evidence = append(encounter.Evidence, r.factEvidence...)
+		}
+		if r.permission != nil {
+			encounter.Evidence = append(encounter.Evidence, fmt.Sprintf("Permission policy v%d: %s (%s), evidence %s revision %d", r.permission.Version, r.permission.Decision, r.permission.Reason, r.permission.EvidenceID, r.permission.Revision))
 		}
 		if confirmedUse {
 			encounter.Source = "confirmed_information"
@@ -292,6 +297,10 @@ func reviewEncounterIdentity(lazy *lazyDocGen, snap StepSnapshot, f SnapField, p
 		if fact := missingCatalogFact(f); fact != "" && jurisdictionKnown && simpleCandidateQuestion(strings.ToLower(f.Label)) && f.Group == "" && f.HelpText == "" && !isJobDependentQuestion(f.Label) {
 			encounter.GroupKey = "catalog:" + fact + ":" + sponsorshipTiming(f) + ":" + string(f.Type)
 			encounter.JobScope = ""
+		}
+		if encounter.JobID != "" && applicationinput.IndependentReview(encounter.Question, encounter.Field) {
+			// Group only in the queue. Confirmation must still be independently selectable.
+			encounter.JobScope = encounter.JobID
 		}
 	}
 	return encounter
@@ -486,7 +495,7 @@ func (b *Bot) reportLegacyValidationRejections(ctx context.Context, lazy *lazyDo
 	}
 	// A copy keeps the legacy fill input unchanged.
 	rejected := attachAdaptiveValidationFeedback(append([]formField(nil), fresh...), lazy.answerSnapshot, interp, lazy.job)
-	b.reportFactValidationRejections(ctx, interp, rejected, filled)
+	b.reportValidation(ctx, lazy, lazy.answerSnapshot, interp, rejected, filled)
 }
 
 func (b *Bot) markLegacyAnswerFilled(ctx context.Context, lazy *lazyDocGen, f formField, value string) error {

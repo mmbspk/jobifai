@@ -382,3 +382,16 @@ func TestApplicationAnswerUnverifiedProposalCannotBecomeKnownMissing(t *testing.
 		})
 	}
 }
+
+func TestApplicationAnswerGroupKeepsSameEmployerJobsIndependent(t *testing.T) {
+	snap := makeSnap()
+	snap.EmployerKey = "Acme"
+	field := SnapField{Ref: "f0", Label: "Notice period", Type: SnapTypeText, Required: true}
+	encounter := func(id string) domain.ApplicationAnswerEncounter {
+		return reviewEncounterIdentity(&lazyDocGen{job: linkedInJob{ID: id}}, snap, field, basicProfile(), true)
+	}
+	a, b := encounter("first"), encounter("second")
+	require.Equal(t, a.GroupKey, b.GroupKey)
+	require.NotEqual(t, a.JobScope, b.JobScope)
+	require.Equal(t, a.JobScope, encounter("first").JobScope)
+}

@@ -1,11 +1,12 @@
-import { useEffect, useLayoutEffect, useRef } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import * as Dialog from '@radix-ui/react-dialog'
 import { useQueryClient } from '@tanstack/react-query'
 import { Check, X } from 'lucide-react'
 import { useAuth } from '../../contexts/AuthContext'
 import { APPLICATION_INPUT_REQUESTS_KEY, useApplicationInputRequests, useApplicationInputSummary } from '../../hooks/useApplicationInput'
-import { applicationInputStore, mergeApplicationInput, useApplicationInputOutcomes, useApplicationInputPanelOpen, type ApplicationInputEntry } from '../../state/applicationInputStore'
+import { applicationInputStore, mergeApplicationInput, useApplicationInputDrafts, useApplicationInputOutcomes, useApplicationInputPanelOpen, type ApplicationInputEntry } from '../../state/applicationInputStore'
 import { Button } from '../Button'
+import { GroupedQuestions } from './GroupedQuestions'
 import { ApplicationInputItem } from './ApplicationInputItem'
 import { inputGroup } from '../../lib/applicationInput'
 
@@ -23,7 +24,11 @@ export function ApplicationInputQueue() {
   // Once the feature reports itself unavailable, the list stops polling too.
   const requests = useApplicationInputRequests(!summary.unavailable)
   const qc = useQueryClient()
-  const outcomes = useApplicationInputOutcomes(user?.id ?? '')
+  const userId = user?.id ?? ''
+  const outcomes = useApplicationInputOutcomes(userId)
+  const drafts = useApplicationInputDrafts(userId)
+  const [individual, setIndividual] = useState<string[]>([])
+  const [notice, setNotice] = useState<{ userId: string; text: string }>()
 
   // Counts changing means the list is out of date; refetch it once instead of polling faster.
   const counts = summary.data ? `${summary.waiting}:${summary.deferred}` : ''
@@ -38,7 +43,20 @@ export function ApplicationInputQueue() {
     <p className="text-sm text-[var(--color-text-dim)]">Jobifai cannot load application questions at the moment. Your drafts are kept on this device. Try again later.</p>
   </div>
   if (requests.isPending) return <p role="status" className="text-sm text-[var(--color-text-muted)]">Loading questions…</p>
-  const entries = mergeApplicationInput(requests.data?.items ?? [], outcomes)
+  const all = mergeApplicationInput(requests.data?.items ?? [], outcomes)
+  const groups = new Map<string, ApplicationInputEntry[]>()
+  for (const entry of all) {
+    const { item, outcome } = entry
+    const key = item.group?.key
+    if (!key || outcome || item.jobs.length !== 1 || item.kind !== 'missing_information' ||
+        !['waiting', 'deferred'].includes(item.state) || individual.includes(key) || drafts[item.id]) continue
+    const bucket = groups.get(key) ?? []
+    bucket.push(entry)
+    groups.set(key, bucket)
+  }
+  const shared = [...groups].filter(([, bucket]) => bucket.length > 1 && new Set(bucket.map(e => e.item.jobs[0].job_id)).size === bucket.length)
+  const grouped = new Set(shared.flatMap(([, bucket]) => bucket.map(e => e.item.id)))
+  const entries = all.filter(e => !grouped.has(e.item.id))
   const waiting = entries.filter(e => inputGroup(e) === 'waiting')
   const later = entries.filter(e => inputGroup(e) === 'later')
   const ready = entries.filter(e => inputGroup(e) === 'ready')
@@ -48,11 +66,15 @@ export function ApplicationInputQueue() {
       <Button variant="secondary" onClick={() => void requests.refetch()}>Try again</Button>
     </div>}
     {summary.intakePaused && <p className="rounded-lg bg-[var(--color-warn-soft)] p-3 text-sm text-[var(--color-warn)]">New applications are paused until you answer or time runs out. They start again automatically.</p>}
-    {!requests.isError && entries.length === 0 && <div className="space-y-2 py-10 text-center">
+    {!requests.isError && all.length === 0 && <div className="space-y-2 py-10 text-center">
       <Check size={24} aria-hidden className="mx-auto text-[var(--color-accent)]" />
       <p className="font-semibold">No questions need your answer</p>
       <p className="text-sm text-[var(--color-text-dim)]">New questions appear here when an application needs you.</p>
     </div>}
+    {notice?.userId === userId && <p role="status" className="break-words text-sm">{notice.text}</p>}
+    {shared.map(([key, bucket]) => <GroupedQuestions key={key} userId={userId} receivedAt={requests.dataUpdatedAt}
+      items={bucket.map(e => e.item).sort((a, b) => a.id.localeCompare(b.id))}
+      separate={() => setIndividual(previous => [...previous, key])} report={text => setNotice({ userId, text })} />)}
     <QueueSection title="Waiting now" entries={waiting} receivedAt={requests.dataUpdatedAt} />
     <QueueSection title="Answer later" entries={later} receivedAt={requests.dataUpdatedAt} />
     <QueueSection title="Ready to retry" entries={ready} receivedAt={requests.dataUpdatedAt} />

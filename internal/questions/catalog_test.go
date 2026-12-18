@@ -152,3 +152,57 @@ func TestDeclineOptionsAreSharedOnlyAsMarkedNonAnswers(t *testing.T) {
 	assert.True(t, got[2].Decline)
 	assert.False(t, got[0].Decline)
 }
+
+func TestTrainingCatalogRejectsInjectedContent(t *testing.T) {
+	store, db := catalogFixture(t)
+	ctx := context.Background()
+	shape := Shape{Text: "Are you willing to relocate?", Kind: answerkit.ChooseOne, Options: []string{"Yes", "No"}}
+	req := Describe(shape.Text, "").Requirement
+	options, ok := DeriveOptionMeanings(req, shape.Options)
+	require.True(t, ok)
+	for _, private := range []string{"private@fixture.test", "account ID: ABC", "candidate-48291", "(Li)", "SecretOrg"} {
+		req.Scope.Employer = "SecretOrg"
+		bad := shape
+		bad.Help = private
+		require.ErrorIs(t, store.RecordVerified(ctx, "first", bad, req, options, []string{"Li"}), ErrNotShareable)
+		bad.Help = ""
+		bad.Options = []string{"Yes", private}
+		require.ErrorIs(t, store.RecordVerified(ctx, "first", bad, req, options, []string{"Li"}), ErrNotShareable)
+	}
+	options[0].Meaning = answerkit.Value{Kind: answerkit.Text, String: "private@fixture.test"}
+	require.ErrorIs(t, store.RecordVerified(ctx, "first", shape, req, options, nil), ErrNotShareable)
+	for _, r := range []answerkit.Requirement{{Kind: "fact", Concept: "notice", Unit: "private@fixture.test"}, {Kind: "fact", Concept: "skill.duration", Qualifiers: map[string]string{"skill": "private@fixture.test"}}} {
+		require.ErrorIs(t, store.RecordVerified(ctx, "first", Shape{Text: "Notice period", Kind: answerkit.TextControl}, r, nil, nil), ErrNotShareable)
+	}
+	var count int
+	require.NoError(t, db.QueryRow("SELECT COUNT(*) FROM question_meanings").Scan(&count))
+	require.Zero(t, count)
+}
+
+func TestTrainingRetentionAndAccountCascade(t *testing.T) {
+	ctx := context.Background()
+	store, db := catalogFixture(t)
+	event := Observation(Shape{Text: "Notice period", Kind: answerkit.TextControl}, false)
+	for _, user := range []string{"first", "second"} {
+		require.NoError(t, store.Observe(ctx, TrainingSource{Owner: user}, "same replay", event))
+	}
+	count := func(want int) {
+		var got int
+		require.NoError(t, db.QueryRow("SELECT COUNT(*) FROM question_training_events").Scan(&got))
+		require.Equal(t, want, got)
+	}
+	count(2)
+	_, err := db.Exec("DELETE FROM users WHERE id='first'")
+	require.NoError(t, err)
+	count(1)
+	_, err = db.Exec("UPDATE question_training_events SET created_at=datetime('now','-30 days')")
+	require.NoError(t, err)
+	require.NoError(t, store.PruneTraining(ctx))
+	count(0)
+	event.Eligibility = "quarantined"
+	event.Outcome = "submitted"
+	require.False(t, event.Reviewable())
+	event.Reason = "private@fixture.test"
+	require.Error(t, store.Observe(ctx, TrainingSource{Owner: "second"}, "bad event", event))
+	count(0)
+}

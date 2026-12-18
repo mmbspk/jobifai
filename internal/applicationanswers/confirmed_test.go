@@ -23,7 +23,7 @@ func TestConfirmedMeaningAtomicOwnedVersionedAndRevocable(t *testing.T) {
 	require.NoError(t, store.RecordProposals(ctx, snap, bot.StepInterpretation{Fields: []bot.FieldResolution{{Ref: "f0", Source: bot.SourceReview, Pending: true}}}))
 	var mappingID string
 	require.NoError(t, db.QueryRow("SELECT id FROM form_field_mappings WHERE user_id='candidate'").Scan(&mappingID))
-	reviewID, err := svc.RecordEncounter(ctx, "candidate", domain.ApplicationAnswerEncounter{ID: "original", MappingID: mappingID, FieldSignature: f.FieldSignature("linkedin"), Question: f.Label, Employer: "Commerce", Country: "Australia", JobID: "job-original", Platform: "linkedin", Status: "required", ProfileRevision: applicationanswers.ProfileRevision(&p), Field: &domain.ApplicationAnswerField{Version: 1, Type: "select", Options: f.Options, OptionValues: []string{"Y", "N"}}})
+	reviewID, err := svc.RecordEncounter(ctx, "candidate", domain.ApplicationAnswerEncounter{ID: "original", MappingID: mappingID, FieldSignature: f.FieldSignature("linkedin"), Question: f.Label, Employer: "Commerce", Country: "Australia", JobID: "job-original", JobTitle: "Engineer", Platform: "linkedin", Status: "required", ProfileRevision: applicationanswers.ProfileRevision(&p), Field: &domain.ApplicationAnswerField{Version: 1, Type: "select", Options: f.Options, OptionValues: []string{"Y", "N"}}})
 	require.NoError(t, err)
 	reuse := &domain.AnswerMeaningConfirmation{Scope: "equivalent", Meaning: domain.AnswerMeaning{Statement: "I allow government-issued ID and facial verification for hiring identity checks.", Kind: "verification_consent", Decision: "allow", Methods: []string{"identity_document", "facial_biometrics"}, Conditions: "Hiring identity checks through Persona; no marketing use."}}
 	for _, request := range []domain.ApplicationAnswerConfirmation{{Answer: "yes", Revision: 1, Reuse: reuse}, {Answer: "Yes, I consent", Revision: 99, Reuse: reuse}, {Answer: "Yes, I consent", Revision: 1, Reuse: &domain.AnswerMeaningConfirmation{Scope: "global", Meaning: reuse.Meaning}}} {
@@ -40,6 +40,8 @@ func TestConfirmedMeaningAtomicOwnedVersionedAndRevocable(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, detail.Confirmation)
 	a := *detail.Confirmation
+	require.Equal(t, int64(1), a.Original.ReviewRevision)
+	require.Equal(t, "Engineer", a.Original.JobTitle)
 	require.Equal(t, "equivalent", a.Scope.Level)
 	require.Empty(t, a.Scope.Employer)
 	require.Equal(t, "Australia", a.Scope.Country)

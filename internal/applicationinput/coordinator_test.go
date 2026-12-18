@@ -3,6 +3,7 @@ package applicationinput
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"path/filepath"
@@ -75,7 +76,14 @@ func (f *fixture) await(ctx context.Context, user string, j JobRef, items ...Ite
 
 func (f *fixture) waitLive(t *testing.T, user string, n int) {
 	t.Helper()
-	require.Eventually(t, func() bool { return f.coord.LiveCount(user) == n }, 5*time.Second, 5*time.Millisecond)
+	require.Eventually(t, func() bool {
+		if f.coord.LiveCount(user) != n {
+			return false
+		}
+		var persisted int
+		err := f.db.QueryRow(`SELECT COUNT(DISTINCT job_id) FROM application_input_jobs WHERE user_id=? AND live=1`, user).Scan(&persisted)
+		return err == nil && persisted >= n
+	}, 5*time.Second, 5*time.Millisecond)
 }
 
 func (f *fixture) only(t *testing.T, user string) domain.ApplicationInputRequest {
@@ -383,8 +391,12 @@ func TestOneAnswerResumesEveryLinkedApplication(t *testing.T) {
 	f := newFixture(t)
 	item := f.review(t, "Are you available for shift work?", "Acme")
 	first := f.await(context.Background(), "candidate", job("j1"), item)
+	f.waitLive(t, "candidate", 1)
+	before := f.only(t, "candidate")
 	second := f.await(context.Background(), "candidate", job("j2"), item)
 	f.waitLive(t, "candidate", 2)
+	_, stale := f.coord.Answer(t.Context(), "candidate", before.ID, AnswerRequest{Answer: "Yes", Revision: before.Revision})
+	require.ErrorIs(t, stale, ErrConflict)
 	req := f.only(t, "candidate")
 	require.Len(t, req.Jobs, 2)
 	_, err := f.coord.Answer(context.Background(), "candidate", req.ID, AnswerRequest{Answer: "Yes", Revision: req.Revision})
@@ -669,4 +681,197 @@ func TestPermissionAnswersStayScopedPermissions(t *testing.T) {
 	_, err = f.coord.Answer(context.Background(), "candidate", req.ID, AnswerRequest{Answer: "Yes", Revision: req.Revision, Reuse: blanket})
 	require.ErrorIs(t, err, ErrInvalidInput)
 	require.Equal(t, domain.ApplicationInputDeferred, f.only(t, "candidate").State)
+}
+
+func TestApplicationOnlyPermission(t *testing.T) {
+	for _, tc := range []struct{ question, answer, method string }{
+		{"Do you agree to our privacy policy?", "Yes", ""},
+		{"I certify these statements are accurate", "Yes", ""},
+		{"Do you decline a reference check?", "Yes", ""},
+		{"Can you start on Monday?", "No", ""},
+		{"Do you consent to a reference check?", "Yes", "reference_check"},
+		{"Do you consent to a reference check?", "No", "reference_check"},
+	} {
+		t.Run(tc.question+tc.answer, func(t *testing.T) {
+			ctx := context.Background()
+			f := newFixture(t)
+			item := f.review(t, tc.question, "Acme")
+			item.Kind = domain.ApplicationInputPermission
+			_, err := f.coord.Await(ctx, WaitRequest{UserID: "candidate", Job: job("j1"), Items: []Item{item}})
+			require.NoError(t, err)
+			req := f.only(t, "candidate")
+			require.Equal(t, tc.method, req.VerificationMethod)
+			body := AnswerRequest{Answer: tc.answer, Revision: req.Revision}
+			_, err = f.coord.Answer(ctx, "other", req.ID, body)
+			require.ErrorIs(t, err, domain.ErrNotFound)
+			_, err = f.coord.Answer(ctx, "candidate", req.ID, AnswerRequest{Answer: "invalid", Revision: req.Revision})
+			require.ErrorIs(t, err, domain.ErrInvalidAnswerField)
+			_, err = f.coord.Answer(ctx, "candidate", req.ID, AnswerRequest{Answer: tc.answer, Revision: req.Revision + 1})
+			require.ErrorIs(t, err, ErrConflict)
+			// Even with a mapping on the encounter, no mapping callback is needed.
+			_, err = f.db.Exec("UPDATE application_answer_encounters SET mapping_id='unconfirmed' WHERE review_id=?", item.ReviewID)
+			require.NoError(t, err)
+			answered, err := f.coord.Answer(ctx, "candidate", req.ID, body)
+			require.NoError(t, err)
+			require.Equal(t, domain.ApplicationInputAnswered, answered.State)
+			saved, err := f.answers.LoadConfirmedAnswers(ctx, "candidate")
+			require.NoError(t, err)
+			require.Len(t, saved, 1)
+			a := saved[0]
+			require.Equal(t, tc.answer, a.Original.Answer)
+			require.Equal(t, []string{"j1"}, a.Scope.ExactJobs)
+			require.Equal(t, domain.AnswerMeaning{Kind: "answer_only"}, a.Meaning)
+			var profile domain.ResumeProfile
+			require.NoError(t, f.cfg.Get("candidate", "resume_profile", &profile))
+			require.Empty(t, profile.ApplicationDefaults.FormAnswers)
+			require.Empty(t, profile.ApplicationDefaults.CustomAnswers)
+			_, err = f.answers.UpdateConfirmedAnswer(ctx, "candidate", a.ID, domain.ConfirmedAnswerUpdate{Revision: a.Revision, Scope: "equivalent", Meaning: &domain.AnswerMeaning{Kind: "fact", Statement: "Yes"}})
+			require.Error(t, err)
+		})
+	}
+}
+
+func TestVerificationReuseMatchesExplicitQuestionAndDecision(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t)
+	item := f.review(t, "Do you consent to a reference check?", "Acme")
+	item.Kind = domain.ApplicationInputPermission
+	_, err := f.coord.Await(ctx, WaitRequest{UserID: "candidate", Job: job("j1"), Items: []Item{item}})
+	require.NoError(t, err)
+	req := f.only(t, "candidate")
+	reuse := &domain.AnswerMeaningConfirmation{Scope: "employer", Meaning: domain.AnswerMeaning{Kind: "verification_consent", Statement: "I decline a reference check", Methods: []string{"reference_check"}, Decision: "allow"}}
+	body := AnswerRequest{Answer: "No", Revision: req.Revision, Reuse: reuse}
+	_, err = f.coord.Answer(ctx, "candidate", req.ID, body)
+	require.ErrorIs(t, err, ErrInvalidInput)
+	reuse.Meaning.Decision = "decline"
+	reuse.Meaning.Methods = []string{"background_check"}
+	_, err = f.coord.Answer(ctx, "candidate", req.ID, body)
+	require.ErrorIs(t, err, ErrInvalidInput)
+	reuse.Meaning.Methods = []string{"reference_check"}
+	reuse.Scope = "equivalent"
+	_, err = f.coord.Answer(ctx, "candidate", req.ID, body)
+	require.ErrorIs(t, err, ErrInvalidInput)
+	reuse.Scope = "employer"
+	_, err = f.coord.Answer(ctx, "candidate", req.ID, body)
+	require.NoError(t, err)
+	saved, err := f.answers.LoadConfirmedAnswers(ctx, "candidate")
+	require.NoError(t, err)
+	require.Len(t, saved, 1)
+	require.Equal(t, reuse.Meaning, saved[0].Meaning)
+	require.Equal(t, "Acme", saved[0].Scope.Employer)
+}
+
+func TestSettingsPermissionUsesSameLinkedScope(t *testing.T) {
+	f := newFixture(t)
+	item := f.review(t, "Do you agree to the privacy policy?", "Acme")
+	item.Kind = domain.ApplicationInputPermission
+	_, err := f.db.Exec("UPDATE application_answer_encounters SET reason=? WHERE review_id=?", domain.ApplicationAnswerPermissionReason, item.ReviewID)
+	require.NoError(t, err)
+	_, err = f.coord.Await(t.Context(), WaitRequest{UserID: "candidate", Job: job("linked"), Items: []Item{item}})
+	require.NoError(t, err)
+	body := domain.ApplicationAnswerConfirmation{Revision: 1, Answer: "Yes", Reuse: &domain.AnswerMeaningConfirmation{Scope: "employer", Meaning: domain.AnswerMeaning{Kind: "fact", Statement: "Yes"}}}
+	_, err = f.answers.Confirm(t.Context(), "candidate", item.ReviewID, body)
+	require.Error(t, err)
+	body.Reuse = nil
+	_, err = f.answers.Confirm(t.Context(), "candidate", item.ReviewID, body)
+	require.NoError(t, err)
+	saved, err := f.answers.LoadConfirmedAnswers(t.Context(), "candidate")
+	require.NoError(t, err)
+	require.Len(t, saved, 1)
+	require.Equal(t, []string{"linked"}, saved[0].Scope.ExactJobs)
+	require.Empty(t, saved[0].Meaning.Statement)
+}
+
+func TestIndependentPermissionPreview(t *testing.T) {
+	f := newFixture(t)
+	ctx := t.Context()
+	for _, tc := range []struct{ subject, method, answer, employer string }{
+		{"a background check", "background_check", "Yes", "Acme"},
+		{"a reference check", "reference_check", "Yes", "Acme"},
+		{"biometric verification", "facial_biometrics", "No", "Acme"},
+		{"a government-issued ID check", "identity_document", "Yes", "Other"},
+	} {
+		item := f.review(t, "Do you consent to "+tc.subject+"?", tc.employer)
+		_, err := f.answers.Confirm(ctx, "candidate", item.ReviewID, domain.ApplicationAnswerConfirmation{Revision: 1, Answer: tc.answer, Reuse: &domain.AnswerMeaningConfirmation{Scope: "employer", Meaning: domain.AnswerMeaning{Kind: "verification_consent", Methods: []string{tc.method}, Statement: "Question: " + item.Question + "\nConfirmed answer: " + tc.answer, Decision: map[string]string{"Yes": "allow", "No": "decline"}[tc.answer]}}})
+		require.NoError(t, err)
+	}
+	item := f.review(t, "Which verification methods do you authorize?", "Acme")
+	item.Kind = domain.ApplicationInputPermission
+	item.Field.Type = "checkbox"
+	item.Field.Options = []string{"Reference check", "Background check", "Biometric verification", "Government-issued ID check"}
+	data, err := json.Marshal(item.Field)
+	require.NoError(t, err)
+	_, err = f.db.Exec("UPDATE application_answer_encounters SET field_schema_json=? WHERE review_id=?", string(data), item.ReviewID)
+	require.NoError(t, err)
+	_, err = f.coord.Await(ctx, WaitRequest{UserID: "candidate", Job: job("j1"), Items: []Item{item}})
+	require.NoError(t, err)
+	r := f.only(t, "candidate")
+	require.Equal(t, []string{"allow", "allow", "decline", ""}, r.PermissionDecisions)
+	body := AnswerRequest{Revision: r.Revision, Answer: "Reference check,Background check,Biometric verification", PermissionDecisions: r.PermissionDecisions}
+	_, err = f.coord.Answer(ctx, "candidate", r.ID, body)
+	require.ErrorIs(t, err, ErrConflict)
+	body.Answer = "Reference check,Background check"
+	body.Selections = item.Field.Options[:2]
+	body.PermissionDecisions = []string{"allow", "allow", "", ""}
+	_, err = f.coord.Answer(ctx, "candidate", r.ID, body)
+	require.ErrorIs(t, err, ErrConflict)
+	body.PermissionDecisions = r.PermissionDecisions
+	_, err = f.coord.Answer(ctx, "candidate", r.ID, body)
+	require.NoError(t, err)
+	for _, label := range []string{"No reference check", "Reference check and background check", "Background check"} {
+		r.Field.Options[0] = label
+		preview, err := permissionPreview(ctx, f.db, "candidate", r)
+		require.NoError(t, err)
+		require.Nil(t, preview)
+	}
+}
+
+func TestStandingPermissionAPIs(t *testing.T) {
+	for _, settings := range []bool{true, false} {
+		t.Run(fmt.Sprintf("settings=%v", settings), func(t *testing.T) {
+			f := newFixture(t)
+			ctx := t.Context()
+			item := f.review(t, "Do you consent to a background check?", "Acme")
+			item.Kind = domain.ApplicationInputPermission
+			_, err := f.db.Exec("UPDATE application_answer_encounters SET reason=?,job_id='linked' WHERE review_id=?", domain.ApplicationAnswerPermissionReason, item.ReviewID)
+			require.NoError(t, err)
+			_, err = f.coord.Await(ctx, WaitRequest{UserID: "candidate", Job: job("linked"), Items: []Item{item}})
+			require.NoError(t, err)
+			r := f.only(t, "candidate")
+			reuse := &domain.AnswerMeaningConfirmation{Scope: "equivalent", Meaning: domain.AnswerMeaning{PolicyVersion: 1, Kind: "verification_consent", Methods: []string{"background_check"}, Decision: "allow", Statement: "Question: " + item.Question + "\nConfirmed answer: Yes"}}
+			submit := func() error {
+				if settings {
+					_, err := f.answers.Confirm(ctx, "candidate", item.ReviewID, domain.ApplicationAnswerConfirmation{Revision: 1, Answer: "Yes", Reuse: reuse})
+					return err
+				}
+				_, err := f.coord.Answer(ctx, "candidate", r.ID, AnswerRequest{Answer: "Yes", Revision: r.Revision, Reuse: reuse})
+				return err
+			}
+			reuse.Meaning.Methods = []string{"facial_biometrics"}
+			require.Error(t, submit())
+			reuse.Meaning.Methods = []string{"background_check"}
+			reuse.Meaning.Decision = "decline"
+			require.Error(t, submit())
+			reuse.Meaning.Decision = "allow"
+			require.NoError(t, submit())
+			records, err := f.answers.LoadConfirmedAnswers(ctx, "candidate")
+			require.NoError(t, err)
+			require.Len(t, records, 1)
+			a := records[0]
+			require.Empty(t, a.Scope.Employer)
+			require.Equal(t, "allow", domain.ResolvePermission(domain.PermissionTarget{Method: "background_check", Employer: "Other"}, records, time.Now()).Decision)
+			m := a.Meaning
+			m.ValidUntil = "2030-12-31"
+			a, err = f.answers.UpdateConfirmedAnswer(ctx, "candidate", a.ID, domain.ConfirmedAnswerUpdate{Revision: a.Revision, Scope: "employer", Meaning: &m})
+			require.NoError(t, err)
+			require.Equal(t, "Acme", a.Scope.Employer)
+			_, err = f.answers.UpdateConfirmedAnswer(ctx, "candidate", a.ID, domain.ConfirmedAnswerUpdate{Revision: a.Revision, Scope: "equivalent", Meaning: &m})
+			require.Error(t, err)
+			_, err = f.answers.UpdateConfirmedAnswer(ctx, "candidate", a.ID, domain.ConfirmedAnswerUpdate{Revision: a.Revision, Revoke: true})
+			require.NoError(t, err)
+			records, err = f.answers.LoadConfirmedAnswers(ctx, "candidate")
+			require.NoError(t, err)
+			require.Empty(t, records)
+		})
+	}
 }

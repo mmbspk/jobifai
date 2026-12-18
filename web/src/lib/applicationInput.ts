@@ -24,34 +24,17 @@ export function sharedEmployer(item: ApplicationInputRequest) {
   return names.size === 1 ? [...names][0] : undefined
 }
 
-// Decision implied by the chosen original option, when it says so plainly.
-export function permissionDecision(answer: string): 'allow' | 'decline' | undefined {
-  if (/\b(no|not|decline|refuse|don'?t|cannot|withhold)\b/i.test(answer)) return 'decline'
-  if (/\b(yes|consent|agree|allow|authori[sz]e|accept)\b/i.test(answer)) return 'allow'
-  return undefined
+// Only the server can identify a supported method.
+export function verificationReuse(item: ApplicationInputRequest, answer: string): AnswerMeaningConfirmation | undefined {
+  if (item.kind !== 'permission' || !sharedEmployer(item)) return
+  return permissionInstruction(item.question, item.verification_method, answer)
 }
 
-const METHOD_PATTERNS: [string, RegExp][] = [
-  ['identity_document', /\bidentity\b|\bID\b|passport|government[- ]issued|identification/],
-  ['facial_biometrics', /facial|\bface\b|biometric/i],
-  ['background_check', /background (check|screening)|criminal|police (check|clearance)|record check/i],
-  ['reference_check', /\breferences?\b/i],
-]
-
-// Verification methods named in the question or chosen option. Unnamed methods are never assumed.
-export function permissionMethods(question: string, answer: string): string[] {
-  const text = question + '\n' + answer
-  return METHOD_PATTERNS.filter(([, re]) => re.test(text)).map(([key]) => key)
-}
-
-export function defaultReuse(item: ApplicationInputRequest, answer: string): AnswerMeaningConfirmation {
-  const draft = answerMeaningDraft(item.question, answer)
-  if (item.kind !== 'permission') return draft
-  // Permissions stay with the employer that asked. Broader reuse is always the user's choice.
-  const methods = permissionMethods(item.question, answer)
+export function permissionInstruction(question: string, method: string | undefined, answer: string): AnswerMeaningConfirmation | undefined {
+  if (!method || (answer !== 'Yes' && answer !== 'No')) return
   return {
-    scope: sharedEmployer(item) ? 'employer' : 'question',
-    meaning: { ...draft.meaning, kind: 'verification_consent', decision: answer ? permissionDecision(answer) : undefined, ...(methods.length && { methods }) },
+    scope: 'employer',
+    meaning: { ...answerMeaningDraft(question, answer).meaning, policy_version: 1, kind: method === 'recruitment_privacy' ? 'privacy_consent' : 'verification_consent', decision: answer === 'Yes' ? 'allow' : 'decline', methods: [method] },
   }
 }
 
@@ -60,6 +43,7 @@ const METHOD_LABELS: Record<string, string> = { identity_document: 'government-i
 // The permission being saved, in plain words, so a prefilled decision is always visible.
 export function permissionSummary(reuse: AnswerMeaningConfirmation): string | undefined {
   const { kind, decision, methods } = reuse.meaning
+  if (kind === 'privacy_consent') return decision === 'allow' ? 'You accept these recruitment privacy terms.' : 'You decline these recruitment privacy terms.'
   if (kind !== 'verification_consent' || !decision || !methods?.length) return undefined
   const list = methods.map(m => METHOD_LABELS[m] ?? m.replaceAll('_', ' '))
   const joined = list.length > 1 ? list.slice(0, -1).join(', ') + ' and ' + list[list.length - 1] : list[0]
@@ -69,7 +53,7 @@ export function permissionSummary(reuse: AnswerMeaningConfirmation): string | un
 // What is still missing before a reusable meaning can be saved.
 export function meaningProblem(item: ApplicationInputRequest, reuse: AnswerMeaningConfirmation): string | undefined {
   if (!reuse.meaning.statement.trim()) return 'Describe what this answer means.'
-  if (item.kind === 'permission' && reuse.meaning.kind !== 'verification_consent') return 'Save this as a permission, not as a fact or preference.'
+  if (item.kind === 'permission' && reuse.meaning.kind === 'fact') return 'Save this as a permission, not as a fact or preference.'
   if (reuse.meaning.kind === 'verification_consent' && !reuse.meaning.decision) return 'Choose whether you allow or decline.'
   if (reuse.meaning.kind === 'verification_consent' && !reuse.meaning.methods?.length) return 'Choose which methods this permission covers.'
   return undefined

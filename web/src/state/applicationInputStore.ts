@@ -7,6 +7,8 @@ import type { ApplicationInputRequest } from '../types'
 // without sharing them across accounts or browser sessions.
 
 export interface ApplicationInputDraft {
+  targets?: string[]
+  option?: string
   answer: string
   reuse?: AnswerMeaningConfirmation
 }
@@ -77,6 +79,7 @@ export const applicationInputStore = {
     opener = null
     return el && el.isConnected ? el : null
   },
+  isCurrentUser: (userId: string) => currentUser === userId,
   draft: (userId: string, id: string): ApplicationInputDraft | undefined => loadDrafts(userId)[id],
   setDraft(userId: string, id: string, draft: ApplicationInputDraft) {
     saveDrafts(userId, { ...loadDrafts(userId), [id]: draft })
@@ -129,6 +132,10 @@ export const applicationInputStore = {
 
 export function useApplicationInputPanelOpen() {
   return useSyncExternalStore(subscribe, applicationInputStore.isOpen)
+}
+
+export function useApplicationInputDrafts(userId: string) {
+  return useSyncExternalStore(subscribe, () => loadDrafts(userId))
 }
 
 export function useApplicationInputDraft(userId: string, id: string) {

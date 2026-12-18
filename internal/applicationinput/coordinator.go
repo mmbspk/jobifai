@@ -86,6 +86,8 @@ type Coordinator struct {
 
 	// window overrides the response window in tests.
 	window time.Duration
+	// Tests can drive staggered deadlines without sleeping.
+	deadlineTimer func(time.Time) (<-chan time.Time, func())
 
 	mu      sync.Mutex
 	waiters map[string]map[*waiter]bool // request ID
@@ -357,8 +359,16 @@ func (c *Coordinator) Await(ctx context.Context, req WaitRequest) (WaitResult, e
 			}
 		}
 	}
-	timer := time.NewTimer(time.Until(deadline))
-	defer timer.Stop()
+	var timeout <-chan time.Time
+	if c.deadlineTimer != nil {
+		ch, stop := c.deadlineTimer(deadline)
+		defer stop()
+		timeout = ch
+	} else {
+		timer := time.NewTimer(deadline.Sub(c.Store.now()))
+		defer timer.Stop()
+		timeout = timer.C
+	}
 	reason := ReasonAnswered
 	for len(pending) > 0 && reason == ReasonAnswered {
 		select {
@@ -369,7 +379,7 @@ func (c *Coordinator) Await(ctx context.Context, req WaitRequest) (WaitResult, e
 			default:
 				reason = d.kind
 			}
-		case <-timer.C:
+		case <-timeout:
 			reason = ReasonTimeout
 		case <-ctx.Done():
 			reason = ReasonStopped
@@ -430,14 +440,28 @@ func (c *Coordinator) Summary(ctx context.Context, userID string) (domain.Applic
 }
 
 func (c *Coordinator) List(ctx context.Context, userID string) ([]domain.ApplicationInputRequest, error) {
-	return c.Store.List(ctx, userID)
+	items, err := c.Store.List(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	for i, r := range items {
+		items[i].Group = answerGroup(userID, r)
+		items[i].PermissionDecisions, err = permissionPreview(ctx, c.Store.DB, userID, r)
+		if err != nil {
+			return nil, err
+		}
+	}
+	return items, nil
 }
 
 // AnswerRequest is the body of an answer.
 type AnswerRequest struct {
-	Answer   string                            `json:"answer"`
-	Revision int64                             `json:"revision"`
-	Reuse    *domain.AnswerMeaningConfirmation `json:"reuse,omitempty"`
+	Group               *GroupTarget                      `json:"group,omitempty"`
+	Selections          []string                          `json:"selections,omitempty"`
+	PermissionDecisions []string                          `json:"permission_decisions,omitempty"`
+	Answer              string                            `json:"answer"`
+	Revision            int64                             `json:"revision"`
+	Reuse               *domain.AnswerMeaningConfirmation `json:"reuse,omitempty"`
 }
 
 // Answer saves the answer through the review confirmation path. The request
@@ -450,27 +474,54 @@ func (c *Coordinator) Answer(ctx context.Context, userID, id string, body Answer
 	if current.Revision != body.Revision {
 		return current, ErrConflict
 	}
-	// A permission is saved as a scoped permission, never as a plain fact
-	// and never for every employer.
-	if current.Kind == domain.ApplicationInputPermission && body.Reuse != nil {
+	if body.Group != nil {
+		body.Reuse, err = groupedConfirmation(userID, current, body)
+		if err != nil {
+			return current, err
+		}
+	}
+	// Older clients may only remember the original employer shortcut.
+	if body.Reuse != nil && body.Reuse.Meaning.PolicyVersion != 0 {
+		original := domain.ConfirmedAnswerOriginal{Question: current.Question, Answer: body.Answer, Field: current.Field, Employer: current.EmployerScope}
+		if current.Kind != domain.ApplicationInputPermission || !domain.ValidPermission(body.Reuse.Meaning, body.Reuse.Scope, original) {
+			return current, ErrInvalidInput
+		}
+	} else if current.Kind == domain.ApplicationInputPermission && body.Reuse != nil {
 		if body.Reuse.Meaning.Kind == "fact" {
 			return current, fmt.Errorf("%w: a permission must be saved as a permission, not as general information", ErrInvalidInput)
 		}
 		if body.Reuse.Scope == "equivalent" {
 			return current, fmt.Errorf("%w: a permission applies to this employer or this question only", ErrInvalidInput)
 		}
+		m := body.Reuse.Meaning
+		decision := map[string]string{"Yes": "allow", "No": "decline"}[body.Answer]
+		if current.VerificationMethod == domain.PrivacyMethod || current.VerificationMethod == "" || len(m.Methods) != 1 || m.Methods[0] != current.VerificationMethod || decision == "" || decision != m.Decision {
+			return current, fmt.Errorf("%w: this decision cannot be remembered for that verification method", ErrInvalidInput)
+		}
 	}
 	if c.Answers == nil {
 		return current, errors.New("application answers unavailable")
 	}
 	var reviewRevision int64
-	if err := c.Store.DB.QueryRowContext(ctx, `SELECT revision FROM application_answer_reviews WHERE id=? AND user_id=?`, current.ReviewID, userID).Scan(&reviewRevision); err != nil {
+	if err := c.Store.DB.QueryRowContext(ctx, `SELECT review_revision FROM application_input_requests WHERE id=? AND user_id=?`, id, userID).Scan(&reviewRevision); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return current, domain.ErrNotFound
 		}
 		return current, err
 	}
-	_, err = c.Answers.ConfirmWithin(ctx, userID, current.ReviewID, domain.ApplicationAnswerConfirmation{Answer: body.Answer, Revision: reviewRevision, Reuse: body.Reuse}, func(tx *sql.Tx) error {
+	confirmation := domain.ApplicationAnswerConfirmation{Answer: body.Answer, Revision: reviewRevision, Reuse: body.Reuse, AnswerOnly: body.Reuse == nil}
+	var liveAtAnswer bool
+	_, err = c.Answers.ConfirmWithin(ctx, userID, current.ReviewID, confirmation, func(tx *sql.Tx) error {
+		if body.Group != nil {
+			live, err := checkGroupLink(ctx, tx, userID, id, body.Group)
+			if err != nil {
+				return err
+			}
+			liveAtAnswer = live
+		}
+		if err := validateSelections(ctx, tx, userID, current, body); err != nil {
+			return err
+		}
 		return c.Store.markAnswered(ctx, tx, userID, id, body.Revision)
 	})
 	if err != nil {
@@ -478,7 +529,11 @@ func (c *Coordinator) Answer(ctx context.Context, userID, id string, body Answer
 	}
 	c.deliver(id, ReasonAnswered)
 	log.Info().Str("user_id", userID).Str("request_id", id).Msg("application input: answer saved")
-	return c.Store.Get(ctx, userID, id)
+	out, err := c.Store.Get(ctx, userID, id)
+	if body.Group != nil {
+		out.LiveAtAnswer = &liveAtAnswer
+	}
+	return out, err
 }
 
 // ReviewConfirmed resumes waiting applications after the same review was

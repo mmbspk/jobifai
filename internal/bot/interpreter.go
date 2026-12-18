@@ -150,6 +150,7 @@ type FieldResolution struct {
 	missingDetail string
 	// confirmedID is the confirmed answer reused by an exact prior decision.
 	confirmedID string
+	permission  *domain.PermissionDecision
 }
 
 // StepInterpretation is the result of interpreting all fields in a snapshot step.
@@ -274,7 +275,13 @@ func (si *StepInterpreter) InterpretStep(ctx context.Context, snap StepSnapshot,
 			result.Fields = append(result.Fields, FieldResolution{Ref: f.Ref, Source: SourceReview, Action: ActionSkip, Pending: true, Reason: PendingDuplicateControl})
 			continue
 		}
-		if policyAgreement(f) {
+		if !f.Filled || f.ValidationErr != "" {
+			if r, handled := standingPermission(profile, snap, f); handled {
+				result.Fields = append(result.Fields, r)
+				continue
+			}
+		}
+		if policyAgreement(f) || f.Type == SnapTypeCheckbox && len(f.Options) > 1 && manualDeclaration(f) {
 			if f.Filled && f.ValidationErr == "" {
 				continue
 			}
@@ -322,6 +329,13 @@ func (si *StepInterpreter) InterpretStep(ctx context.Context, snap StepSnapshot,
 			continue
 		}
 
+		// A deterministic profile answer, an exact mapping or a model
+		// fallback must not silently win against conflicting current evidence.
+		if checker, ok := si.Knowledge.(conflictChecker); ok && f.Required && !manualDeclaration(f) && checker.conflicts(ctx, si.KnowledgeUser, snap, f) {
+			result.Fields = append(result.Fields, FieldResolution{Ref: f.Ref, Source: SourceReview, Action: ActionSkip, Pending: true, Reason: PendingAmbiguous})
+			continue
+		}
+
 		// Pass 1: deterministic
 		var missingLocal *FieldResolution
 		local, localOK := workPreferenceResolution(f, si.Preferences, profile)
@@ -358,7 +372,12 @@ func (si *StepInterpreter) InterpretStep(ctx context.Context, snap StepSnapshot,
 		}
 
 		if si.Knowledge != nil && !manualDeclaration(f) {
-			if res, ok := si.Knowledge.Resolve(ctx, si.KnowledgeUser, snap, f); ok && groundedResolutionCompatible(f, "", res.Value) &&
+			res, ok := si.Knowledge.Resolve(ctx, si.KnowledgeUser, snap, f)
+			if ok && res.Pending && res.Reason == PendingAmbiguous {
+				result.Fields = append(result.Fields, res)
+				continue
+			}
+			if ok && groundedResolutionCompatible(f, "", res.Value) &&
 				((f.Type != SnapTypeRadio && f.Type != SnapTypeSelect) || containsOptionIgnoreCase(f.Options, res.Value)) {
 				res.Ref = f.Ref
 				result.Fields = append(result.Fields, res)
@@ -523,7 +542,10 @@ func (si *StepInterpreter) InterpretStep(ctx context.Context, snap StepSnapshot,
 			if si.Knowledge != nil {
 				for _, r := range llmResolutions {
 					if field, ok := snap.FieldByRef(r.Ref); ok && r.learned != nil && !r.Pending && r.Provenance == ProvenanceVerifiedByModel {
-						si.Knowledge.Learn(ctx, si.KnowledgeUser, profile, field, *r.learned)
+						reading := *r.learned
+						reading.Scope.Employer = snap.EmployerKey
+						reading.Scope.Job = field.JobID
+						si.Knowledge.Learn(ctx, si.KnowledgeUser, profile, field, reading)
 					}
 				}
 			}

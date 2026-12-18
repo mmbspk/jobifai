@@ -698,8 +698,12 @@ export interface ApplicationInputJob {
 }
 
 export interface ApplicationInputRequest {
+  group?: { key: string; options?: string[]; can_remember?: boolean }
+  live_at_answer?: boolean
   id: string
   review_id: string
+  permission_decisions?: string[]
+  verification_method?: string
   kind: ApplicationInputKind
   state: ApplicationInputState
   question: string

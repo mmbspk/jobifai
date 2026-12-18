@@ -8,10 +8,12 @@ import { useAuth } from '../../contexts/AuthContext'
 import { APPLICATION_INPUT_REQUESTS_KEY, APPLICATION_INPUT_SUMMARY_KEY, applicationInputRequestsKey, useCountdown, useOnline } from '../../hooks/useApplicationInput'
 import { applicationInputStore, useApplicationInputDraft, type ApplicationInputOutcome } from '../../state/applicationInputStore'
 import { answerMeaningDraft } from '../../lib/applicationAnswerContext'
-import { KIND_BADGE, KIND_LABEL, defaultReuse, meaningProblem, permissionDecision, permissionSummary, reuseSummary, safeLink, sharedEmployer } from '../../lib/applicationInput'
+import { KIND_BADGE, KIND_LABEL, verificationReuse, meaningProblem, reuseSummary, safeLink, sharedEmployer } from '../../lib/applicationInput'
 import { Button } from '../Button'
 import { Badge } from '../ui/badge'
+import { checkboxAnswers, checkboxValue } from '../../lib/checkboxSelections'
 import { OriginalAnswerControl } from '../settings/OriginalAnswerControl'
+import { PermissionScope } from '../settings/PermissionScope'
 import { AnswerMeaningControl } from '../settings/AnswerMeaningControl'
 
 function deadlineText(deadline: string) {
@@ -83,8 +85,20 @@ export function ApplicationInputItem({ item, outcome, receivedAt = 0, headingLev
     void qc.invalidateQueries({ queryKey: APPLICATION_INPUT_REQUESTS_KEY })
   }, [expired, qc])
 
-  const answer = draft?.answer ?? ''
-  const reuse = draft?.reuse ?? defaultReuse(item, answer)
+  const saved = item.permission_decisions
+  const options = item.field?.options ?? []
+  const decisionKey = JSON.stringify([item.id, item.revision, saved, options])
+  const [choices, setChoices] = useState<{ key: string; values: string[] }>()
+  const decisions = saved?.map((value, i) => value || (choices?.key === decisionKey && choices.values[i]) || '')
+  const answer = decisions ? checkboxValue(options.filter((_, i) => decisions[i] === 'allow')) : draft?.answer ?? ''
+  const complete = !decisions || (decisions.length === options.length && decisions.every(Boolean))
+  const isPermission = item.kind === 'permission'
+  const verification = verificationReuse(item, answer)
+  const [optIn, setOptIn] = useState<{ key: string; scope: 'question' | 'employer' | 'equivalent' }>()
+  const permissionKey = JSON.stringify([decisionKey, verification, item.country, item.jobs])
+  const scope = optIn?.key === permissionKey ? optIn.scope : 'question'
+  const reuse = draft?.reuse ?? answerMeaningDraft(item.question, answer)
+  const requestedReuse = isPermission ? (verification && scope !== 'question' ? { ...verification, scope } : undefined) : reuse.scope === 'question' ? undefined : reuse
   const employer = sharedEmployer(item)
 
   const refreshAll = () => {
@@ -100,7 +114,10 @@ export function ApplicationInputItem({ item, outcome, receivedAt = 0, headingLev
     mutationKey: ['application-input', item.id, 'answer'],
     mutationFn: () => {
       wasWaiting.current = waiting
-      return applicationInputApi.answer(item.id, { answer, revision: item.revision, reuse })
+      return applicationInputApi.answer(item.id, { answer, revision: item.revision,
+        ...(item.field?.type === 'checkbox' && { selections: checkboxAnswers(answer, options) }),
+        ...(saved && { permission_decisions: saved }),
+        ...(requestedReuse && { reuse: requestedReuse }) })
     },
     onSuccess: updated => {
       applicationInputStore.clearDraft(userId, item.id)
@@ -149,7 +166,7 @@ export function ApplicationInputItem({ item, outcome, receivedAt = 0, headingLev
   if (outcome && outcome.kind !== 'saved') {
     return <article className={card} aria-labelledby={id + '-title'}>
       <Heading id={id + '-title'} className="text-sm font-semibold break-words">{title}</Heading>
-      <p role="status" className="text-sm text-[var(--color-text-muted)]">{OUTCOME_TEXT[outcome.kind]}</p>
+      <p role="status" className="text-sm text-[var(--color-text-muted)]">{outcome.kind === 'continuing' && outcome.message || OUTCOME_TEXT[outcome.kind]}</p>
     </article>
   }
 
@@ -188,20 +205,20 @@ export function ApplicationInputItem({ item, outcome, receivedAt = 0, headingLev
   const field = item.field
   const fieldUnavailable = field && (field.version !== 1 || field.truncated || !['select', 'radio', 'checkbox', 'number', 'text', 'textarea', 'date'].includes(field.type) || ['select', 'radio', 'checkbox'].includes(field.type) && !field.options?.length)
   const invalidChoice = field && ['select', 'radio'].includes(field.type) && !field.options?.includes(answer)
-  const problem = meaningProblem(item, reuse)
+  const problem = requestedReuse && meaningProblem(item, requestedReuse)
   const invalidMeaning = !!problem
   const reuseOpen = showReuse || (!!answer.trim() && invalidMeaning)
-  const permission = permissionSummary(reuse)
-  const canSubmit = !!answer.trim() && !fieldUnavailable && !invalidChoice && !invalidMeaning && online && !busy
+  const canSubmit = complete && !!answer.trim() && !fieldUnavailable && !invalidChoice && !invalidMeaning && online && !busy
 
   const changeAnswer = (value: string) => {
     let nextReuse = draft?.reuse
     if (nextReuse && nextReuse.meaning.statement === answerMeaningDraft(item.question, answer).meaning.statement) {
       nextReuse = { ...nextReuse, meaning: { ...nextReuse.meaning, statement: answerMeaningDraft(item.question, value).meaning.statement } }
     }
-    // A decision prefilled from the old option follows the new option.
-    if (nextReuse && item.kind === 'permission' && nextReuse.meaning.decision === permissionDecision(answer)) {
-      nextReuse = { ...nextReuse, meaning: { ...nextReuse.meaning, decision: permissionDecision(value) } }
+    if (isPermission) {
+      setOptIn(undefined)
+      setDraft({ answer: value })
+      return
     }
     setDraft({ answer: value, reuse: nextReuse })
   }
@@ -224,17 +241,34 @@ export function ApplicationInputItem({ item, outcome, receivedAt = 0, headingLev
         : <p className="text-xs text-[var(--color-text-dim)]">This application was set aside. Save your answer, then retry the application.</p>}
 
     <form className="space-y-3" onSubmit={e => { e.preventDefault(); if (canSubmit) save.mutate() }}>
-      <OriginalAnswerControl field={field} value={answer} onChange={changeAnswer} label="Your answer" />
+      {saved && decisions ? <div className="space-y-3 text-sm">
+        {options.map((option, i) => saved[i]
+          ? <p key={option}>{option} — {saved[i] === 'allow' ? 'Allowed' : 'Declined'} (saved)</p>
+          : <fieldset key={option}><legend>{option}</legend>
+            {['allow', 'decline'].map(value => <label key={value} className="mr-5 inline-flex min-h-11 items-center gap-2">
+              <input type="radio" name={id + '-' + i} checked={decisions[i] === value} onChange={() => {
+                const values = [...decisions]
+                values[i] = value
+                setChoices({ key: decisionKey, values })
+              }} />{value === 'allow' ? 'Allow' : 'Decline'}
+            </label>)}
+          </fieldset>)}
+        {complete && !answer && <p role="status">No methods authorized. You can skip this application.</p>}
+      </div> : <OriginalAnswerControl field={field} value={answer} onChange={changeAnswer} label="Your answer" />}
       <div className="space-y-2 rounded-lg bg-[var(--color-surface-2)] p-3">
-        {permission && <p className="text-sm font-medium text-[var(--color-text)]">{permission}</p>}
-        <p className="text-xs text-[var(--color-text-muted)]">{reuseSummary(item, reuse.scope)}</p>
-        {answer.trim() && problem && <p role="status" className="text-xs text-[var(--color-warn)]">{problem}</p>}
-        {!(answer.trim() && invalidMeaning) && <button type="button" aria-expanded={reuseOpen} aria-controls={id + '-reuse'} onClick={() => setShowReuse(!reuseOpen)} className="inline-flex min-h-11 items-center text-xs font-medium text-[var(--color-accent)] hover:underline focus-visible:outline-2 focus-visible:outline-[var(--color-accent)]">
-          {reuseOpen ? 'Hide reuse details' : 'Change where to reuse it'}
-        </button>}
-        {reuseOpen && <div id={id + '-reuse'}>
-          <AnswerMeaningControl value={reuse} onChange={next => setDraft({ answer, reuse: next })} employer={employer} country={item.country} allowEquivalent={item.kind !== 'permission'} />
-        </div>}
+        {isPermission ? <>
+          {verification ? <PermissionScope instruction={verification} scope={scope} onChange={scope => setOptIn({ key: permissionKey, scope })} employer={employer} country={item.country} linked={item.jobs.length > 1} />
+            : <p className="text-xs text-[var(--color-text-muted)]">{item.jobs.length > 1 ? 'Only for this question in the listed applications.' : reuseSummary(item, 'question')}</p>}
+        </> : <>
+          <p className="text-xs text-[var(--color-text-muted)]">{reuseSummary(item, reuse.scope)}</p>
+          {answer.trim() && problem && <p role="status" className="text-xs text-[var(--color-warn)]">{problem}</p>}
+          {!(answer.trim() && invalidMeaning) && <button type="button" aria-expanded={reuseOpen} aria-controls={id + '-reuse'} onClick={() => setShowReuse(!reuseOpen)} className="inline-flex min-h-11 items-center text-xs font-medium text-[var(--color-accent)] hover:underline focus-visible:outline-2 focus-visible:outline-[var(--color-accent)]">
+            {reuseOpen ? 'Hide reuse details' : 'Change where to reuse it'}
+          </button>}
+          {reuseOpen && <div id={id + '-reuse'}>
+            <AnswerMeaningControl value={reuse} onChange={next => setDraft({ answer, reuse: next })} employer={employer} country={item.country} applicationInput />
+          </div>}
+        </>}
       </div>
       {!online && <p role="status" className="text-sm text-[var(--color-warn)]">You are offline. Your draft is kept on this device. Actions are available again when you reconnect.</p>}
       <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap">

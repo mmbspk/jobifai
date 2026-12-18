@@ -9,6 +9,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"github.com/user/jobifai/internal/applicationanswers"
+	"github.com/user/jobifai/internal/applicationinput"
 	"github.com/user/jobifai/internal/browser"
 	"github.com/user/jobifai/internal/config"
 	"github.com/user/jobifai/internal/domain"
@@ -391,4 +392,128 @@ func TestConfirmedMeaningFreshNativeControlFillRecordsActualValue(t *testing.T) 
 			require.False(t, stale.Filled)
 		})
 	}
+}
+
+func TestApplicationOnlyAnswerIsLiteralAndJobBound(t *testing.T) {
+	for _, label := range []string{"Do you agree to our privacy policy?", "I certify the information is accurate", "Do you decline a reference check?", "Do you consent to a reference check?"} {
+		t.Run(label, func(t *testing.T) {
+			f := SnapField{Ref: "f0", Label: label, Type: SnapTypeRadio, Options: []string{"Yes", "No"}, Required: true, JobID: "j1"}
+			snap := makeSnap(f)
+			snap.EmployerKey = "Acme"
+			p := basicProfile()
+			db := openMappingDB(t)
+			_, err := db.Exec("INSERT INTO users(id,email,password_hash) VALUES('candidate','literal@fixture.test','fixture')")
+			require.NoError(t, err)
+			cfg := config.NewStore(db)
+			require.NoError(t, cfg.Set("candidate", "resume_profile", p))
+			svc := applicationanswers.NewService(db, cfg)
+			coord := applicationinput.NewCoordinator(&applicationinput.Store{DB: db}, svc, cfg)
+			e := reviewEncounterIdentity(nil, snap, f, p, true)
+			e.ID, e.Status, e.JobID, e.Reason = "original", "required", f.JobID, domain.ApplicationAnswerPermissionReason
+			reviewID, err := svc.RecordEncounter(t.Context(), "candidate", e)
+			require.NoError(t, err)
+			item := applicationinput.Item{ReviewID: reviewID, Kind: domain.ApplicationInputPermission, Question: label, Field: e.Field, Platform: snap.Platform, EmployerScope: snap.EmployerKey}
+			for _, jobID := range []string{"j1", "j2"} {
+				job := applicationinput.JobRef{JobID: jobID, Platform: snap.Platform, Employer: "Acme", Source: domain.ApplicationInputSourceBot}
+				_, err = coord.Await(t.Context(), applicationinput.WaitRequest{UserID: "candidate", Job: job, Items: []applicationinput.Item{item}})
+				require.NoError(t, err)
+			}
+			requests, err := coord.List(t.Context(), "candidate")
+			require.NoError(t, err)
+			require.Len(t, requests, 1)
+			_, err = coord.Answer(t.Context(), "candidate", requests[0].ID, applicationinput.AnswerRequest{Answer: "No", Revision: requests[0].Revision})
+			require.NoError(t, err)
+			p.ConfirmedAnswers, err = svc.LoadConfirmedAnswers(t.Context(), "candidate")
+			require.NoError(t, err)
+			require.Len(t, p.ConfirmedAnswers, 1)
+			raw, err := marshalGroundedProfile(p)
+			require.NoError(t, err)
+			require.NotContains(t, string(raw), label)
+			for _, id := range []string{"j1", "j2"} {
+				snap.Fields[0].JobID = id
+				result, err := (&StepInterpreter{}).InterpretStep(t.Context(), snap, p)
+				require.NoError(t, err)
+				require.Len(t, result.Fields, 1)
+				require.False(t, result.Paused)
+				require.Equal(t, "No", result.Fields[0].Value)
+				require.Equal(t, p.ConfirmedAnswers[0].ID, result.Fields[0].confirmedID)
+			}
+			retry := snap
+			retry.listingAliases = []listingAlias{{JobID: "j1", EmployerKey: "Acme"}}
+			retried := f
+			retried.JobID = "new-id"
+			_, ok := priorExactConfirmation(p, retry, retried)
+			require.True(t, ok)
+			retried.OptionValues = []string{"different", "values"}
+			_, ok = priorExactConfirmation(p, retry, retried)
+			require.False(t, ok)
+			for _, change := range []func(*SnapField){
+				func(v *SnapField) { v.JobID = "j3" },
+				func(v *SnapField) { v.JobID = "" },
+				func(v *SnapField) { v.HelpText = "new terms" },
+				func(v *SnapField) { v.Options = []string{"Yes", "Maybe"} },
+				func(v *SnapField) { v.ValidationErr = "rejected" },
+			} {
+				other := f
+				change(&other)
+				_, ok := priorExactConfirmation(p, snap, other)
+				require.False(t, ok)
+			}
+			snap.EmployerKey = "Other"
+			_, ok = priorExactConfirmation(p, snap, f)
+			require.False(t, ok)
+		})
+	}
+}
+
+func TestStandingPermissionReplayAndRevocation(t *testing.T) {
+	for _, tc := range []struct{ question, method, kind, terms string }{
+		{"Do you consent to a background check?", "background_check", "verification_consent", ""},
+		{"Do you agree to our privacy policy?", domain.PrivacyMethod, "privacy_consent", domain.RecruitmentTerms},
+	} {
+		t.Run(tc.method, func(t *testing.T) {
+			f := SnapField{Ref: "f0", Label: tc.question, HelpText: tc.terms, Type: SnapTypeSelect, Options: []string{"No", "Yes"}, Required: true}
+			snap := makeSnap(f)
+			snap.EmployerKey = "Other"
+			p := basicProfile()
+			a := domain.ConfirmedApplicationAnswer{ID: "rule", Revision: 1, Status: "active", Scope: domain.AnswerReuseScope{Level: "equivalent"}, Original: domain.ConfirmedAnswerOriginal{Question: f.Label, Answer: "Yes", Employer: "Acme", Field: &domain.ApplicationAnswerField{Version: 1, Type: "radio", Options: []string{"Yes", "No"}, HelpText: tc.terms}}, Meaning: domain.AnswerMeaning{Kind: tc.kind, PolicyVersion: 1, Methods: []string{tc.method}, Decision: "allow", Statement: "Question: " + f.Label + "\nConfirmed answer: Yes"}}
+			p.ConfirmedAnswers = []domain.ConfirmedApplicationAnswer{a}
+			model := &stubLLM{}
+			si := &StepInterpreter{LLM: model}
+			r := interpretOne(t, si, snap, p)
+			require.Equal(t, "Yes", r.Value)
+			require.NotNil(t, r.permission)
+			data, err := marshalGroundedProfile(p)
+			require.NoError(t, err)
+			require.NotContains(t, string(data), tc.question)
+			se := StepExecutor{permissionLoader: func() *domain.ResumeProfile { return p }, permissions: []permissionCheck{{snap, f, *r.permission, r.Value}}}
+			require.NoError(t, se.checkPermissions())
+			changed := f
+			changed.HelpText += " We may use this for marketing."
+			r = interpretOne(t, si, makeSnap(changed), p)
+			require.True(t, r.Pending)
+			require.Empty(t, r.Value)
+			if tc.terms != "" {
+				changed.HelpText = ""
+				require.True(t, interpretOne(t, si, makeSnap(changed), p).Pending)
+			}
+			p.ConfirmedAnswers = nil
+			require.ErrorIs(t, se.checkPermissions(), errAdaptiveQuestionReview)
+			require.Zero(t, model.calls)
+		})
+	}
+}
+
+func TestStandingPermissionDoesNotDisplaceUnrelatedLegacyRule(t *testing.T) {
+	p := confirmedFixtureProfile()
+	p.ConfirmedAnswers[0].Meaning.Methods = []string{"identity_document"}
+	p.ConfirmedAnswers = append(p.ConfirmedAnswers, domain.ConfirmedApplicationAnswer{
+		ID: "new", Status: "active", Meaning: domain.AnswerMeaning{Kind: "verification_consent", PolicyVersion: 1, Methods: []string{"background_check"}, Decision: "allow"},
+	})
+	f := SnapField{Ref: "id", Label: "Do you consent to a government-issued ID check?", Type: SnapTypeRadio, Options: []string{"Yes", "No"}, Required: true}
+	snap := makeSnap(f)
+	snap.EmployerKey = "Other"
+	_, handled := standingPermission(p, snap, f)
+	require.False(t, handled)
+	require.True(t, hasConfirmedDeclaration(p, snap, f))
 }
