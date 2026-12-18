@@ -146,7 +146,7 @@ func TestGreenhouseRescanReportsOnlyVisibleEmployerRejectionOfTheFilledFact(t *t
 				_, err := page.Eval(`()=>{` + tc.after + `}`)
 				require.NoError(t, err)
 			}
-			b.reportGreenhouseValidationRejections(t.Context(), filler, snap, interp, result)
+			b.reportGreenhouseValidationRejections(t.Context(), nil, filler, snap, interp, result)
 			if tc.want {
 				assert.Equal(t, []string{"meaning-notice"}, recorder.rejected)
 			} else {
@@ -229,8 +229,8 @@ func TestGreenhouseRejectionsFromTwoUsersDisputeTheMeaning(t *testing.T) {
 					require.ErrorIs(t, err, errGreenhouseStepUnchanged)
 				}
 				require.True(t, greenhouseRejectionCanRescan(err, result, submitted))
-				b.reportGreenhouseValidationRejections(ctx, filler, snap, interp, result)
-				b.reportGreenhouseValidationRejections(ctx, filler, snap, interp, result)
+				b.reportGreenhouseValidationRejections(ctx, nil, filler, snap, interp, result)
+				b.reportGreenhouseValidationRejections(ctx, nil, filler, snap, interp, result)
 				assert.Equal(t, i+1, rejections(), "one rejection per user")
 			}
 			_, ok, err := catalog.Lookup(ctx, shape)
@@ -273,7 +273,7 @@ func TestGreenhouseRescanReadsNativeSelectByItsSelectedLabel(t *testing.T) {
 			require.True(t, filler.Fill(t.Context(), snap.Fields[0], res).Filled)
 			_, err = page.Eval(`()=>{` + tc.after + `const s=document.getElementById('notice_band');s.setAttribute('aria-invalid','true');document.getElementById('notice_band-error').textContent='Choose a shorter notice period';}`)
 			require.NoError(t, err)
-			b.reportGreenhouseValidationRejections(t.Context(), filler, snap, StepInterpretation{Fields: []FieldResolution{res}}, StepExecResult{Outcome: StepOutcomeError, FilledRefs: []string{res.Ref}})
+			b.reportGreenhouseValidationRejections(t.Context(), nil, filler, snap, StepInterpretation{Fields: []FieldResolution{res}}, StepExecResult{Outcome: StepOutcomeError, FilledRefs: []string{res.Ref}})
 			if tc.want {
 				assert.Equal(t, []string{"meaning-band"}, recorder.rejected)
 			} else {

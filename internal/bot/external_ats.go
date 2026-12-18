@@ -436,7 +436,7 @@ func (b *Bot) greenhouseApply(ctx context.Context, page *rod.Page, lazy *lazyDoc
 		invalidateFailedMappings(ctx, b.cfg.AdaptiveMapping, snap, interp, result)
 		if err != nil && result.Outcome != StepOutcomeSubmitted {
 			if greenhouseRejectionCanRescan(err, result, false) {
-				b.reportGreenhouseValidationRejections(ctx, filler, snap, interp, result)
+				b.reportGreenhouseValidationRejections(ctx, lazy, filler, snap, interp, result)
 			}
 			return fmt.Errorf("external_ats: execute step %d: %w", stepIdx, err)
 		}
@@ -446,7 +446,7 @@ func (b *Bot) greenhouseApply(ctx context.Context, page *rod.Page, lazy *lazyDoc
 			if !waitAdaptiveConfirmation(ctx, func() bool { return greenhouseSubmissionConfirmed(page.Context(ctx), expectedTenant, expectedJobID) }) {
 				b.log.Warn().Str("attempt_id", lazy.attemptID).Msg("external_ats: submit clicked but no confirmation detected")
 				if greenhouseRejectionCanRescan(err, result, true) {
-					b.reportGreenhouseValidationRejections(ctx, filler, snap, interp, result)
+					b.reportGreenhouseValidationRejections(ctx, lazy, filler, snap, interp, result)
 				}
 				return errATSAmbiguous
 			}

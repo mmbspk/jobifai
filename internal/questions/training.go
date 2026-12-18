@@ -11,7 +11,7 @@ import (
 )
 
 // TrainingSource lives only in the owner's deletion ledger. An application
-// reuse decision is never a training grant. No writer is enabled in phase 2.
+// reuse decision is never a training grant.
 type TrainingSource struct {
 	Owner, ReviewID, ConfirmationID, GrantID string
 	ReviewRevision, ConfirmationRevision     int64
@@ -32,6 +32,7 @@ type TrainingEventV1 struct {
 	Prediction      string                `json:"prediction"`
 	Verifier        string                `json:"verifier"`
 	Correction      string                `json:"correction"`
+	Reason          string                `json:"reason,omitempty"`
 	Outcome         string                `json:"outcome"`
 	Eligibility     string                `json:"eligibility"`
 	ModelVersion    uint32                `json:"model_version,omitempty"`
@@ -47,7 +48,7 @@ func (e TrainingEventV1) validate() error {
 			break
 		}
 	}
-	if e.Version != 1 || e.SemanticVersion != SemanticVersion || e.PolicyVersion == 0 || !validConcept ||
+	if !slices.Contains([]string{"", "technical", "validation", "correction", "missing_profile", "llm_unavailable", "malformed_output", "limit_exceeded", "ambiguous", "invalid_option", "unsupported", "duplicate_control", "needs_permission", "unverified", "composition", "incomplete_date", "optional"}, e.Reason) || e.Version != 1 || e.SemanticVersion != SemanticVersion || e.PolicyVersion == 0 || !validConcept ||
 		!slices.Contains([]answerkit.ControlKind{answerkit.TextControl, answerkit.TextareaControl, answerkit.NumberControl, answerkit.DateControl, answerkit.ChooseOne, answerkit.ChooseMany, answerkit.AutocompleteControl, answerkit.UploadControl}, e.Control) ||
 		!slices.Contains([]string{"candidate", "model", "deterministic", "abstained"}, e.Prediction) ||
 		!slices.Contains([]string{"unchecked", "approved", "disputed", "rejected"}, e.Verifier) ||

@@ -141,7 +141,7 @@ func (b *Bot) prepareAnswerReviews(ctx context.Context, lazy *lazyDocGen, snap S
 		encounter.ID, encounter.Status, encounter.ProposedAnswer, encounter.Reason, encounter.Source = newAttemptID(), "suggested", r.Value, "Supported phrasing needs your confirmation", string(r.Source)
 		if provisional {
 			encounter.Source = "profile_information"
-			encounter.Reason = "Answered from current profile evidence with independent verification"
+			encounter.Reason = domain.VerifiedProfileProposalReason
 		}
 		if factUse {
 			encounter.Source = "profile_information"
@@ -495,7 +495,7 @@ func (b *Bot) reportLegacyValidationRejections(ctx context.Context, lazy *lazyDo
 	}
 	// A copy keeps the legacy fill input unchanged.
 	rejected := attachAdaptiveValidationFeedback(append([]formField(nil), fresh...), lazy.answerSnapshot, interp, lazy.job)
-	b.reportFactValidationRejections(ctx, interp, rejected, filled)
+	b.reportValidation(ctx, lazy, lazy.answerSnapshot, interp, rejected, filled)
 }
 
 func (b *Bot) markLegacyAnswerFilled(ctx context.Context, lazy *lazyDocGen, f formField, value string) error {

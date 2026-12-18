@@ -268,8 +268,8 @@ func (k *knowledgeBase) Learn(ctx context.Context, user string, profile *domain.
 			return
 		}
 	}
-	if err := k.base.Questions.RecordVerified(ctx, user, shape, req, options, privateTokens(profile)); err != nil && !errors.Is(err, questions.ErrNotShareable) {
-		log.Debug().Err(err).Msg("answer knowledge: verified meaning not recorded")
+	if err := k.base.Questions.RecordVerified(ctx, user, shape, req, options, append(privateTokens(profile), f.JobTitle, f.rejectedValue)); err != nil && !errors.Is(err, questions.ErrNotShareable) {
+		log.Debug().Msg("answer knowledge: verified meaning not recorded")
 	}
 }
 

@@ -3,15 +3,19 @@ package handler
 import (
 	"net/http"
 	"time"
+
+	"github.com/rs/zerolog/log"
+	"github.com/user/jobifai/internal/knowledge"
 )
 
 // AnswerMetrics summarizes how application questions were answered.
 type AnswerMetrics struct {
-	Period       string                  `json:"period"`
-	Fields       AnswerFieldMetrics      `json:"fields"`
-	Reasons      []AnswerReasonCount     `json:"reasons"`
-	Applications AnswerApplicationMetric `json:"applications"`
-	Catalog      AnswerCatalogMetrics    `json:"catalog"`
+	Training     *knowledge.TrainingCounts `json:"training,omitempty"`
+	Period       string                    `json:"period"`
+	Fields       AnswerFieldMetrics        `json:"fields"`
+	Reasons      []AnswerReasonCount       `json:"reasons"`
+	Applications AnswerApplicationMetric   `json:"applications"`
+	Catalog      AnswerCatalogMetrics      `json:"catalog"`
 }
 
 type AnswerFieldMetrics struct {
@@ -161,6 +165,11 @@ func (h *AdminHandlers) AnswerMetrics(w http.ResponseWriter, r *http.Request) {
 	if err := h.svc.DB.QueryRowContext(ctx, `SELECT COALESCE(SUM(kind='sampled'),0),COALESCE(SUM(kind='rejected'),0) FROM question_meaning_events WHERE datetime(created_at)>=datetime(?)`, bound).Scan(&out.Catalog.Sampled, &out.Catalog.Rejected); err != nil {
 		fail()
 		return
+	}
+	if counts, err := knowledge.CountTraining(ctx, h.svc.DB, bound); err == nil {
+		out.Training = &counts
+	} else {
+		log.Warn().Err(err).Msg("answer metrics: training eligibility counts unavailable")
 	}
 	writeJSON(w, http.StatusOK, out)
 }

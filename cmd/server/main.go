@@ -456,6 +456,9 @@ func main() {
 
 	// ── Background: sweep expired verification tokens daily ─────────────
 	go func() {
+		if err := (&questions.Store{DB: database}).PruneTraining(shutdownCtx); err != nil {
+			log.Warn().Err(err).Msg("training retention sweep failed")
+		}
 		if err := pageStore.PurgePrivateCaptures(shutdownCtx); err != nil {
 			log.Error().Err(err).Msg("purge expired page captures")
 		}
@@ -464,6 +467,9 @@ func main() {
 		for {
 			select {
 			case <-ticker.C:
+				if err := (&questions.Store{DB: database}).PruneTraining(shutdownCtx); err != nil {
+					log.Warn().Err(err).Msg("training retention sweep failed")
+				}
 				if err := pageStore.PurgePrivateCaptures(shutdownCtx); err != nil {
 					log.Error().Err(err).Msg("purge expired page captures")
 				}

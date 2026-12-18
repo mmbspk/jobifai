@@ -2,6 +2,7 @@ package bot
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"strconv"
 	"strings"
@@ -340,11 +341,20 @@ func TestDottedSalaryBandsAreNeverAnsweredFromFacts(t *testing.T) {
 	band := func(label string, i answerkit.Interval) questions.OptionMeaning {
 		return questions.OptionMeaning{Label: label, Meaning: answerkit.Value{Kind: answerkit.Range, Unit: "EUR", Bounds: &i}}
 	}
-	verifyByUsers(t, catalog, shape, req, []questions.OptionMeaning{
+	legacy := []questions.OptionMeaning{
 		band("Under €100.000", answerkit.Interval{Minimum: &zero, Maximum: &hundred, MaxExclusive: true}),
 		band("€100.000 - €119.999", answerkit.Interval{Minimum: &hundred, Maximum: &below}),
 		band("€120.000+", answerkit.Interval{Minimum: &top}),
-	})
+	}
+	require.ErrorIs(t, catalog.RecordVerified(ctx, "first", shape, req, legacy, nil), questions.ErrNotShareable)
+	shapeJSON, err := json.Marshal(questions.Normalize(shape))
+	require.NoError(t, err)
+	reqJSON, err := json.Marshal(req)
+	require.NoError(t, err)
+	optsJSON, err := json.Marshal(legacy)
+	require.NoError(t, err)
+	_, err = catalog.DB.Exec("INSERT INTO question_meanings(signature,shape_json,requirement_json,options_json,state) VALUES(?,?,?,?, 'verified')", questions.Signature(shape), string(shapeJSON), string(reqJSON), string(optsJSON))
+	require.NoError(t, err)
 	_, ok, err = catalog.Lookup(ctx, shape)
 	require.NoError(t, err)
 	require.True(t, ok)

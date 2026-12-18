@@ -564,6 +564,9 @@ func (s *Service) ConfirmWithin(ctx context.Context, userID, id string, request 
 		out, err = s.view(ctx, tx, userID, &p, prefs)
 		return err
 	})
+	if err == nil {
+		s.observeConfirmation(ctx, userID, id, request.Revision+1)
+	}
 	return out, err
 }
 

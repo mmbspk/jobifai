@@ -542,7 +542,10 @@ func (si *StepInterpreter) InterpretStep(ctx context.Context, snap StepSnapshot,
 			if si.Knowledge != nil {
 				for _, r := range llmResolutions {
 					if field, ok := snap.FieldByRef(r.Ref); ok && r.learned != nil && !r.Pending && r.Provenance == ProvenanceVerifiedByModel {
-						si.Knowledge.Learn(ctx, si.KnowledgeUser, profile, field, *r.learned)
+						reading := *r.learned
+						reading.Scope.Employer = snap.EmployerKey
+						reading.Scope.Job = field.JobID
+						si.Knowledge.Learn(ctx, si.KnowledgeUser, profile, field, reading)
 					}
 				}
 			}

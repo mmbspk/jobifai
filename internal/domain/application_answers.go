@@ -179,3 +179,7 @@ type BackgroundQuestion struct {
 	Optional       bool
 	Sightings      int
 }
+
+// VerifiedProfileProposalReason distinguishes model proposals from fact
+// rendering in legacy encounters that display the same profile source.
+const VerifiedProfileProposalReason = "Answered from current profile evidence with independent verification"
