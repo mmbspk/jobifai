@@ -403,6 +403,27 @@ describe('application-only decisions', () => {
     } }))
   })
 
+  it('keeps country scope by default and requires a fresh worldwide opt-in', async () => {
+    const user = userEvent.setup()
+    items = [{ ...permission, country: 'Germany' }]
+    api.answer.mockResolvedValue({ ...permission, state: 'answered', revision: 2 })
+    act(() => applicationInputStore.open())
+    mount(<ApplicationInputPanel />)
+    await user.click(await screen.findByRole('radio', { name: 'Yes' }))
+    const scope = screen.getByRole('combobox', { name: /Where to use/ })
+    expect(scope).toHaveValue('question')
+    await user.selectOptions(scope, 'equivalent')
+    expect(screen.getByText(/Applies only in Germany/)).toBeVisible()
+    await user.selectOptions(scope, 'worldwide')
+    await user.click(screen.getByRole('radio', { name: 'No' }))
+    expect(scope).toHaveValue('question')
+    await user.selectOptions(scope, 'worldwide')
+    await user.click(screen.getByRole('button', { name: 'Answer and continue' }))
+    await waitFor(() => expect(api.answer).toHaveBeenCalledWith('req-perm', {
+      revision: 1, answer: 'No', reuse: { scope: 'equivalent', meaning: expect.objectContaining({ worldwide: true, decision: 'decline' }) },
+    }))
+  })
+
   it('requires fresh employer opt-in when the decision changes', async () => {
     const user = userEvent.setup()
     items = [permission]

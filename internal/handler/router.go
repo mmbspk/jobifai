@@ -209,6 +209,8 @@ func NewRouter(svc *Services) *chi.Mux {
 		// ── Settings ─────────────────────────────────────────────────
 		r.Route("/api/settings", func(r chi.Router) {
 			r.Get("/application-answers", answers.Get)
+			r.Get("/application-answers/training", answers.Training(false))
+			r.Post("/application-answers/training", answers.Training(false))
 			r.Patch("/application-answers", answers.Patch)
 			r.Get("/application-answers/reviews", answers.List)
 			r.Post("/application-answers/reviews/read", answers.Read)
@@ -321,6 +323,8 @@ func NewRouter(svc *Services) *chi.Mux {
 			r.Get("/api/admin/economics/users", adminH.EconomicsUsers)
 			r.Get("/api/admin/economics/application/{job_id}", adminH.EconomicsApplication)
 			r.Get("/api/admin/answer-metrics", adminH.AnswerMetrics)
+			r.Get("/api/admin/answer-training", answers.Training(true))
+			r.Post("/api/admin/answer-training", answers.Training(true))
 			r.Get("/api/admin/resource-usage/summary", adminH.ResourceUsageSummary)
 			r.Get("/api/admin/resource-usage/events", adminH.ResourceUsageEvents)
 			r.Get("/api/admin/operations/jobs/summary", adminH.OperationsJobsSummary)

@@ -20,6 +20,19 @@ Record the build SHA and CI run when signing off. Evidence below is automated an
 | Exact-head Go race, frontend and E2E | CI on the PR head | Passing on `90a33d1` (run 50234535032). Re-check on the final head. |
 | Live LinkedIn or SEEK testing | None | Optional, needs explicit authorisation, must stop before submission. |
 
+## Follow-up checks on the #251 branch
+
+The local seed 42 replay with report schema v3 verified cross-user isolation through the catalog and private fact projection. The classifier made one unsafe permission prediction in eight validation cases and none in eight held-out cases. The validation prediction previously counted only as an unsupported claim. Both it and the accuracy regression block promotion. No provider was called. Repeated prompts and provider cost are unmeasured.
+
+| Check | Local evidence |
+| --- | --- |
+| Country and worldwide permissions | `TestWorldwidePermissionRoundTripAndNarrowing` exercised the live queue API and Settings. `TestWorldwideOptInAndReviewedPrivacyWording` checked changed text, missing text and restricted methods. |
+| Training authorization | `TestTrainingConsentHTTP` checked separate opt-in, admin review, self-approval denial, withdrawal before and after review, rejection, source deletion and snapshot invalidation. `TestTrainingConsentRollbackPreservesExternalGrants` checked rollback. |
+| User interface | 597 frontend tests passed. All four application input Playwright cases passed on desktop, mobile and keyboard paths including dark mode. |
+| Provider-call corpus | 12 synthetic cases produced eight answers from owned facts and four calls to the stub for unknown or unsafe cases. |
+
+This local evidence supplements the CI record above. Run the release checks again on the final pushed commit.
+
 ## Not yet proven
 
 1. Provider-call measurement for catalog-learned wordings (sponsorship, salary); the corpus test covers only locally readable ones.

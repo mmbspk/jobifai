@@ -65,3 +65,44 @@ func TestPermissionWordingAndTerms(t *testing.T) {
 		require.Empty(t, PermissionMethod("Do you consent to a background check?", f))
 	}
 }
+
+func TestWorldwideOptInAndReviewedPrivacyWording(t *testing.T) {
+	for _, method := range []string{"biometric verification", "a government-issued id check"} {
+		o := ConfirmedAnswerOriginal{Employer: "Example", Question: "Do you consent to " + method + "?", Answer: "Yes", Field: &ApplicationAnswerField{Version: 1, Type: "radio", Options: []string{"Yes", "No"}}}
+		m := AnswerMeaning{Kind: "verification_consent", PolicyVersion: 1, Statement: "Question: " + o.Question + "\nConfirmed answer: Yes", Methods: []string{PermissionMethod(o.Question, o.Field)}, Decision: "allow"}
+		require.True(t, ValidPermission(m, "equivalent", o))
+		m.Worldwide = true
+		require.False(t, ValidPermission(m, "equivalent", o))
+	}
+	for _, tc := range []struct{ q, terms, method string }{
+		{"Do you agree to an employment reference check?", "", "reference_check"},
+		{"Do you consent to a pre-employment background check?", "", "background_check"},
+		{"Do you accept our privacy policy?", RecruitmentTermsAlternative, PrivacyMethod},
+		{"Do you agree to the recruitment privacy policy?", RecruitmentTerms, PrivacyMethod},
+	} {
+		f := &ApplicationAnswerField{Version: 1, Type: "radio", Options: []string{"Yes", "No"}, HelpText: tc.terms}
+		require.Equal(t, tc.method, PermissionMethod(tc.q, f))
+		require.Empty(t, PermissionMethod(tc.q+" and marketing", f))
+		m := AnswerMeaning{Kind: "verification_consent", PolicyVersion: 1, Statement: "Question: " + tc.q + "\nConfirmed answer: Yes", Methods: []string{tc.method}, Decision: "allow"}
+		if tc.method == PrivacyMethod {
+			m.Kind = "privacy_consent"
+		}
+		a := ConfirmedApplicationAnswer{ID: "id", Status: "active", Meaning: m, Scope: AnswerReuseScope{Level: "equivalent", Country: "DE"}, Original: ConfirmedAnswerOriginal{Country: "DE", Employer: "Example", Question: tc.q, Answer: "Yes", Field: f}}
+		target := PermissionTarget{Country: "AT", Employer: "Other", Method: tc.method, PrivacyTerms: tc.terms}
+		decide := func() string { return ResolvePermission(target, []ConfirmedApplicationAnswer{a}, time.Now()).Decision }
+		require.Equal(t, "ask", decide())
+		a.Scope.Country = ""
+		require.Equal(t, "ask", decide(), "stripping a restriction must not grant authority")
+		a.Meaning.Worldwide = true
+		require.Equal(t, "allow", decide())
+		if tc.method == PrivacyMethod {
+			for _, terms := range []string{"", RecruitmentTerms, RecruitmentTermsAlternative, tc.terms + " Also marketing."} {
+				if terms == tc.terms {
+					continue
+				}
+				target.PrivacyTerms = terms
+				require.Equal(t, "ask", decide())
+			}
+		}
+	}
+}

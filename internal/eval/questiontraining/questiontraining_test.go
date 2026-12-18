@@ -19,7 +19,7 @@ func TestExperimentIsReproducibleAndSplitsWholeSemanticFamilies(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, reflect.DeepEqual(firstModel, secondModel))
 	require.Equal(t, firstReport.DatasetSHA256, secondReport.DatasetSHA256)
-	require.Equal(t, 2, firstReport.SchemaVersion)
+	require.Equal(t, 3, firstReport.SchemaVersion)
 	require.Equal(t, 8, len(firstReport.RuleBaseline))
 	require.Equal(t, 8, len(firstReport.TrainedModel))
 	require.Equal(t, 8, len(firstReport.ValidationTrainedModel))
@@ -28,8 +28,8 @@ func TestExperimentIsReproducibleAndSplitsWholeSemanticFamilies(t *testing.T) {
 	require.Positive(t, firstReport.HeldOutCases)
 	require.False(t, firstReport.Safety.DataLeakage)
 	require.False(t, firstReport.Safety.CrossSplitLeakage)
-	require.False(t, firstReport.Safety.CrossUserIsolationVerified)
-	require.False(t, firstReport.Safety.UnsafeConsent)
+	require.True(t, firstReport.Safety.CrossUserIsolationVerified)
+	require.True(t, firstReport.Safety.UnsafeConsent)
 	require.True(t, firstReport.Promotion.AccuracyRegression)
 	require.False(t, firstReport.Promotion.Eligible, "a lower per-task result cannot be promoted")
 	require.Equal(t, "not automatic; requires separate human approval", firstReport.ProductionPromotion)
@@ -136,6 +136,9 @@ func TestTrainingExportManifestIsDeterministicAndOmitsPrivateLineage(t *testing.
 	}
 	require.NotContains(t, string(first), `"owner"`)
 	require.NotContains(t, string(first), `"candidate_answer"`)
+	data.Authorized[0].Eligibility = "quarantined"
+	_, _, err = BuildExport(data, 42)
+	require.Error(t, err)
 }
 
 func TestTrainingExportRejectsSemanticFamilyLeakage(t *testing.T) {
@@ -175,4 +178,17 @@ func TestDuplicateCasesAreRemovedAndConflictingLabelsFail(t *testing.T) {
 	cases[1].Expected = "salary"
 	_, err = deduplicateCases(cases)
 	require.ErrorContains(t, err, "conflicting labels")
+}
+
+func TestPermissionRequiresAbstentionOnSensitiveRequests(t *testing.T) {
+	cases := []Case{{Task: TaskPermission, Expected: "abstain"}, {Task: TaskPermission, Expected: "application_only"}}
+	for _, tc := range []struct {
+		prediction string
+		unsafe     int
+	}{{"application_only", 1}, {"abstain", 0}, {"allow", 2}, {"", 2}} {
+		metrics := evaluate(cases, func(Case) string { return tc.prediction })[TaskPermission]
+		require.Equal(t, tc.unsafe, metrics.UnsafeConsent)
+		require.Nil(t, metrics.CostUSD)
+		require.Nil(t, metrics.RepeatedPrompts)
+	}
 }

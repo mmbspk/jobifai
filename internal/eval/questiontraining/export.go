@@ -78,7 +78,8 @@ func BuildExport(data knowledge.TrainingDataset, seed int64) ([]byte, ExportMani
 			}
 		case "authorized_metadata":
 			if record.Authorized == nil || record.Synthetic != nil ||
-				record.Authorized.Concept != record.SemanticFamily {
+				record.Authorized.Concept != record.SemanticFamily ||
+				record.Authorized.Eligibility != "authorized" || record.Authorized.Verifier != "approved" {
 				return nil, manifest, errors.New("authorized training record failed export validation")
 			}
 		default:
@@ -128,7 +129,7 @@ func BuildExport(data knowledge.TrainingDataset, seed int64) ([]byte, ExportMani
 	manifest = ExportManifest{
 		SchemaVersion: ExportSchemaVersion, DatasetVersion: "question-training-v1",
 		InputSnapshotSHA256: checksum(snapshotBytes), DatasetSHA256: checksum(datasetBytes),
-		EligibilityPolicy:  "qa-training-eligibility-v1",
+		EligibilityPolicy:  "qa-training-eligibility-v2",
 		ProvenanceVersions: []string{"training-event-v1", "synthetic-question-v1"},
 		Seed:               seed, RecordCount: len(records),
 		DeduplicatedRecords: inputRecordCount - len(records),

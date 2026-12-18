@@ -3,6 +3,7 @@ package domain
 // AnswerMeaning is an explicit candidate statement, separate from the physical
 // answer. Verification preferences name each method the candidate approves.
 type AnswerMeaning struct {
+	Worldwide     bool     `json:"worldwide,omitempty"`
 	PolicyVersion int      `json:"policy_version,omitempty"`
 	Statement     string   `json:"statement"`
 	Kind          string   `json:"kind"`               // fact|verification_consent|answer_only (server only)

@@ -200,12 +200,14 @@ func curate(ctx context.Context, db *sql.DB, actor, since string) (TrainingDatas
  EXISTS(SELECT 1 FROM confirmed_application_answers a JOIN application_answer_reviews r ON r.id=a.review_id AND r.user_id=a.user_id
  WHERE a.user_id=e.user_id AND a.id=e.confirmation_id AND a.revision=e.confirmation_revision AND a.status='active'
  AND r.lifecycle='resolved' AND r.revision=e.review_revision AND json_extract(a.meaning_json,'$.kind')='fact'),
- g.event_id IS NOT NULL,
+ g.event_id IS NOT NULL OR c.withdrawn_at IS NOT NULL OR c.rejected_at IS NOT NULL,
  EXISTS(SELECT 1 FROM users u WHERE u.id=g.reviewer_id AND u.id<>e.user_id AND u.is_admin=1
  AND g.purpose='qa_metadata_v1' AND g.withdrawn_at IS NULL
+ AND (c.event_id IS NULL OR (c.receipt_digest=g.receipt_digest AND c.withdrawn_at IS NULL AND c.rejected_at IS NULL AND c.consented_at BETWEEN e.created_at AND g.reviewed_at))
  AND datetime(g.reviewed_at) BETWEEN e.created_at AND CURRENT_TIMESTAMP
  AND datetime(g.expires_at)>CURRENT_TIMESTAMP AND datetime(g.expires_at)<=datetime(e.created_at,'+30 days'))
  FROM question_training_events e LEFT JOIN question_training_grants g ON g.event_id=e.id
+ LEFT JOIN question_training_consents c ON c.event_id=e.id
  WHERE e.created_at>=? AND e.created_at>datetime('now','-30 days') ORDER BY e.id`, since)
 	if err != nil {
 		return empty, err
@@ -213,13 +215,13 @@ func curate(ctx context.Context, db *sql.DB, actor, since string) (TrainingDatas
 	defer func() { _ = events.Close() }()
 	for events.Next() {
 		var id, raw string
-		var active, granted, approved bool
-		if err = events.Scan(&id, &raw, &active, &granted, &approved); err != nil {
+		var active, decided, approved bool
+		if err = events.Scan(&id, &raw, &active, &decided, &approved); err != nil {
 			return empty, err
 		}
 		var event questions.TrainingEventV1
 		switch {
-		case !active || json.Unmarshal([]byte(raw), &event) != nil || !event.Reviewable() || granted && !approved:
+		case !active || json.Unmarshal([]byte(raw), &event) != nil || !event.Reviewable() || decided && !approved:
 			out.Counts.Rejected++
 		case !approved:
 			out.Counts.Quarantined++

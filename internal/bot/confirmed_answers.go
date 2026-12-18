@@ -352,7 +352,7 @@ func standingPermission(p *domain.ResumeProfile, snap StepSnapshot, f SnapField)
 		}
 	}
 	e := reviewEncounterIdentity(nil, snap, f, p, false)
-	d := domain.ResolvePermission(domain.PermissionTarget{Method: method, Employer: snap.EmployerKey, Country: e.Country, Platform: snap.Platform, JobID: f.JobID, Signature: e.FieldSignature}, p.ConfirmedAnswers, time.Now())
+	d := domain.ResolvePermission(domain.PermissionTarget{Method: method, PrivacyTerms: f.HelpText, Employer: snap.EmployerKey, Country: e.Country, Platform: snap.Platform, JobID: f.JobID, Signature: e.FieldSignature}, p.ConfirmedAnswers, time.Now())
 	if f.ValidationErr != "" || !accessibleIdentityAgrees(f) || f.Truncated {
 		d.Decision = "ask"
 		d.Reason = "control needs review"
