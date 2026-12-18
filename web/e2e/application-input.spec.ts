@@ -113,3 +113,27 @@ test('mobile keyboard: preview two applications, then correct only the stale ans
   expect(submitted.filter(r => r.id === 'b').map(r => r.answer)).toEqual(['3 months', '1 month'])
   expect(submitted.every(r => !r.group?.remember)).toBe(true)
 })
+
+test('dark mode keyboard: open, move through and close the panel without a pointer', async ({ page }) => {
+  await page.addInitScript(() => { localStorage.setItem('theme', 'dark') })
+  await stub(page)
+  await page.goto('/settings/application')
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark')
+  const header = page.getByRole('button', { name: 'Answers needed · 1' })
+  await header.focus()
+  await page.keyboard.press('Enter')
+  const panel = page.getByRole('dialog', { name: 'Questions for your applications' })
+  await expect(panel).toBeVisible()
+  const luminance = await panel.evaluate(el => {
+    const [r, g, b] = getComputedStyle(el).backgroundColor.match(/\d+(\.\d+)?/g)!.map(Number)
+    return (0.299 * r + 0.587 * g + 0.114 * b) / 255
+  })
+  expect(luminance).toBeLessThan(0.5)
+  for (let i = 0; i < 12; i++) {
+    await page.keyboard.press('Tab')
+    expect(await panel.evaluate(el => el.contains(document.activeElement))).toBe(true)
+  }
+  await page.keyboard.press('Escape')
+  await expect(panel).toBeHidden()
+  await expect(header).toBeFocused()
+})

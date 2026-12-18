@@ -8,25 +8,24 @@ Record the build SHA and CI run when signing off. Evidence below is automated an
 
 | #220 requirement | Automated evidence | Status |
 | --- | --- | --- |
-| Upgrade fixture: legacy `mapping_UUID`, confirmed permissions, empty catalog, dirty or absent projection, no mandatory Profile save | `TestApplicationAnswersMigrationPreservesFactsMappingsAndAttempts`, `TestConfirmedMeaningMigrationKeepsLegacyConfirmationNarrow`, `TestOriginalAnswerFieldMigrationPreservesExistingRecords`, `TestQuestionTrainingMigrationRollsBackWithoutChangingCatalog`, projection v3 to v4 refresh test (see `QA_TYPED_KNOWLEDGE.md`) | Partial. Each case is tested separately; there is no single sanitized fixture that combines all of them. |
-| Corpus: education, work rights, compound sponsorship, salary, dates, availability, relocation, durations, permissions | `TestCompoundSponsorshipIsAnsweredFromSavedAnswersWithoutAModel`, `TestApplicationAnswerSponsorshipTimingAndScopedEvidence`, `TestCurrentProfileFacts_*Salary*`, `TestProfileBinding_NullableRelocationAndSponsorshipStayIndependent`, `TestDateControlsAreFilledInTheirExactFormat`, `internal/eval/questiontraining` semantic-family fixtures | Partial. Provider-call counts are not measured on one paraphrase and option-order corpus. |
+| Upgrade fixture: legacy `mapping_UUID`, confirmed permissions, empty catalog, dirty or absent projection, no mandatory Profile save | `TestApplicationAnswersMigrationPreservesFactsMappingsAndAttempts`, `TestConfirmedMeaningMigrationKeepsLegacyConfirmationNarrow`, `TestOriginalAnswerFieldMigrationPreservesExistingRecords`, `TestQuestionTrainingMigrationRollsBackWithoutChangingCatalog`, projection v3 to v4 refresh test (see `QA_TYPED_KNOWLEDGE.md`) | Covered. `TestPreEpicDatabaseUpgradesWithoutAProfileSave` downgrades to migration 80, seeds all legacy shapes at once, upgrades, answers without a Profile save and checks rollback. |
+| Corpus: education, work rights, compound sponsorship, salary, dates, availability, relocation, durations, permissions | `TestCompoundSponsorshipIsAnsweredFromSavedAnswersWithoutAModel`, `TestApplicationAnswerSponsorshipTimingAndScopedEvidence`, `TestCurrentProfileFacts_*Salary*`, `TestProfileBinding_NullableRelocationAndSponsorshipStayIndependent`, `TestDateControlsAreFilledInTheirExactFormat`, `internal/eval/questiontraining` semantic-family fixtures, `TestQuestionCorpusMeasuresProviderCalls` | Covered for the locally readable wordings: 12 cases, 8 answered from owned facts with zero model calls, 4 unseen or unsafe wordings send exactly one model call each. Education, work rights, salary and relocation corpora rely on the tests listed. |
 | Negative: unknown, contradictory or expired facts, changed consent, pay qualifiers, unsupported controls, hostile text; never infer No or consent | `TestBuildApplicationQuestionsPrompt_SponsorshipMissingIsNotNo`, `TestDottedSalaryBandsAreNeverAnsweredFromFacts`, `TestCVEvidence_ContradictionInUnquotedTextPreventsHydration`, `TestCurrentProfileFacts_CachedWorkRightsExpireAtSiblingVisaDate`, `TestJobPageModelHostileTextCannotGrantActions`, `TestApplicationAnswerUnplannedControlCannotCallLegacyProvider` | Covered |
 | Both entry points: durable wait, answer, resume, dedupe, tab ownership, backpressure, timeout and deferred retry, restart | `internal/applicationinput` coordinator suite, `TestHeldApplicationResumesOnItsOwnTab`, `TestStopAndRestartTurnLiveWaitsIntoDeferrals`, `TestDeferredRequestResolvedElsewhereIsReadyToRetry`, `TestApplicationInputHTTP_DeferredLaterSkipRetryAndCannotApply` | Covered offline. Browser reconnect against a live site is not tested. |
 | Review enabled and disabled preserve submission settings, freshness, quotas, duplicate protection | Existing bot submission and review suites, run in full CI with `-race` | Covered by existing suites; no new dedicated test. |
 | Review UI edits long dropdowns, diagnoses missing permission versus capture issue | `web/e2e/application-input.spec.ts`, `FormMappingReview.test.tsx`, `OriginalAnswerControl.test.tsx` | Covered offline |
 | Dates: native min, max and step, stated formats, split boxes, picker reformat, ISO rejection | `TestBindingConditions_NativeNumberBoundsAndStep`, `TestCaptureDateFormatReadsOnlyExplicitRepresentations`, `TestDateFillMustSurviveThePickerSettling`, `TestDateFormatRejectsISOValuesFromOtherPaths`, `TestDatePartListsMustOfferEveryExpectedValue` | Covered offline |
-| Desktop and mobile keyboard and dark-mode flows | `web/e2e/workspace-design.spec.ts`, `design-coverage.spec.ts`, `navigation.spec.ts` | Not verified for the AI Apply banner and panel specifically. |
+| Desktop and mobile keyboard and dark-mode flows | `web/e2e/application-input.spec.ts` (desktop, 320px mobile, mobile keyboard, dark-mode keyboard), `workspace-design.spec.ts`, `navigation.spec.ts` | Covered offline for the header, panel and Jobs menu. Inline AI Apply controls on a live job page are not covered. |
 | #228 LinkedIn duplicate and unchanged-Review sequence | None added in this epic | **Open**. Needs a sanitized fixture and observed diagnostics. |
 | Exact-head Go race, frontend and E2E | CI on the PR head | Passing on `90a33d1` (run 50234535032). Re-check on the final head. |
 | Live LinkedIn or SEEK testing | None | Optional, needs explicit authorisation, must stop before submission. |
 
 ## Not yet proven
 
-1. A single combined sanitized upgrade fixture.
-2. Provider-call measurement over a paraphrase and option-order corpus.
-3. Keyboard, mobile and dark-mode checks for the AI Apply banner, panel and inline controls.
-4. #228.
-5. Any live-site behaviour. Offline fixtures do not prove selector stability on a changed site.
+1. Provider-call measurement for catalog-learned wordings (sponsorship, salary); the corpus test covers only locally readable ones.
+2. Keyboard and dark-mode checks for inline AI Apply controls on a job page.
+3. #228.
+4. Any live-site behaviour. Offline fixtures do not prove selector stability on a changed site.
 
 ## Operator runbook
 
