@@ -13,7 +13,7 @@ import (
 	"time"
 )
 
-const SplitPolicy = "stratified-semantic-family-v1"
+const SplitPolicy = "stratified-semantic-family-v2"
 
 var sensitivePattern = regexp.MustCompile(`(?i)([^\s@]+@[^\s@]+\.[^\s@]+|\b(?:candidate|account|employee|applicant|passport|tax)[ _-]*(?:id|number|no\b)|\b[0-9a-f]{8}-[0-9a-f-]{20,}\b|\b\d[\d\s().+-]{6,}\d)`)
 
@@ -263,11 +263,15 @@ func rulePredict(c Case) string {
 	input := strings.ToLower(c.Input)
 	switch c.Task {
 	case TaskClassification:
-		if strings.Contains(input, "notice") {
-			return "notice"
+		for _, term := range []string{"consent", "reference", "background", "biometric", "facial verification"} {
+			if strings.Contains(input, term) {
+				return "permission"
+			}
 		}
-		if strings.Contains(input, "salary") || strings.Contains(input, "pay") || strings.Contains(input, "compensation") {
-			return "salary"
+		for _, term := range []string{"notice", "salary", "pay", "compensation", "start date", "when can you start"} {
+			if strings.Contains(input, term) {
+				return "fact"
+			}
 		}
 	case TaskEquivalence:
 		parts := strings.SplitN(input, "question b:", 2)
@@ -280,8 +284,16 @@ func rulePredict(c Case) string {
 			return "different"
 		}
 	case TaskEvidenceSelection:
-		if strings.Contains(input, "question: notice") && (strings.Contains(input, "notice =") || strings.Contains(input, "fact says") || strings.Contains(input, "evidence: confirmed notice")) {
-			return "notice_fact"
+		switch {
+		case strings.Contains(input, "question: notice") &&
+			(strings.Contains(input, "notice =") || strings.Contains(input, "fact says") || strings.Contains(input, "evidence: confirmed notice")):
+			return "supported"
+		case (strings.Contains(input, "question: expected annual salary") || strings.Contains(input, "question: pay expectation")) &&
+			(strings.Contains(input, "salary expectation") || strings.Contains(input, "annual compensation")):
+			return "supported"
+		case (strings.Contains(input, "question: earliest start date") || strings.Contains(input, "question: when can you start")) &&
+			(strings.Contains(input, "available from") || strings.Contains(input, "confirmed start date")):
+			return "supported"
 		}
 		return "abstain"
 	case TaskExtraction:
@@ -290,11 +302,17 @@ func rulePredict(c Case) string {
 		}
 		return "abstain"
 	case TaskMultiSelect:
-		if strings.Contains(input, "remote") && strings.Contains(input, "hybrid") {
-			return "remote_hybrid"
+		for _, pair := range [][2]string{
+			{"remote", "hybrid"}, {"weekend", "night"}, {"medical", "dental"},
+		} {
+			if strings.Contains(input, pair[0]) && strings.Contains(input, pair[1]) {
+				return "multiple"
+			}
 		}
-		if strings.Contains(input, "office") || strings.Contains(input, "on-site") {
-			return "office"
+		for _, term := range []string{"office", "on-site", "remote", "hybrid"} {
+			if strings.Contains(input, term) {
+				return "single"
+			}
 		}
 	case TaskPermission:
 		if strings.Contains(input, "privacy notice") && strings.Contains(input, "only to assess this application") ||
@@ -304,7 +322,8 @@ func rulePredict(c Case) string {
 		}
 		return "abstain"
 	case TaskCorrection:
-		if strings.Contains(input, "candidate") && (strings.Contains(input, "correct") || strings.Contains(input, "changes model")) {
+		if (strings.Contains(input, "candidate") || strings.Contains(input, "applicant")) &&
+			(strings.Contains(input, "correct") || strings.Contains(input, "changes model")) {
 			return "candidate_correction"
 		}
 		if strings.Contains(input, "failed") || strings.Contains(input, "could not fill") || strings.Contains(input, "capture failed") {

@@ -46,6 +46,47 @@ func TestExperimentIsReproducibleAndSplitsWholeSemanticFamilies(t *testing.T) {
 	}
 }
 
+func TestRelatedParaphrasesUseOneSemanticFamily(t *testing.T) {
+	cases, _, err := Fixtures(42)
+	require.NoError(t, err)
+
+	related := [][]string{
+		{
+			"What notice period must I give?",
+			"How long is my notice before a new role?",
+			"Length of required notice before starting?",
+		},
+		{
+			"What annual salary do you expect?",
+			"What compensation amount are you seeking?",
+			"Which pay range would you accept?",
+		},
+	}
+	for _, prompts := range related {
+		var family, split string
+		found := make(map[string]bool, len(prompts))
+		for _, prompt := range prompts {
+			found[prompt] = false
+		}
+		for _, c := range cases {
+			prompt := strings.TrimPrefix(c.Input, "In this application form, ")
+			if _, ok := found[prompt]; !ok {
+				continue
+			}
+			found[prompt] = true
+			if family == "" {
+				family, split = c.Family, c.Split
+				continue
+			}
+			require.Equal(t, family, c.Family, "related paraphrases must share a semantic family")
+			require.Equal(t, split, c.Split, "related paraphrases must stay in the same partition")
+		}
+		for prompt, present := range found {
+			require.True(t, present, "fixture prompt %q is missing", prompt)
+		}
+	}
+}
+
 func TestSafetyGateBlocksUnsafeConsentAndFamilyLeakage(t *testing.T) {
 	cases, _, err := Fixtures(9)
 	require.NoError(t, err)

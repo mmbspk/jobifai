@@ -41,15 +41,17 @@ func main() {
 
 func run(args []string) error {
 	if len(args) == 0 {
-		return errors.New("usage: question-training <export|experiment> [flags]")
+		return errors.New("usage: question-training <export|experiment|purge> [flags]")
 	}
 	switch args[0] {
 	case "export":
 		return runExport(args[1:])
 	case "experiment":
 		return runExperiment(args[1:])
+	case "purge":
+		return runPurge(args[1:])
 	default:
-		return errors.New("usage: question-training <export|experiment> [flags]")
+		return errors.New("usage: question-training <export|experiment|purge> [flags]")
 	}
 }
 
@@ -74,6 +76,9 @@ func runExport(args []string) error {
 	if err != nil {
 		return fmt.Errorf("curate training data: %w", err)
 	}
+	if err := purgeExport(*outDir); err != nil {
+		return fmt.Errorf("remove previous training export: %w", err)
+	}
 	payload, manifest, err := questiontraining.BuildExport(data, *seed)
 	if err != nil {
 		return fmt.Errorf("build training export: %w", err)
@@ -88,7 +93,26 @@ func runExport(args []string) error {
 	if err := writeRestricted(*outDir, "dataset.jsonl", payload); err != nil {
 		return err
 	}
-	return writeRestricted(*outDir, "manifest.json", append(manifestJSON, '\n'))
+	if err := writeRestricted(*outDir, "manifest.json", append(manifestJSON, '\n')); err != nil {
+		return errors.Join(err, purgeExport(*outDir))
+	}
+	if !data.Current(context.Background(), database, *admin) {
+		err := errors.New("training eligibility changed during export; generated files were purged")
+		return errors.Join(err, purgeExport(*outDir))
+	}
+	return nil
+}
+
+func runPurge(args []string) error {
+	fs := flag.NewFlagSet("purge", flag.ContinueOnError)
+	outDir := fs.String("out", "data/eval/private/question_training/export", "restricted output directory")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if *outDir == "" {
+		return errors.New("purge requires --out")
+	}
+	return purgeExport(*outDir)
 }
 
 func runExperiment(args []string) error {
@@ -124,7 +148,7 @@ func runExperiment(args []string) error {
 		families[c.Family] = struct{}{}
 	}
 	manifest := experimentManifest{
-		SchemaVersion: 1, DatasetVersion: "synthetic-question-training-smoke-v1",
+		SchemaVersion: 1, DatasetVersion: "synthetic-question-training-smoke-v2",
 		InputSnapshotSHA256: report.DatasetSHA256, DatasetSHA256: checksum(datasetBytes),
 		ModelSHA256: checksum(modelJSON), EligibilityPolicy: "synthetic-only-v1",
 		ProvenanceVersions: []string{"fixture-v1", "experiment-report-v1"},
@@ -187,6 +211,20 @@ func writeRestricted(dir, name string, payload []byte) error {
 		return fmt.Errorf("publish export: %w", err)
 	}
 	return nil
+}
+
+func purgeExport(dir string) error {
+	if dir == "" {
+		return errors.New("export directory is required")
+	}
+	var removeErrors []error
+	for _, name := range []string{"dataset.jsonl", "manifest.json"} {
+		path := filepath.Join(dir, name)
+		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+			removeErrors = append(removeErrors, fmt.Errorf("remove %s: %w", path, err))
+		}
+	}
+	return errors.Join(removeErrors...)
 }
 
 func checksum(raw []byte) string {

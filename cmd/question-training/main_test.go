@@ -36,6 +36,8 @@ func TestExperimentCommandWritesReproducibleRestrictedArtifacts(t *testing.T) {
 	reportRaw := read(firstDir, "report.json")
 	var manifest experimentManifest
 	require.NoError(t, json.Unmarshal(manifestRaw, &manifest))
+	require.Equal(t, "synthetic-question-training-smoke-v2", manifest.DatasetVersion)
+	require.Equal(t, questiontraining.SplitPolicy, manifest.SplitPolicy)
 	require.Equal(t, fileChecksum(cases), manifest.DatasetSHA256)
 	require.Equal(t, fileChecksum(model), manifest.ModelSHA256)
 	var report questiontraining.ExperimentReport
@@ -77,6 +79,20 @@ func TestExportCommandRequiresAnAdminAndWritesManifest(t *testing.T) {
 	require.NoError(t, json.Unmarshal(raw, &manifest))
 	require.Equal(t, 0, manifest.RecordCount)
 	require.Equal(t, fileChecksum(readFile(t, filepath.Join(out, "dataset.jsonl"))), manifest.DatasetSHA256)
+}
+
+func TestPurgeCommandRemovesOnlyKnownExportFiles(t *testing.T) {
+	out := t.TempDir()
+	for _, name := range []string{"dataset.jsonl", "manifest.json", "keep.txt"} {
+		require.NoError(t, os.WriteFile(filepath.Join(out, name), []byte("fixture"), 0o600))
+	}
+
+	require.NoError(t, run([]string{"purge", "--out", out}))
+	for _, name := range []string{"dataset.jsonl", "manifest.json"} {
+		_, err := os.Stat(filepath.Join(out, name))
+		require.ErrorIs(t, err, os.ErrNotExist)
+	}
+	require.FileExists(t, filepath.Join(out, "keep.txt"))
 }
 
 func readFile(t *testing.T, path string) []byte {
