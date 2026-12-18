@@ -6,6 +6,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/user/jobifai/internal/answerkit"
 	"github.com/user/jobifai/internal/domain"
 )
 
@@ -77,4 +78,61 @@ func TestQuestionCorpusMeasuresProviderCalls(t *testing.T) {
 	assert.Equal(t, 8, factAnswered)
 	assert.Equal(t, 4, modelCalls, "only the four unknown or unsafe wordings reach the model")
 	t.Logf("corpus: %d cases, %d answered from owned facts, %d model calls", len(cases), factAnswered, modelCalls)
+}
+
+// Count requests at the interpreter boundary. The empty stub never produces
+// evidence. Only the two independent readings below can populate the catalog.
+func TestQuestionCorpusCatalogProviderCalls(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		field       SnapField
+		requirement answerkit.Requirement
+		want        string
+	}{
+		{"sponsorship", unfamiliarSponsorshipField(), countrySponsorship(), "No"},
+		{"salary", SnapField{Ref: "f0", Type: SnapTypeSelect, Required: true, Label: "Expected annual base salary (AUD)", Options: []string{"Under $60,000", "$60,000 - $79,999", "$80,000 - $99,999", "$100,000+", "Prefer not to say"}}, answerkit.Requirement{Concept: "salary", Kind: "fact", Qualifiers: map[string]string{"currency": "AUD", "pay_period": "year", "basis": "base"}}, "$80,000 - $99,999"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, cfg, k, catalog := knowledgeFixture(t)
+			p := sponsorshipProfile(false)
+			low, high := 85000.0, 95000.0
+			p.ApplicationDefaults.SalaryRange = &domain.ApplicationSalaryRange{Minimum: &low, Maximum: &high, Currency: "AUD", PayPeriod: "year", Basis: "base"}
+			require.NoError(t, cfg.Set("first", "resume_profile", p))
+			model := &stubLLM{}
+			si := StepInterpreter{LLM: model, Knowledge: k, KnowledgeUser: "first"}
+			run := func(field SnapField, verified bool) {
+				t.Helper()
+				before := model.calls
+				result, err := si.InterpretStep(t.Context(), makeSnap(field), &p)
+				require.NoError(t, err)
+				require.Len(t, result.Fields, 1)
+				r := result.Fields[0]
+				if !verified {
+					require.Equal(t, before+1, model.calls)
+					require.NotEqual(t, SourceFact, r.Source)
+					require.Empty(t, r.Value)
+					return
+				}
+				require.Equal(t, before, model.calls)
+				require.False(t, result.Paused)
+				require.Equal(t, SourceFact, r.Source)
+				require.Equal(t, tc.want, r.Value)
+			}
+			run(tc.field, false)
+			k.Learn(t.Context(), "second", nil, tc.field, tc.requirement)
+			run(tc.field, false)
+			k.Learn(t.Context(), "third", nil, tc.field, tc.requirement)
+			shape, ok := questionShape(tc.field)
+			require.True(t, ok)
+			_, verified, err := catalog.Lookup(t.Context(), shape)
+			require.NoError(t, err)
+			require.True(t, verified)
+			run(tc.field, true)
+			reordered := tc.field
+			reordered.Options = append([]string(nil), tc.field.Options[1:]...)
+			reordered.Options = append(reordered.Options, tc.field.Options[0])
+			run(reordered, true)
+			t.Logf("cold and single-owner calls: %d, verified and reordered calls: 0", model.calls)
+		})
+	}
 }

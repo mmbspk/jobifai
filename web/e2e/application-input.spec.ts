@@ -1,19 +1,23 @@
 import { test, expect, type Page } from '@playwright/test'
 
 // Offline fixtures: the queue endpoints are stubbed, no backend or browser automation runs.
-async function stub(page: Page) {
+async function stub(page: Page, source: 'bot' | 'ai_apply' = 'bot') {
   const state = {
     answered: false,
     answers: [] as unknown[],
   }
   const request = () => ({
     id: 'req-1', review_id: 'rev-1', kind: 'permission', verification_method: 'reference_check', state: 'waiting', question: 'Do you consent to a reference check?', reason: 'This employer asks for your permission.',
-    field: { version: 1, type: 'radio', options: ['Yes', 'No'] }, jobs: [{ job_id: 'j1', title: 'Store Manager', employer: 'Acme Foods', link: 'https://jobs.example.com/1', source: 'bot' }],
+    field: { version: 1, type: 'radio', options: ['Yes', 'No'] }, jobs: [{ job_id: 'j1', title: 'Store Manager', employer: 'Acme Foods', link: 'https://jobs.example.com/1', source }],
     live: true, deadline: new Date(Date.now() + 170_000).toISOString(), seconds_left: 170, revision: 3, created_at: '', updated_at: '',
   })
   await page.addInitScript(() => { localStorage.setItem('access_token', 'fixture-token') })
   await page.route('**/api/**', async route => {
     const path = new URL(route.request().url()).pathname
+    if (path === '/api/bot/apply-tasks/current' && source === 'ai_apply') {
+      return route.fulfill({ json: { task: { id: 'ai-task', url: 'https://www.seek.com.au/job/12345678', state: 'running',
+        input_request_id: state.answered ? undefined : 'req-1', started_at: new Date().toISOString() } } })
+    }
     if (path === '/api/me') return route.fulfill({ json: { id: 'fixture', email: 'candidate@example.com', display_name: 'Candidate', email_verified: true, has_password: true } })
     if (path === '/api/quota/status') return route.fulfill({ json: { unlimited: true, allowance_credits: 0, used_credits: 0 } })
     if (path === '/api/application-input/summary') return route.fulfill({ json: { waiting: state.answered ? 0 : 1, deferred: 0, intake_paused: false } })
@@ -136,4 +140,32 @@ test('dark mode keyboard: open, move through and close the panel without a point
   await page.keyboard.press('Escape')
   await expect(panel).toBeHidden()
   await expect(header).toBeFocused()
+})
+
+// AI Apply moved to Dashboard in #240. Its banner opens the shared queue,
+// so exercise the current entry point rather than mounting a second form.
+test('AI Apply: answer the running task from Dashboard by keyboard in dark mode', async ({ page }) => {
+  await page.addInitScript(() => { localStorage.setItem('theme', 'dark') })
+  const state = await stub(page, 'ai_apply')
+  await page.goto('/?tab=apply')
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark')
+  const apply = page.locator('.ai-apply')
+  await expect(apply.getByText('AI Apply needs your answer')).toBeVisible()
+  const opener = apply.getByRole('button', { name: 'View questions' })
+  await opener.focus()
+  await page.keyboard.press('Enter')
+  const panel = page.getByRole('dialog', { name: 'Questions for your applications' })
+  const yes = panel.getByRole('radio', { name: 'Yes' })
+  await expect(yes).toBeVisible()
+  await yes.focus()
+  await page.keyboard.press('Space')
+  await expect(yes).toBeChecked()
+  await expect(panel.getByRole('combobox', { name: 'Where to use this decision' })).toHaveValue('question')
+  await panel.getByRole('button', { name: 'Answer and continue' }).focus()
+  await page.keyboard.press('Enter')
+  await expect(panel.getByText('Answer saved. The application is continuing.')).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(panel).toBeHidden()
+  await expect(apply.getByText('AI Apply is running')).toBeVisible()
+  expect(state.answers).toEqual([{ answer: 'Yes', revision: 3 }])
 })
