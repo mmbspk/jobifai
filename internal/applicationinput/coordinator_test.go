@@ -76,7 +76,14 @@ func (f *fixture) await(ctx context.Context, user string, j JobRef, items ...Ite
 
 func (f *fixture) waitLive(t *testing.T, user string, n int) {
 	t.Helper()
-	require.Eventually(t, func() bool { return f.coord.LiveCount(user) == n }, 5*time.Second, 5*time.Millisecond)
+	require.Eventually(t, func() bool {
+		if f.coord.LiveCount(user) != n {
+			return false
+		}
+		var persisted int
+		err := f.db.QueryRow(`SELECT COUNT(DISTINCT job_id) FROM application_input_jobs WHERE user_id=? AND live=1`, user).Scan(&persisted)
+		return err == nil && persisted >= n
+	}, 5*time.Second, 5*time.Millisecond)
 }
 
 func (f *fixture) only(t *testing.T, user string) domain.ApplicationInputRequest {
