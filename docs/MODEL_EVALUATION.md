@@ -23,3 +23,18 @@ Validators are task-specific (`internal/eval/validators`). Critical cases (e.g. 
 5. Rollback: `POST /api/admin/models/policies/{task}/rollback`.
 
 Production task routing remains **task → approved policy**; no per-request auto-router.
+
+## Restricted question-learning experiment
+
+Phase 7 of #242 uses a separate offline command and does not change production task routing:
+
+```sh
+go run ./cmd/question-training export --db "$JOBIFAI_DB" --admin ADMIN_USER_ID --seed 42
+go run ./cmd/question-training experiment --seed 42
+```
+
+The export is admin-gated and rechecks its source snapshot before writing. It emits only screened synthetic question shapes and independently authorized structural metadata. Raw candidate answers, personal identifiers, option selections, employer/job IDs, grant receipts and private lineage IDs are excluded. The manifest contains schema and eligibility-policy versions, provenance versions, input/data checksums, the seed, split counts, exclusions, and a one-way digest of the private deletion lineage. Outputs use mode `0600` in a mode `0700` directory under the gitignored `data/eval/private/question_training/` by default. Keep any explicitly selected output directory outside version control.
+
+The local experiment uses only reviewed synthetic fixtures. It assigns complete semantic families to train, validation or held-out before producing paraphrase variants, deduplicates cases, trains a small deterministic text classifier, and compares it with a fixed rule baseline. It writes `cases.jsonl`, `model.json`, `manifest.json` and `report.json`; the report includes per-task accuracy, unsupported claims, unsafe consent, abstentions, repeated prompts, latency and cost. No provider is called, so cost is zero and repeated prompts are zero by construction; these are not estimates of live application latency or candidate prompting. The manifest checksums are reproducible for identical inputs and seed; measured latency and report serialization are not expected to be byte-identical. This fixture does not call the production LLM, so it is not evidence against a provider-backed model baseline.
+
+The experiment is a reproducibility and safety fixture, not evidence that the runtime has a universal question map or that a model is production-ready. Any data-leakage, semantic-family split leakage, cross-user lineage or unsafe-consent finding blocks promotion eligibility. An accuracy regression or an increase in unsupported claims against the rule baseline also blocks eligibility. Even when all fixtures pass, no automatic promotion path exists: human review, the existing eval policy checks and the end-to-end qualification gates in #220 remain required. Delete exported snapshots and artifacts when the experiment is complete; after source deletion, withdrawal or expiry, rebuild from the current database rather than reusing an old file.

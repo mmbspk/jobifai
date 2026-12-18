@@ -2,11 +2,14 @@ package knowledge
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"reflect"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/user/jobifai/internal/answerkit"
@@ -39,6 +42,16 @@ type TrainingDataset struct {
 	Synthetic  []SyntheticExample          `json:"synthetic,omitempty"`
 	Authorized []questions.TrainingEventV1 `json:"authorized,omitempty"`
 }
+
+// LineageDigest summarizes the private deletion references without exposing
+// those references to an export manifest.
+func (d TrainingDataset) LineageDigest() string {
+	refs := append([]string(nil), d.lineage...)
+	sort.Strings(refs)
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(strings.Join(refs, "\n"))))
+}
+
+func (d TrainingDataset) LineageCount() int { return len(d.lineage) }
 
 // Reconstruct from the closed English grammar and fixture values. Never
 // serialize the database's requirement, option payloads or control IDs.

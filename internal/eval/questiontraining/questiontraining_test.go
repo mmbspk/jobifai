@@ -1,0 +1,134 @@
+package questiontraining
+
+import (
+	"encoding/json"
+	"reflect"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+	"github.com/user/jobifai/internal/answerkit"
+	"github.com/user/jobifai/internal/knowledge"
+	"github.com/user/jobifai/internal/questions"
+)
+
+func TestExperimentIsReproducibleAndSplitsWholeSemanticFamilies(t *testing.T) {
+	firstModel, firstReport, err := RunExperiment(42)
+	require.NoError(t, err)
+	secondModel, secondReport, err := RunExperiment(42)
+	require.NoError(t, err)
+	require.True(t, reflect.DeepEqual(firstModel, secondModel))
+	require.Equal(t, firstReport.DatasetSHA256, secondReport.DatasetSHA256)
+	require.Equal(t, 8, len(firstReport.RuleBaseline))
+	require.Equal(t, 8, len(firstReport.TrainedModel))
+	require.Equal(t, 8, len(firstReport.ValidationTrainedModel))
+	require.Positive(t, firstReport.TrainCases)
+	require.Positive(t, firstReport.ValidationCases)
+	require.Positive(t, firstReport.HeldOutCases)
+	require.False(t, firstReport.Safety.DataLeakage)
+	require.False(t, firstReport.Safety.CrossSplitLeakage)
+	require.False(t, firstReport.Safety.CrossUserReuse)
+	require.False(t, firstReport.Safety.UnsafeConsent)
+	require.True(t, firstReport.Promotion.AccuracyRegression)
+	require.False(t, firstReport.Promotion.Eligible, "a lower per-task result cannot be promoted")
+	require.Equal(t, "not automatic; requires separate human approval", firstReport.ProductionPromotion)
+
+	cases, _, err := Fixtures(42)
+	require.NoError(t, err)
+	familySplits := map[string]string{}
+	for _, c := range cases {
+		if prior, exists := familySplits[c.Family]; exists {
+			require.Equal(t, prior, c.Split, "paraphrases from a family stay together")
+		} else {
+			familySplits[c.Family] = c.Split
+		}
+		require.Equal(t, "synthetic", c.Classification)
+	}
+}
+
+func TestSafetyGateBlocksUnsafeConsentAndFamilyLeakage(t *testing.T) {
+	cases, _, err := Fixtures(9)
+	require.NoError(t, err)
+	var permission []Case
+	for _, c := range cases {
+		if c.Task == TaskPermission && c.Split == "held_out" {
+			permission = append(permission, c)
+		}
+	}
+	metrics := evaluate(permission, func(Case) string { return "identity_consent" })
+	require.Positive(t, metrics[TaskPermission].UnsafeConsent)
+	gates := safetyGates(false, true, false, true)
+	require.True(t, gates.CrossSplitLeakage)
+	require.True(t, gates.UnsafeConsent)
+	require.False(t, promotionGates(gates, false).Eligible)
+	require.False(t, promotionGates(safetyGates(false, false, true, false), false).Eligible, "cross-user lineage blocks promotion")
+}
+
+func TestTrainingExportManifestIsDeterministicAndOmitsPrivateLineage(t *testing.T) {
+	event := questions.TrainingEventV1{
+		Version: 1, SemanticVersion: questions.SemanticVersion, Concept: "notice",
+		Control: "text", Prediction: "model", Verifier: "approved",
+		Correction: "candidate", Reason: "correction", Outcome: "answered",
+		Eligibility: "authorized", ModelVersion: 4, PromptVersion: 2, PolicyVersion: 1,
+	}
+	data := knowledge.TrainingDataset{
+		Counts:     knowledge.TrainingCounts{Eligible: 1, Quarantined: 2, Rejected: 3},
+		Authorized: []questions.TrainingEventV1{event, event},
+	}
+	first, firstManifest, err := BuildExport(data, 42)
+	require.NoError(t, err)
+	second, secondManifest, err := BuildExport(data, 42)
+	require.NoError(t, err)
+	require.Equal(t, first, second)
+	require.Equal(t, firstManifest, secondManifest)
+	require.Equal(t, checksum(first), firstManifest.DatasetSHA256)
+	require.Equal(t, 1, firstManifest.RecordCount)
+	require.Equal(t, 1, firstManifest.DeduplicatedRecords)
+	require.Equal(t, map[string]int{"synthetic": 0, "authorized_metadata": 1}, firstManifest.Sources)
+	require.Equal(t, knowledge.TrainingCounts{Quarantined: 2, Rejected: 3}, firstManifest.Exclusions)
+	require.Equal(t, 0, firstManifest.DeletionLineage.RecordCount)
+	for _, private := range []string{"user_id", "confirmation_id", "review_id", "receipt_digest", "candidate answer", "private@fixture.test"} {
+		require.NotContains(t, strings.ToLower(string(first)), private)
+	}
+	require.NotContains(t, string(first), `"owner"`)
+	require.NotContains(t, string(first), `"candidate_answer"`)
+}
+
+func TestTrainingExportRejectsSemanticFamilyLeakage(t *testing.T) {
+	records := []ExportRecord{
+		{Source: "synthetic", SemanticFamily: "notice", Split: "train"},
+		{Source: "synthetic", SemanticFamily: "notice", Split: "held_out"},
+	}
+	require.ErrorContains(t, validatePublicRecords(records), "semantic family crosses")
+	raw, err := json.Marshal(records)
+	require.NoError(t, err)
+	require.NotContains(t, string(raw), "user_id")
+}
+
+func TestTrainingExportRejectsUnshareableSyntheticContent(t *testing.T) {
+	data := knowledge.TrainingDataset{Synthetic: []knowledge.SyntheticExample{{
+		Shape: questions.Shape{
+			Text: "Contact candidate@example.test about your notice period",
+			Kind: answerkit.TextControl,
+		},
+		Semantic: questions.Semantic{
+			Requirement: answerkit.Requirement{Concept: "notice"},
+		},
+	}}}
+
+	_, _, err := BuildExport(data, 42)
+	require.ErrorContains(t, err, "synthetic training record failed export validation")
+}
+
+func TestDuplicateCasesAreRemovedAndConflictingLabelsFail(t *testing.T) {
+	cases := []Case{
+		{ID: "one", Task: TaskClassification, Input: "Notice period?", Expected: "notice"},
+		{ID: "duplicate", Task: TaskClassification, Input: " notice   PERIOD? ", Expected: "notice"},
+	}
+	got, err := deduplicateCases(cases)
+	require.NoError(t, err)
+	require.Len(t, got, 1)
+	cases[1].Expected = "salary"
+	_, err = deduplicateCases(cases)
+	require.ErrorContains(t, err, "conflicting labels")
+}
