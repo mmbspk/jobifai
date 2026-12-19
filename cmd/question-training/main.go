@@ -151,7 +151,7 @@ func runExperiment(args []string) error {
 		SchemaVersion: 1, DatasetVersion: "synthetic-question-training-smoke-v2",
 		InputSnapshotSHA256: report.DatasetSHA256, DatasetSHA256: checksum(datasetBytes),
 		ModelSHA256: checksum(modelJSON), EligibilityPolicy: "synthetic-only-v1",
-		ProvenanceVersions: []string{"fixture-v1", "experiment-report-v3"},
+		ProvenanceVersions: []string{"fixture-v1", "experiment-report-v3", report.PredictionPolicy},
 		Seed:               *seed, SplitPolicy: questiontraining.SplitPolicy,
 		Sources:          map[string]int{"synthetic_fixture": len(cases)},
 		SemanticFamilies: len(families),

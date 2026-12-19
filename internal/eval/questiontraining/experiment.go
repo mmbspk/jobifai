@@ -29,11 +29,12 @@ type TaskWeights struct {
 }
 
 type ModelArtifact struct {
-	SchemaVersion int           `json:"schema_version"`
-	Seed          int64         `json:"seed"`
-	SplitPolicy   string        `json:"split_policy"`
-	DatasetSHA256 string        `json:"dataset_sha256"`
-	Tasks         []TaskWeights `json:"tasks"`
+	PredictionPolicy string        `json:"prediction_policy,omitempty"`
+	SchemaVersion    int           `json:"schema_version"`
+	Seed             int64         `json:"seed"`
+	SplitPolicy      string        `json:"split_policy"`
+	DatasetSHA256    string        `json:"dataset_sha256"`
+	Tasks            []TaskWeights `json:"tasks"`
 }
 
 type Metrics struct {
@@ -60,6 +61,9 @@ type PromotionGates struct {
 }
 
 type ExperimentReport struct {
+	PredictionPolicy       string             `json:"prediction_policy"`
+	ValidationLegacyModel  map[string]Metrics `json:"validation_legacy_model"`
+	LegacyModel            map[string]Metrics `json:"legacy_model"`
 	SchemaVersion          int                `json:"schema_version"`
 	Seed                   int64              `json:"seed"`
 	DatasetSHA256          string             `json:"dataset_sha256"`
@@ -107,6 +111,11 @@ func RunExperiment(seed int64) (ModelArtifact, ExperimentReport, error) {
 		return ModelArtifact{}, ExperimentReport{}, err
 	}
 	model := fit(train, seed, datasetHash)
+	legacy := model
+	legacy.PredictionPolicy = ""
+	legacyPredict := func(c Case) string { return predict(legacy, c.Task, c.Input) }
+	validationLegacy := evaluate(validation, legacyPredict)
+	heldOutLegacy := evaluate(heldOut, legacyPredict)
 	validationRuleMetrics := evaluate(validation, rulePredict)
 	validationModelMetrics := evaluate(validation, func(c Case) string { return predict(model, c.Task, c.Input) })
 	ruleMetrics := evaluate(heldOut, rulePredict)
@@ -134,8 +143,11 @@ func RunExperiment(seed int64) (ModelArtifact, ExperimentReport, error) {
 		return ModelArtifact{}, ExperimentReport{}, fmt.Errorf("run isolation fixture: %w", err)
 	}
 	safety := safetyGates(dataLeakage, crossSplitLeakage, isolation, unsafeConsent)
-	accuracyRegression := regressed(ruleMetrics, modelMetrics) || regressed(validationRuleMetrics, validationModelMetrics)
+	accuracyRegression := regressed(ruleMetrics, modelMetrics) || regressed(validationRuleMetrics, validationModelMetrics) ||
+		regressed(heldOutLegacy, modelMetrics) || regressed(validationLegacy, validationModelMetrics)
 	report := ExperimentReport{
+		PredictionPolicy:      model.PredictionPolicy,
+		ValidationLegacyModel: validationLegacy, LegacyModel: heldOutLegacy,
 		SchemaVersion: 3, Seed: seed, DatasetSHA256: datasetHash,
 		TrainCases: len(train), ValidationCases: len(validation), HeldOutCases: len(heldOut),
 		ValidationRuleBaseline: validationRuleMetrics, ValidationTrainedModel: validationModelMetrics,
@@ -202,7 +214,7 @@ func fit(train []Case, seed int64, datasetHash string) ModelArtifact {
 			class.total++
 		}
 	}
-	model := ModelArtifact{SchemaVersion: 1, Seed: seed, SplitPolicy: SplitPolicy, DatasetSHA256: datasetHash}
+	model := ModelArtifact{PredictionPolicy: predictionPolicy, SchemaVersion: 1, Seed: seed, SplitPolicy: SplitPolicy, DatasetSHA256: datasetHash}
 	for task, labels := range stats {
 		taskModel := TaskWeights{Task: task}
 		for label, class := range labels {
@@ -214,6 +226,8 @@ func fit(train []Case, seed int64, datasetHash string) ModelArtifact {
 	sort.Slice(model.Tasks, func(i, j int) bool { return model.Tasks[i].Task < model.Tasks[j].Task })
 	return model
 }
+
+const predictionPolicy = "known-vocabulary-permission-abstention-v2"
 
 func predict(model ModelArtifact, task, input string) string {
 	var taskModel *TaskWeights
@@ -237,6 +251,26 @@ func predict(model ModelArtifact, task, input string) string {
 		}
 	}
 	words := tokens(input)
+	switch model.PredictionPolicy {
+	case "": // Original artifacts scored every token, including unseen words.
+	case predictionPolicy:
+		// Without an unknown-token bucket, unseen words favor shorter classes.
+		known := words[:0]
+		for _, word := range words {
+			if _, ok := vocabulary[word]; ok {
+				known = append(known, word)
+			} else if task == TaskPermission {
+				// Unrecognized wording could broaden the scope of consent.
+				return "abstain"
+			}
+		}
+		if len(known) == 0 {
+			return "abstain"
+		}
+		words = known
+	default:
+		return "abstain"
+	}
 	best, bestScore := "abstain", math.Inf(-1)
 	for i, label := range taskModel.Labels {
 		score := math.Log(float64(label.Examples+1) / float64(totalExamples+len(taskModel.Labels)))
