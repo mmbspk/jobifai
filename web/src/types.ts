@@ -166,6 +166,7 @@ export interface PersonalInformation {
 export interface EducationDetail {
   education_level?: string
   institution?: string
+  location?: string
   field_of_study?: string
   thesis?: string
   final_evaluation_grade?: string

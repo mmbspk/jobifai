@@ -305,6 +305,7 @@ type PersonalInformation struct {
 type EducationDetail struct {
 	EducationLevel       string `json:"education_level,omitempty" yaml:"education_level,omitempty"`
 	Institution          string `json:"institution,omitempty" yaml:"institution,omitempty"`
+	Location             string `json:"location,omitempty" yaml:"location,omitempty"`
 	FieldOfStudy         string `json:"field_of_study,omitempty" yaml:"field_of_study,omitempty"`
 	Thesis               string `json:"thesis,omitempty" yaml:"thesis,omitempty"`
 	FinalEvaluationGrade string `json:"final_evaluation_grade,omitempty" yaml:"final_evaluation_grade,omitempty"`

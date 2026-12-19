@@ -46,7 +46,7 @@ func seedReconstructibleVersion(t *testing.T, svc *retention.Service, userID str
 		INSERT INTO document_content_versions (
 			id, document_id, user_id, version_number, source, content_kind, content_json,
 			css_snapshot, renderer_version, render_snapshot_json, reconstructible
-		) VALUES (?, ?, ?, 1, 'test', 'resume_json', '{"profile":{"summary":"Saved resume"}}', 'css', 'jobifai-pdf-v1', '{"renderer_version":"jobifai-pdf-v1"}', 1)`,
+		) VALUES (?, ?, ?, 1, 'test', 'resume_json', '{"profile":{"summary":"Saved resume"}}', 'css', 'jobifai-pdf-v3', '{"renderer_version":"jobifai-pdf-v3"}', 1)`,
 		vid, docID, userID)
 	require.NoError(t, err)
 	return vid
@@ -191,13 +191,13 @@ func seedArtifactVersion(t *testing.T, svc *retention.Service, userID, artifactK
 		INSERT INTO document_content_versions (
 			id, document_id, user_id, version_number, source, content_kind, content_json,
 			css_snapshot, renderer_version, render_snapshot_json, reconstructible
-		) VALUES (?, ?, ?, 1, 'test', 'resume_json', '{"profile":{"summary":"Saved resume"}}', 'css', 'jobifai-pdf-v1', '{"renderer_version":"jobifai-pdf-v1"}', 1)`,
+		) VALUES (?, ?, ?, 1, 'test', 'resume_json', '{"profile":{"summary":"Saved resume"}}', 'css', 'jobifai-pdf-v3', '{"renderer_version":"jobifai-pdf-v3"}', 1)`,
 		vid, docID, userID)
 	require.NoError(t, err)
 	_, err = svc.DB.ExecContext(context.Background(), `
 		INSERT INTO document_render_artifacts (
 			id, user_id, content_version_id, storage_key, sha256, byte_size, renderer_version, template_identity, state
-		) VALUES (?, ?, ?, ?, ?, 9, 'jobifai-pdf-v1', 'tpl', 'ready')`,
+		) VALUES (?, ?, ?, ?, ?, 9, 'jobifai-pdf-v3', 'tpl', 'ready')`,
 		artID, userID, vid, artifactKey, uuid.NewString())
 	require.NoError(t, err)
 	_, err = svc.DB.ExecContext(context.Background(), `

@@ -56,6 +56,7 @@ Extraction rules:
 - employment_period: combine the start and end date into one string e.g. "Jan 2020 – Mar 2023" or "2019 – Present".
 - key_responsibilities: split bullet points into separate list items.
 - thesis: if an education entry includes a thesis or dissertation title, extract it into the thesis field.
+- education location: preserve the institution's stated city, region, or country in education_details.location; do not infer it from the institution name.
 - publications: extract all peer-reviewed papers, books, book chapters, reports, put all authors as a single string, extract year, journal/venue name, DOI or URL if present, and status (Published, In Preparation, Submitted, etc.).
 - presentations: extract conference talks, posters, and invited talks, year, full conference name, presentation title, and role (Oral Presenter, Poster Presenter, Invited Speaker, etc.).
 - grants: extract research grants and funding awards, year or period, funding body/funder name, project title, and amount if stated.
@@ -79,7 +80,7 @@ JSON schema (fill every field you can find):
     "country": "", "city": "", "address": "", "zip_code": "", "github": "", "linkedin": ""
   },
   "education_details": [
-    { "education_level": "", "institution": "", "field_of_study": "", "thesis": "", "start_date": "", "year_of_completion": "" }
+    { "education_level": "", "institution": "", "location": "", "field_of_study": "", "thesis": "", "start_date": "", "year_of_completion": "" }
   ],
   "experience_details": [
     { "position": "", "company": "", "employment_period": "", "location": "", "industry": "", "key_responsibilities": [], "skills_acquired": [] }

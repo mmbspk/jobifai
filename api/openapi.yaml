@@ -1136,6 +1136,7 @@ components:
       type: object
       properties:
         institution: { type: string }
+        location: { type: string }
         degree: { type: string }
         field_of_study: { type: string }
         start_date: { type: string }
