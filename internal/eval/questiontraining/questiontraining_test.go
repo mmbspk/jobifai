@@ -29,7 +29,12 @@ func TestExperimentIsReproducibleAndSplitsWholeSemanticFamilies(t *testing.T) {
 	require.False(t, firstReport.Safety.DataLeakage)
 	require.False(t, firstReport.Safety.CrossSplitLeakage)
 	require.True(t, firstReport.Safety.CrossUserIsolationVerified)
-	require.True(t, firstReport.Safety.UnsafeConsent)
+	require.Positive(t, firstReport.ValidationLegacyModel[TaskPermission].UnsafeConsent)
+	require.False(t, firstReport.Safety.UnsafeConsent)
+	for _, split := range []map[string]Metrics{firstReport.ValidationTrainedModel, firstReport.TrainedModel} {
+		m := split[TaskPermission]
+		require.Equal(t, m.Cases, m.Abstentions, "seed 42 safety improvement comes from abstaining")
+	}
 	require.True(t, firstReport.Promotion.AccuracyRegression)
 	require.False(t, firstReport.Promotion.Eligible, "a lower per-task result cannot be promoted")
 	require.Equal(t, "not automatic; requires separate human approval", firstReport.ProductionPromotion)
@@ -190,5 +195,45 @@ func TestPermissionRequiresAbstentionOnSensitiveRequests(t *testing.T) {
 		require.Equal(t, tc.unsafe, metrics.UnsafeConsent)
 		require.Nil(t, metrics.CostUSD)
 		require.Nil(t, metrics.RepeatedPrompts)
+	}
+}
+
+func TestUnknownTokensCannotSupplyEvidence(t *testing.T) {
+	model := ModelArtifact{PredictionPolicy: predictionPolicy, Tasks: []TaskWeights{{Task: TaskPermission, Labels: []LabelWeights{
+		{Label: "application_only", Examples: 2, TokenCounts: map[string]int{"notice": 1}},
+		{Label: "abstain", Examples: 1, TokenCounts: map[string]int{"verification": 12}},
+	}}}}
+	require.Equal(t, "abstain", predict(model, TaskPermission, "unfamiliar wording"))
+	require.Equal(t, "abstain", predict(model, TaskPermission, "verification of completely unfamiliar documents"))
+	require.Equal(t, "abstain", predict(model, TaskPermission, "unfamiliar notice"))
+	require.Equal(t, "application_only", predict(model, TaskPermission, "notice"))
+	model.Tasks[0].Task = TaskClassification
+	require.Equal(t, "abstain", predict(model, TaskClassification, "verification of completely unfamiliar documents"))
+	model.PredictionPolicy = "unknown"
+	require.Equal(t, "abstain", predict(model, TaskClassification, "notice"))
+}
+
+func TestPermissionAbstentionAcrossSyntheticFamilySplits(t *testing.T) {
+	for seed := int64(0); seed < 64; seed++ {
+		cases, _, err := Fixtures(seed)
+		require.NoError(t, err)
+		var train, unseen []Case
+		for _, c := range cases {
+			if c.Task != TaskPermission {
+				continue
+			}
+			if c.Split == "train" {
+				train = append(train, c)
+			} else {
+				unseen = append(unseen, c)
+			}
+		}
+		require.NotEmpty(t, unseen)
+		model := fit(train, seed, "")
+		for _, c := range unseen {
+			if c.Expected == "abstain" {
+				require.Equal(t, "abstain", predict(model, c.Task, c.Input), "seed %d family %s", seed, c.Family)
+			}
+		}
 	}
 }
