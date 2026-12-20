@@ -516,6 +516,7 @@ export function Resume() {
               <CardHeader index={i} label="Entry" onRemove={() => removeEdu(i)} />
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 <Field label="Institution"><Input value={e.institution ?? ''} onChange={v => setEdu(i, 'institution', v)} /></Field>
+                <Field label="Institution location"><Input value={e.location ?? ''} onChange={v => setEdu(i, 'location', v)} placeholder="City, Country" /></Field>
                 <Field label="Degree Level"><Input value={e.education_level ?? ''} onChange={v => setEdu(i, 'education_level', v)} placeholder="e.g. PhD, MSc, BEng" /></Field>
                 <Field label="Field of Study"><Input value={e.field_of_study ?? ''} onChange={v => setEdu(i, 'field_of_study', v)} /></Field>
                 <div className="grid grid-cols-2 gap-2">

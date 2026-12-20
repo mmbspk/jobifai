@@ -17,7 +17,7 @@ import (
 
 var tailorSystemTempl = template.Must(template.New("tailor-sys").Parse(`You are an expert resume writer. Given a candidate's resume profile and a job description, rewrite the resume profile JSON to maximally highlight relevant experience, skills, and achievements for this specific role.
 {{if .MarketInstructions}}
-MARKET-SPECIFIC INSTRUCTIONS (these override default behaviour, follow exactly):
+MARKET-SPECIFIC INSTRUCTIONS (apply only when consistent with preserving original history fields, dates and entry order):
 {{.MarketInstructions}}
 {{end}}
 HUMAN WRITING RULES, apply to all text fields (summary, bullets):
@@ -30,6 +30,7 @@ HUMAN WRITING RULES, apply to all text fields (summary, bullets):
 
 Rules:
 - Keep all factual information accurate, do not invent experience or skills
+- Preserve every job and education entry in its original order. Keep each job title, employer, location and employment period, and each degree, institution, education location, field of study and date exactly as supplied. Never omit a populated field.
 - Reorder experience bullets to lead with most relevant impact
 - Add relevant technologies from the job description only if the candidate actually has them
 - Sharpen the summary to directly address the job requirements
@@ -153,6 +154,9 @@ func (t *Tailor) TailorProfile(ctx context.Context, profile *domain.ResumeProfil
 		if err := domain.ValidateResumeContent(&tailored); err != nil {
 			return "", err
 		}
+		if err := validateTailoredHistory(profile, &tailored); err != nil {
+			return "", err
+		}
 		canonical, err := json.Marshal(tailored)
 		return string(canonical), err
 	})
@@ -161,6 +165,33 @@ func (t *Tailor) TailorProfile(ctx context.Context, profile *domain.ResumeProfil
 	}
 
 	return &tailored, nil
+}
+
+// History fields are source facts. Tailoring may rewrite prose, but must not
+// remove or alter the fields an ATS needs to populate work and education records.
+func validateTailoredHistory(source, tailored *domain.ResumeProfile) error {
+	if source == nil || tailored == nil {
+		return nil
+	}
+	if len(source.ExperienceDetails) != len(tailored.ExperienceDetails) {
+		return fmt.Errorf("tailor: work history entry count changed")
+	}
+	for i, original := range source.ExperienceDetails {
+		updated := tailored.ExperienceDetails[i]
+		if original.Position != updated.Position || original.Company != updated.Company || original.Location != updated.Location || original.EmploymentPeriod != updated.EmploymentPeriod {
+			return fmt.Errorf("tailor: work history facts changed in entry %d", i+1)
+		}
+	}
+	if len(source.EducationDetails) != len(tailored.EducationDetails) {
+		return fmt.Errorf("tailor: education entry count changed")
+	}
+	for i, original := range source.EducationDetails {
+		updated := tailored.EducationDetails[i]
+		if original.EducationLevel != updated.EducationLevel || original.Institution != updated.Institution || original.Location != updated.Location || original.FieldOfStudy != updated.FieldOfStudy || original.StartDate != updated.StartDate || original.YearOfCompletion != updated.YearOfCompletion {
+			return fmt.Errorf("tailor: education facts changed in entry %d", i+1)
+		}
+	}
+	return nil
 }
 
 // WriteCoverLetter generates a cover letter body for the profile + job description.

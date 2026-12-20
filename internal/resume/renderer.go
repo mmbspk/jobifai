@@ -46,14 +46,10 @@ func (r *PDFRenderer) RenderResume(ctx context.Context, profile *domain.ResumePr
 		return nil, err
 	}
 	labels := DefaultSectionLabels()
-	version := PDFRendererVersion
 	if opts != nil {
 		labels = opts.SectionLabels
-		if opts.RendererVersion != "" {
-			version = opts.RendererVersion
-		}
 	}
-	html, err := renderResumeHTMLVersion(profile, css, labels, version)
+	html, err := renderResumeHTML(profile, css, labels)
 	if err != nil {
 		return nil, err
 	}
@@ -129,20 +125,20 @@ var resumeTempl = template.Must(
 		}).
 		Parse(`<!DOCTYPE html>
 <html lang="en">
-<head><meta charset="UTF-8"><style>{{.CSS}}{{if .LinksEnabled}}
+<head><meta charset="UTF-8"><style>{{.CSS}}
 a.profile-link { color: inherit; text-decoration: underline; overflow-wrap: anywhere; }
 .profile-link-line { font-size: 0.9em; margin: 2px 0 6px; overflow-wrap: anywhere; }
-{{end}}</style></head>
+</style></head>
 <body>
 <header>
   <h1>{{.P.PersonalInformation.Name}} {{.P.PersonalInformation.Surname}}</h1>
   {{if .P.PersonalInformation.Headline}}<p class="job-title">{{.P.PersonalInformation.Headline}}</p>{{end}}
   <div class="contact-info">
-    {{if .P.PersonalInformation.City}}<p>{{.P.PersonalInformation.City}}{{if .P.PersonalInformation.Country}}, {{.P.PersonalInformation.Country}}{{end}}</p>{{end}}
-    {{if .P.PersonalInformation.Email}}<p>{{if .LinksEnabled}}{{with emailLink .P.PersonalInformation.Email}}<a class="profile-link" href="{{.}}">{{$.P.PersonalInformation.Email}}</a>{{else}}{{.P.PersonalInformation.Email}}{{end}}{{else}}{{.P.PersonalInformation.Email}}{{end}}</p>{{end}}
+    {{if or .P.PersonalInformation.City .P.PersonalInformation.Country}}<p>Location: {{if .P.PersonalInformation.City}}{{.P.PersonalInformation.City}}{{if .P.PersonalInformation.Country}}, {{end}}{{end}}{{.P.PersonalInformation.Country}}</p>{{end}}
+    {{if .P.PersonalInformation.Email}}<p>{{with emailLink .P.PersonalInformation.Email}}<a class="profile-link" href="{{.}}">{{$.P.PersonalInformation.Email}}</a>{{else}}{{.P.PersonalInformation.Email}}{{end}}</p>{{end}}
     {{if .P.PersonalInformation.Phone}}<p>{{.P.PersonalInformation.PhonePrefix}}{{.P.PersonalInformation.Phone}}</p>{{end}}
-    {{if .P.PersonalInformation.LinkedIn}}<p>{{if .LinksEnabled}}LinkedIn: {{with webLink .P.PersonalInformation.LinkedIn}}<a class="profile-link" href="{{.}}">{{$.P.PersonalInformation.LinkedIn}}</a>{{else}}{{.P.PersonalInformation.LinkedIn}}{{end}}{{else}}<a href="{{.P.PersonalInformation.LinkedIn}}">{{.P.PersonalInformation.LinkedIn}}</a>{{end}}</p>{{end}}
-    {{if .P.PersonalInformation.GitHub}}<p>{{if .LinksEnabled}}GitHub: {{with webLink .P.PersonalInformation.GitHub}}<a class="profile-link" href="{{.}}">{{$.P.PersonalInformation.GitHub}}</a>{{else}}{{.P.PersonalInformation.GitHub}}{{end}}{{else}}<a href="{{.P.PersonalInformation.GitHub}}">{{.P.PersonalInformation.GitHub}}</a>{{end}}</p>{{end}}
+    {{if .P.PersonalInformation.LinkedIn}}<p>LinkedIn: {{with webLink .P.PersonalInformation.LinkedIn}}<a class="profile-link" href="{{.}}">{{$.P.PersonalInformation.LinkedIn}}</a>{{else}}{{.P.PersonalInformation.LinkedIn}}{{end}}</p>{{end}}
+    {{if .P.PersonalInformation.GitHub}}<p>GitHub: {{with webLink .P.PersonalInformation.GitHub}}<a class="profile-link" href="{{.}}">{{$.P.PersonalInformation.GitHub}}</a>{{else}}{{.P.PersonalInformation.GitHub}}{{end}}</p>{{end}}
   </div>
 </header>
 <main>
@@ -156,8 +152,12 @@ a.profile-link { color: inherit; text-decoration: underline; overflow-wrap: anyw
   {{if .P.ExperienceDetails}}<section id="work-experience"><h2>{{.L.Experience}}</h2>
   {{range .P.ExperienceDetails}}
   <div class="entry">
-    <div class="entry-title-line">{{.Position}}</div>
-    <div class="entry-meta-line">{{.Company}}{{if .Location}} · {{.Location}}{{end}}{{if .EmploymentPeriod}} · <em>{{.EmploymentPeriod}}</em>{{end}}</div>
+    <div class="entry-facts">
+      <div class="entry-title-line">{{.Position}}</div>
+      {{if .Company}}<p class="entry-meta-line">Employer: {{.Company}}</p>{{end}}
+      {{if .Location}}<p class="entry-meta-line">Location: {{.Location}}</p>{{end}}
+      {{if .EmploymentPeriod}}<p class="entry-meta-line">Dates: {{.EmploymentPeriod}}</p>{{end}}
+    </div>
     {{if .KeyResponsibilities}}<ul class="compact-list">{{range .KeyResponsibilities}}<li>{{.}}</li>{{end}}</ul>{{end}}
   </div>
   {{end}}</section>{{end}}
@@ -165,20 +165,20 @@ a.profile-link { color: inherit; text-decoration: underline; overflow-wrap: anyw
   {{if .P.Projects}}<section id="side-projects"><h2>{{.L.Projects}}</h2>
   {{range .P.Projects}}
   <div class="entry">
-    <div class="entry-title-line">{{if $.LinksEnabled}}{{if webLink .Link}}<a class="profile-link" href="{{webLink .Link}}">{{if .Name}}{{.Name}}{{else}}Project{{end}}</a>{{else}}{{.Name}}{{end}}{{else}}{{if .Link}}<a href="{{.Link}}">{{.Name}}</a>{{else}}{{.Name}}{{end}}{{end}}{{if .Technologies}}<span class="entry-tech"> · {{join .Technologies ", "}}</span>{{end}}</div>
-    {{if $.LinksEnabled}}{{with webLink .Link}}<p class="profile-link-line">View project: <a class="profile-link" href="{{.}}">{{.}}</a></p>{{end}}{{end}}
+    <div class="entry-title-line">{{if webLink .Link}}<a class="profile-link" href="{{webLink .Link}}">{{if .Name}}{{.Name}}{{else}}Project{{end}}</a>{{else}}{{.Name}}{{end}}{{if .Technologies}}<span class="entry-tech"> · {{join .Technologies ", "}}</span>{{end}}</div>
+    {{with webLink .Link}}<p class="profile-link-line">View project: <a class="profile-link" href="{{.}}">{{.}}</a></p>{{end}}
     {{if .Description}}<p class="entry-desc">{{.Description}}</p>{{end}}
   </div>
   {{end}}</section>{{end}}
 
   {{if .P.Certifications}}<section id="certifications"><h2>{{.L.Certifications}}</h2>
   <ul class="compact-list">
-    {{range .P.Certifications}}<li><strong>{{if and $.LinksEnabled (webLink .Link)}}<a class="profile-link" href="{{webLink .Link}}">{{if .Name}}{{.Name}}{{else}}Credential{{end}}</a>{{else}}{{.Name}}{{end}}</strong>{{if .Issuer}}, {{.Issuer}}{{end}}{{if .Date}}, {{.Date}}{{end}}{{if $.LinksEnabled}}{{with webLink .Link}}<div class="profile-link-line">View credential: <a class="profile-link" href="{{.}}">{{.}}</a></div>{{end}}{{end}}</li>{{end}}
+    {{range .P.Certifications}}<li><strong>{{if webLink .Link}}<a class="profile-link" href="{{webLink .Link}}">{{if .Name}}{{.Name}}{{else}}Credential{{end}}</a>{{else}}{{.Name}}{{end}}</strong>{{if .Issuer}}, {{.Issuer}}{{end}}{{if .Date}}, {{.Date}}{{end}}{{with webLink .Link}}<div class="profile-link-line">View credential: <a class="profile-link" href="{{.}}">{{.}}</a></div>{{end}}</li>{{end}}
   </ul></section>{{end}}
 
   {{if .P.Publications}}<section id="publications"><h2>{{.L.Publications}}</h2>
   <ul class="compact-list">
-    {{range .P.Publications}}<li>{{if .Authors}}{{.Authors}}. {{end}}<strong>{{.Title}}</strong>{{if .Journal}}. <em>{{.Journal}}</em>{{end}}{{if .Year}}, {{.Year}}{{end}}{{if .DOI}}. {{if and $.LinksEnabled (doiLink .DOI)}}<a class="profile-link" href="{{doiLink .DOI}}">{{.DOI}}</a>{{else}}{{.DOI}}{{end}}{{end}}{{if .Status}} [{{.Status}}]{{end}}</li>{{end}}
+    {{range .P.Publications}}<li>{{if .Authors}}{{.Authors}}. {{end}}<strong>{{.Title}}</strong>{{if .Journal}}. <em>{{.Journal}}</em>{{end}}{{if .Year}}, {{.Year}}{{end}}{{if .DOI}}. {{if doiLink .DOI}}<a class="profile-link" href="{{doiLink .DOI}}">{{.DOI}}</a>{{else}}{{.DOI}}{{end}}{{end}}{{if .Status}} [{{.Status}}]{{end}}</li>{{end}}
   </ul></section>{{end}}
 
   {{if .P.Presentations}}<section id="presentations"><h2>{{.L.Presentations}}</h2>
@@ -194,8 +194,13 @@ a.profile-link { color: inherit; text-decoration: underline; overflow-wrap: anyw
   {{if .P.EducationDetails}}<section id="education"><h2>{{.L.Education}}</h2>
   {{range .P.EducationDetails}}
   <div class="entry">
-    <div class="entry-title-line">{{.EducationLevel}}{{if .FieldOfStudy}} in {{.FieldOfStudy}}{{end}}</div>
-    <div class="entry-meta-line">{{.Institution}}{{if .StartDate}} · {{.StartDate}} – {{.YearOfCompletion}}{{else}}{{if .YearOfCompletion}} · {{.YearOfCompletion}}{{end}}{{end}}</div>
+    <div class="entry-facts">
+      {{if .EducationLevel}}<div class="entry-title-line">{{.EducationLevel}}{{if .FieldOfStudy}} in {{.FieldOfStudy}}{{end}}</div>{{else if .FieldOfStudy}}<div class="entry-title-line">{{.FieldOfStudy}}</div>{{end}}
+      {{if .Institution}}<p class="entry-meta-line">Institution: {{.Institution}}</p>{{end}}
+      {{if .Location}}<p class="entry-meta-line">Location: {{.Location}}</p>{{end}}
+      {{if .StartDate}}<p class="entry-meta-line">Start date: {{.StartDate}}</p>{{end}}
+      {{if .YearOfCompletion}}<p class="entry-meta-line">Completion: {{.YearOfCompletion}}</p>{{end}}
+    </div>
     {{if .Thesis}}<p class="entry-desc"><em>Thesis: {{.Thesis}}</em></p>{{end}}
   </div>
   {{end}}</section>{{end}}
@@ -207,20 +212,13 @@ a.profile-link { color: inherit; text-decoration: underline; overflow-wrap: anyw
 </body></html>`))
 
 func renderResumeHTML(p *domain.ResumeProfile, css string, labels SectionLabels) (string, error) {
-	return renderResumeHTMLVersion(p, css, labels, PDFRendererVersion)
-}
-
-func renderResumeHTMLVersion(p *domain.ResumeProfile, css string, labels SectionLabels, version string) (string, error) {
-	if version != PDFRendererVersion && version != LegacyPDFRendererVersion {
-		return "", fmt.Errorf("unsupported resume renderer version %q", version)
-	}
+	css += atsResumeCSS
 	var buf bytes.Buffer
 	data := struct {
-		P            *domain.ResumeProfile
-		L            SectionLabels
-		CSS          template.CSS
-		LinksEnabled bool
-	}{P: p, L: labels, CSS: template.CSS(css), LinksEnabled: version == PDFRendererVersion}
+		P   *domain.ResumeProfile
+		L   SectionLabels
+		CSS template.CSS
+	}{P: p, L: labels, CSS: template.CSS(css)}
 	if err := resumeTempl.Execute(&buf, data); err != nil {
 		return "", fmt.Errorf("render resume html: %w", err)
 	}
@@ -353,6 +351,19 @@ func (r *PDFRenderer) htmlToPDF(ctx context.Context, html string) (_ []byte, ret
 
 // DefaultPDFCSS returns the built-in stylesheet used when no market/style override applies.
 func DefaultPDFCSS() string { return defaultCSS }
+
+// Keep new resumes in document order regardless of the selected visual style.
+const atsResumeCSS = `
+main { display: block; }
+.two-column { display: block; }
+.contact-info { display: block; }
+.contact-info p { display: block; margin: 0 0 0.1rem; }
+.contact-info p + p::before { content: none; }
+section h2 { break-after: avoid-page; }
+.entry-facts { break-inside: avoid-page; }
+.entry-meta-line { margin: 0 0 0.1rem; font-style: normal; }
+#summary p { text-align: left; hyphens: none; }
+`
 
 const defaultCSS = `
 body { font-family: 'Segoe UI', Arial, sans-serif; font-size: 11pt; color: #222; margin: 0; padding: 2cm; }

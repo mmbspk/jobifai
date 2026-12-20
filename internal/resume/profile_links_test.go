@@ -23,7 +23,7 @@ func TestProfileLinks_NormalizeWebAddressesAndDOIs(t *testing.T) {
 	require.Equal(t, "mailto:sam@example.com", profileEmailLink("sam@example.com"))
 }
 
-func TestResumeHTML_UsesProfileLinksAndPreservesLegacyRendering(t *testing.T) {
+func TestResumeHTML_UsesProfileLinks(t *testing.T) {
 	profile := &domain.ResumeProfile{
 		PersonalInformation: domain.PersonalInformation{Email: "sam@example.com", LinkedIn: "linkedin.com/in/sam", GitHub: "github.com/sam"},
 		Projects:            []domain.Project{{Name: "Portfolio", Link: "example.com/work", Description: "Selected work"}},
@@ -38,13 +38,6 @@ func TestResumeHTML_UsesProfileLinksAndPreservesLegacyRendering(t *testing.T) {
 	require.Contains(t, html, "View project:")
 	require.Contains(t, html, "View credential:")
 	require.Contains(t, html, "text-decoration: underline")
-	legacy, err := renderResumeHTMLVersion(profile, "", DefaultSectionLabels(), LegacyPDFRendererVersion)
-	require.NoError(t, err)
-	require.Contains(t, legacy, `href="example.com/work"`, "old project link behaviour remains frozen")
-	require.NotContains(t, legacy, "View project:")
-	require.NotContains(t, legacy, "View credential:")
-	require.NotContains(t, legacy, `href="https://example.com/credential"`)
-	require.NotContains(t, legacy, `href="https://doi.org/10.1234/research"`)
 }
 
 func TestResumeHTML_UnsafeLinksRemainInactiveAndLinkOnlyProjectsHaveLabels(t *testing.T) {
