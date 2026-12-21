@@ -1,0 +1,76 @@
+package resume
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/user/jobifai/internal/domain"
+)
+
+func claimSource() *domain.ResumeProfile {
+	return &domain.ResumeProfile{
+		Certifications: []domain.Certification{{Name: "Nursing Registration"}},
+		ExperienceDetails: []domain.ExperienceDetail{
+			{Position: "Nurse", Company: "City Hospital", KeyResponsibilities: []string{"Cared for ward patients", "Reduced medication errors by about 30%"}},
+			{Position: "Team Lead", Company: "Clinic", KeyResponsibilities: []string{"Led a team of 8 staff"}},
+		},
+	}
+}
+
+func codes(fs []Finding, severity string) []string {
+	var out []string
+	for _, f := range fs {
+		if f.Severity == severity {
+			out = append(out, f.Code)
+		}
+	}
+	return out
+}
+
+func TestClaimFindings_Blocking(t *testing.T) {
+	gen := claimSource()
+	gen.ExperienceDetails[0].KeyResponsibilities = []string{"Led the ward and cut errors by 45%", "Cared for ward patients"}
+	gen.Certifications = append(gen.Certifications, domain.Certification{Name: "Advanced Surgery Licence"})
+	fs := ClaimFindings(claimSource(), gen, "")
+	got := codes(fs, SeverityBlocking)
+	assert.ElementsMatch(t, []string{"invented_metric", "ownership_inflation", "unsupported_credential"}, got)
+	assert.Error(t, BlockingError(fs))
+	for _, f := range fs {
+		assert.NotEmpty(t, f.Location)
+	}
+}
+
+func TestClaimFindings_AcceptsSupportedAndQualitativeResults(t *testing.T) {
+	gen := claimSource()
+	gen.ExperienceDetails[0].KeyResponsibilities = []string{"Reduced medication errors by roughly 30%", "Improved patient satisfaction on the ward"}
+	gen.ExperienceDetails[1].KeyResponsibilities = []string{"Led a team of 8 staff"}
+	assert.NoError(t, BlockingError(ClaimFindings(claimSource(), gen, "")))
+	// A figure the vacancy itself states is not an invention.
+	gen.Summary = "Ready for a 24% growth service"
+	assert.NoError(t, BlockingError(ClaimFindings(claimSource(), gen, "service targeting 24% growth")))
+}
+
+func TestClaimFindings_EditorialIsNotBlocking(t *testing.T) {
+	gen := claimSource()
+	gen.ExperienceDetails[0].KeyResponsibilities = []string{"Cared for ward patients daily", "Cared for ward patients daily"}
+	fs := ClaimFindings(claimSource(), gen, "ward patients and infection control")
+	assert.NoError(t, BlockingError(fs))
+	assert.Contains(t, codes(fs, SeverityEditorial), "repetitive_bullet")
+}
+
+func TestClaimFindings_MandatoryTermsMayRepeat(t *testing.T) {
+	gen := claimSource()
+	gen.ExperienceDetails[0].KeyResponsibilities = nil
+	for i := 0; i < 6; i++ {
+		gen.ExperienceDetails[0].KeyResponsibilities = append(gen.ExperienceDetails[0].KeyResponsibilities, "Delivered compliance reporting step "+strings.Repeat("x", i))
+	}
+	assert.NotContains(t, codes(ClaimFindings(claimSource(), gen, "delivered compliance reporting step required"), SeverityEditorial), "keyword_stuffing")
+	assert.Contains(t, codes(ClaimFindings(claimSource(), gen, ""), SeverityEditorial), "keyword_stuffing")
+}
+
+func TestLetterFindings(t *testing.T) {
+	src := claimSource()
+	assert.NoError(t, BlockingError(LetterFindings(src, "I reduced medication errors by 30% and led 8 staff.", "")))
+	assert.Error(t, BlockingError(LetterFindings(src, "I saved the hospital $2 million.", "")))
+}

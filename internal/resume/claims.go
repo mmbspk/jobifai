@@ -1,0 +1,209 @@
+package resume
+
+import (
+	"fmt"
+	"regexp"
+	"strings"
+
+	"github.com/user/jobifai/internal/domain"
+)
+
+// Severity separates claims the candidate's evidence does not support
+// (blocking: the result must not be saved or reused) from editorial advice.
+const (
+	SeverityBlocking  = "blocking"
+	SeverityEditorial = "editorial"
+)
+
+// Finding locates one validation result. Location is a profile path such as
+// /experience_details/2/key_responsibilities/1, or /cover_letter.
+type Finding struct {
+	Severity string `json:"severity"`
+	Code     string `json:"code"`
+	Location string `json:"location"`
+	Message  string `json:"message"`
+}
+
+var (
+	// A metric is a figure a reader would take as a result: a percentage,
+	// money, a magnitude, a multiplier or a count of people. Plain years and
+	// other bare numbers are not treated as metrics.
+	reMetric = regexp.MustCompile(`(?i)(?:[$£€]\s?\d[\d,]*(?:\.\d+)?\s?(?:k|m|bn|million|billion|thousand)?|\d[\d,]*(?:\.\d+)?\s?(?:%|percent|k\b|m\b|bn\b|million|billion|thousand|x\b)|\d[\d,]*\s+(?:clients|customers|users|staff|people|employees|patients|students|team members|direct reports|reports|members|stores|sites|projects))`)
+	reLeader = regexp.MustCompile(`(?i)\b(led|leading|lead|managed|managing|owned|headed|directed|founded|supervised|oversaw|spearheaded)\b`)
+)
+
+func normalizeMetric(m string) string {
+	m = strings.ToLower(m)
+	m = strings.NewReplacer(",", "", " ", "", "percent", "%", "million", "m", "billion", "bn", "thousand", "k").Replace(m)
+	return m
+}
+
+func metricsIn(text string) map[string]bool {
+	out := map[string]bool{}
+	for _, m := range reMetric.FindAllString(text, -1) {
+		out[normalizeMetric(m)] = true
+	}
+	return out
+}
+
+func profileText(p *domain.ResumeProfile) string {
+	var b strings.Builder
+	b.WriteString(p.Summary + "\n" + strings.Join(p.Skills, " ") + "\n")
+	for _, r := range p.ExperienceDetails {
+		b.WriteString(r.Position + " " + r.Company + " " + strings.Join(r.KeyResponsibilities, "\n") + " " + strings.Join(r.SkillsAcquired, " ") + "\n")
+	}
+	for _, pr := range p.Projects {
+		b.WriteString(pr.Name + " " + pr.Description + "\n")
+	}
+	for _, c := range p.Certifications {
+		b.WriteString(c.Name + " " + c.Issuer + "\n")
+	}
+	return b.String()
+}
+
+func normalizeName(s string) string {
+	return strings.Join(strings.Fields(strings.ToLower(s)), " ")
+}
+
+// ClaimFindings compares a generated profile with the authorised source
+// profile. Blocking findings are claims the source does not support: invented
+// metrics, credentials that were never held, and leadership the role's source
+// text does not show. Editorial findings (repeated bullets, keyword stuffing,
+// supported job requirements that were left out) are advice, not failures.
+// History facts (entries, dates, order) are checked by validateTailoredHistory.
+func ClaimFindings(source, generated *domain.ResumeProfile, jobDesc string) []Finding {
+	if source == nil || generated == nil {
+		return nil
+	}
+	var out []Finding
+	allowed := metricsIn(profileText(source) + "\n" + jobDesc)
+
+	check := func(loc, text string) {
+		for m := range metricsIn(text) {
+			if !allowed[m] {
+				out = append(out, Finding{SeverityBlocking, "invented_metric", loc, fmt.Sprintf("the figure %q is not in your profile", m)})
+			}
+		}
+	}
+	check("/summary", generated.Summary)
+	for i, r := range generated.ExperienceDetails {
+		var src domain.ExperienceDetail
+		hasSrc := i < len(source.ExperienceDetails)
+		if hasSrc {
+			src = source.ExperienceDetails[i]
+		}
+		srcLeads := !hasSrc || reLeader.MatchString(strings.Join(src.KeyResponsibilities, " ")+" "+src.Position) || reLeader.MatchString(source.Summary)
+		for j, b := range r.KeyResponsibilities {
+			loc := fmt.Sprintf("/experience_details/%d/key_responsibilities/%d", i, j)
+			check(loc, b)
+			if !srcLeads && reLeader.MatchString(b) {
+				out = append(out, Finding{SeverityBlocking, "ownership_inflation", loc, "claims leadership or ownership that this role's profile text does not show"})
+			}
+		}
+	}
+	held := map[string]bool{}
+	for _, c := range source.Certifications {
+		held[normalizeName(c.Name)] = true
+	}
+	for i, c := range generated.Certifications {
+		if !held[normalizeName(c.Name)] {
+			out = append(out, Finding{SeverityBlocking, "unsupported_credential", fmt.Sprintf("/certifications/%d", i), fmt.Sprintf("credential %q is not in your profile", c.Name)})
+		}
+	}
+	out = append(out, editorialFindings(source, generated, jobDesc)...)
+	return out
+}
+
+func tokenSet(s string) map[string]bool { return terms(s) }
+
+func jaccard(a, b map[string]bool) float64 {
+	if len(a) == 0 || len(b) == 0 {
+		return 0
+	}
+	inter := 0
+	for k := range a {
+		if b[k] {
+			inter++
+		}
+	}
+	return float64(inter) / float64(len(a)+len(b)-inter)
+}
+
+func editorialFindings(source, generated *domain.ResumeProfile, jobDesc string) []Finding {
+	var out []Finding
+	type bullet struct {
+		loc  string
+		toks map[string]bool
+	}
+	var seen []bullet
+	counts := map[string]int{}
+	for i, r := range generated.ExperienceDetails {
+		for j, b := range r.KeyResponsibilities {
+			loc := fmt.Sprintf("/experience_details/%d/key_responsibilities/%d", i, j)
+			toks := tokenSet(b)
+			for _, prev := range seen {
+				if jaccard(toks, prev.toks) >= 0.8 {
+					out = append(out, Finding{SeverityEditorial, "repetitive_bullet", loc, "repeats " + prev.loc})
+					break
+				}
+			}
+			seen = append(seen, bullet{loc, toks})
+			for t := range toks {
+				counts[t]++
+			}
+		}
+	}
+	// Terms the job itself asks for may legitimately repeat; others repeated
+	// across many bullets read as keyword stuffing.
+	job := tokenSet(jobDesc)
+	for t, n := range counts {
+		if n >= 5 && !job[t] {
+			out = append(out, Finding{SeverityEditorial, "keyword_stuffing", "/experience_details", fmt.Sprintf("%q appears in %d bullets", t, n)})
+		}
+	}
+	srcTerms := tokenSet(profileText(source))
+	genTerms := tokenSet(profileText(generated))
+	for t := range job {
+		if srcTerms[t] && !genTerms[t] {
+			out = append(out, Finding{SeverityEditorial, "omitted_supported_requirement", "/summary", fmt.Sprintf("the job mentions %q, which your profile supports but this version omits", t)})
+		}
+	}
+	sortFindings(out)
+	return out
+}
+
+func sortFindings(f []Finding) {
+	for i := 1; i < len(f); i++ {
+		for j := i; j > 0 && (f[j].Code+f[j].Location+f[j].Message) < (f[j-1].Code+f[j-1].Location+f[j-1].Message); j-- {
+			f[j], f[j-1] = f[j-1], f[j]
+		}
+	}
+}
+
+// LetterFindings applies the same unsupported-claim rules to a cover letter.
+// Figures that appear in the profile, the job or the pre-computed tenure
+// summary are supported.
+func LetterFindings(source *domain.ResumeProfile, letter, jobDesc string) []Finding {
+	if source == nil {
+		return nil
+	}
+	allowed := metricsIn(profileText(source) + "\n" + jobDesc + "\n" + computeExperienceContext(source))
+	var out []Finding
+	for m := range metricsIn(letter) {
+		if !allowed[m] {
+			out = append(out, Finding{SeverityBlocking, "invented_metric", "/cover_letter", fmt.Sprintf("the figure %q is not in your profile", m)})
+		}
+	}
+	sortFindings(out)
+	return out
+}
+
+// BlockingError returns an error naming the first blocking finding, or nil.
+func BlockingError(findings []Finding) error {
+	for _, f := range findings {
+		if f.Severity == SeverityBlocking {
+			return fmt.Errorf("unsupported claim at %s: %s", f.Location, f.Message)
+		}
+	}
+	return nil
+}

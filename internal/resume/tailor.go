@@ -160,6 +160,9 @@ func (t *Tailor) TailorProfile(ctx context.Context, profile *domain.ResumeProfil
 		if err := validateTailoredHistory(profile, &tailored); err != nil {
 			return "", err
 		}
+		if err := BlockingError(ClaimFindings(profile, &tailored, jobDesc)); err != nil {
+			return "", fmt.Errorf("tailor: %w", err)
+		}
 		canonical, err := json.Marshal(tailored)
 		return string(canonical), err
 	})
@@ -208,6 +211,9 @@ func (t *Tailor) WriteCoverLetter(ctx context.Context, profile *domain.ResumePro
 		body = strings.TrimSpace(body)
 		if err := domain.ValidateCoverContent(body); err != nil {
 			return "", err
+		}
+		if err := BlockingError(LetterFindings(profile, body, jobDesc)); err != nil {
+			return "", fmt.Errorf("cover letter: %w", err)
 		}
 		return body, nil
 	})
