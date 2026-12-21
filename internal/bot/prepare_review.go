@@ -355,6 +355,9 @@ func (m *Manager) PrepareReviewDocuments(ctx context.Context, userID, jobID, pre
 }
 
 func (m *Manager) prepareSeekReviewDocuments(ctx context.Context, b *Bot, page *rod.Page, lazy *lazyDocGen, jobURL string) error {
+	return b.scanSeekReview(ctx, page, lazy, jobURL)
+}
+func (b *Bot) scanSeekReview(ctx context.Context, page *rod.Page, lazy *lazyDocGen, jobURL string) error {
 	if err := b.seekOpenQuickApplyForm(page, true); err != nil {
 		return err
 	}
@@ -370,6 +373,17 @@ func (m *Manager) prepareSeekReviewDocuments(ctx context.Context, b *Bot, page *
 		return err
 	}
 	for step := 0; step < 10; step++ {
+		if b.cfg.DryRun {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			if err := verifyAdaptiveSeekIdentity(ctx, page, lazy, false); err != nil {
+				return err
+			}
+			if b.cfg.BrowserMeter != nil && b.cfg.BrowserMeter.Err() != nil {
+				return b.cfg.BrowserMeter.Err()
+			}
+		}
 		_, _, fillErr := b.fillFormStep(ctx, page, lazy)
 		if fillErr != nil {
 			return fillErr
@@ -385,6 +399,15 @@ func (m *Manager) prepareSeekReviewDocuments(ctx context.Context, b *Bot, page *
 		}
 		if err := b.ensureAnswerFactsCurrent(lazy); err != nil {
 			return err
+		}
+		if b.cfg.DryRun {
+			if err := verifyAdaptiveSeekIdentity(ctx, page, lazy, false); err != nil {
+				return err
+			}
+			if err := drySeekAdvance(actionBtn); err != nil {
+				return err
+			}
+			continue
 		}
 		if err := actionBtn.Click(proto.InputMouseButtonLeft, 1); err != nil {
 			return fmt.Errorf("prepare: scan incomplete — could not advance at step %d: %w", step+1, err)

@@ -27,7 +27,7 @@ function supportedApplySite(raw: string): 'seek' | 'linkedin' | null {
   }
 }
 
-export function AIApplyPanel() {
+export function AIApplyPanel({ dryRun = false }: { dryRun?: boolean } = {}) {
   const [searchParams, setSearchParams] = useSearchParams()
   const [open, setOpen] = useState(searchParams.get('tab') === 'apply')
   const { user } = useAuth()
@@ -134,11 +134,13 @@ export function AIApplyPanel() {
     freshApplyLink.current = false
     setApplyError(null)
     if (!force) setApplyResponse(null)
-    const fingerprint = JSON.stringify([applyUrl, market, force, applyRoleId])
+    const fingerprint = JSON.stringify([applyUrl, market, force, applyRoleId, dryRun])
     const id = pendingApplyRequest.current?.fingerprint === fingerprint ? pendingApplyRequest.current.id : crypto.randomUUID()
     pendingApplyRequest.current = { id, fingerprint }
     try {
-      const task = await botApi.startApplyTask(id, applyUrl, market, force, applyRoleId)
+      const task = dryRun
+        ? await botApi.startApplyTask(id, applyUrl, market, false, applyRoleId, true)
+        : await botApi.startApplyTask(id, applyUrl, market, force, applyRoleId)
       pendingApplyRequest.current = null
       qc.setQueryData(applyTaskKey, { task })
       void qc.invalidateQueries({ queryKey: ['bot-status'] })
@@ -183,6 +185,7 @@ export function AIApplyPanel() {
     : resultStatus === 'input_deferred' ? readyToRetry ? 'Ready to retry' : 'Deferred'
     : applyError && applyTask?.state === 'cancelled' ? 'Cancelled'
     : applyError ? 'Failed' : applyResponse?.status === 'applied' ? 'Applied'
+    : applyResponse?.status === 'dry_run' ? 'Dry run complete'
     : applyResponse?.status === 'pending_review' ? 'Awaiting review'
     : applyResponse?.status === 'score_warning' ? 'Review score' : ''
   return (
@@ -236,7 +239,7 @@ export function AIApplyPanel() {
                 {markets.map(m => <option key={m.yaml_file} value={m.name}>{m.name}</option>)}
               </select>
             </label>
-            <button type="submit" className="ai-submit" disabled={!canStartApply}>Apply now</button>
+            <button type="submit" className="ai-submit" disabled={!canStartApply}>{dryRun ? 'Run without submitting' : 'Apply now'}</button>
           </form>
         )}
         {!!applyUrl.trim() && !applySite && !applyLoading && <p role="alert" className="text-sm text-[var(--color-warn)]">Enter a direct HTTPS Seek job URL or LinkedIn job URL. Other sites and search-page URLs are not supported.</p>}
@@ -275,6 +278,7 @@ export function AIApplyPanel() {
             ? 'Your answer is saved. Open View questions to retry this application.'
             : 'This application is deferred. Open View questions to review it.'}</p>
         )}
+        {applyResponse?.status === 'dry_run' && !applyLoading && <p>Final review reached. No application submitted.</p>}
         {applyResponse?.status === 'pending_review' && !applyLoading && (
           <p role="status">Saved for review. No application was submitted. <a className="underline" href="/review">Open review queue</a></p>
         )}
@@ -322,9 +326,9 @@ export function AIApplyPanel() {
               <p className="text-sm text-[var(--color-text-muted)] leading-relaxed">{applyResponse.reasoning}</p>
             )}
             <div className="flex gap-3">
-              <Button variant="primary" fullWidth disabled={applyLoading || aiDisabled} loading={applyLoading} onClick={applyAnyway}>
+              {!dryRun && <Button variant="primary" fullWidth disabled={applyLoading || aiDisabled} loading={applyLoading} onClick={applyAnyway}>
                 Apply anyway
-              </Button>
+              </Button>}
               <Button variant="secondary" fullWidth disabled={applyLoading} onClick={skipJob}>
                 Skip
               </Button>

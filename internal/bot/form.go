@@ -554,6 +554,13 @@ const jsScanFieldsInner = `
 		const options = all.map(x => {
 			return { id: x.id, value: x.value, label: linkedInRadioOptionLabel(container, x) };
 		});
+		// LinkedIn's document library can expose the filename as the
+		// question and repeated file formats as options. Upload policy
+		// handles document selection separately from candidate answers.
+		if (/^.*[.](pdf|docx?|rtf|txt)$/i.test(question) && !question.includes('?') &&
+		    options.length && options.every(o => /^(pdf|docx?|rtf|txt)$/i.test(o.label)) &&
+		    !all.some(x => x.required || x.getAttribute('aria-required') === 'true') &&
+		    grp?.getAttribute('aria-required') !== 'true') return;
 		const radioOwner = r.closest('[role="radiogroup"], fieldset');
 		fields.push({ type: 'radio', name: r.name || groupKey, question, options,
 		              a11yName: accessibleName(radioOwner), a11yRole: r.getAttribute('role') || '',

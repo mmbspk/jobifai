@@ -80,7 +80,8 @@ export function BotStatusCard(props: BotStatusCardProps) {
     aiDisabled = false, quotaHint,
   } = props
 
-  const canStart = setupReady && !isActive && !aiDisabled
+  const stopping = status?.stopping === true
+  const canStart = setupReady && !isActive && !aiDisabled && !stopping
 
   const todayCount = status?.today_count ?? 0
   const dailyLimit = status?.daily_limit ?? 0
@@ -89,8 +90,8 @@ export function BotStatusCard(props: BotStatusCardProps) {
     <section data-tone="sky" data-state={state} className="feature-panel automation-panel" aria-label="Automation controls">
       <div className="automation-top">
         <div className="automation-description">
-          <span className="automation-status" data-status={stateBadgeVariant(state)}>{stateLabel(state, manualReviewEnabled)}</span>
-          <h2>{stateHeadline(state, manualReviewEnabled)}</h2>
+          <span className="automation-status" data-status={stateBadgeVariant(state)}>{stopping ? 'Stopping' : stateLabel(state, manualReviewEnabled)}</span>
+          <h2>{stopping ? 'Finishing the current run' : stateHeadline(state, manualReviewEnabled)}</h2>
           {state === 'idle' && <p>{setupReady ? 'Choose a platform, then start when you are ready.' : 'Complete setup first' + (setupHint ? ': ' + setupHint : '') + '.'}</p>}
           {status?.platform && isActive && <p>
             {status.platform === 'linkedin' ? 'LinkedIn' : 'SEEK'}
@@ -109,9 +110,9 @@ export function BotStatusCard(props: BotStatusCardProps) {
             <Button variant={isActive ? 'secondary' : 'primary'} size="sm"
               loading={isActive ? stopPending : startPending} disabled={!isActive && !canStart}
               title={aiDisabled && !isActive ? 'AI credits used up' : undefined}
-              aria-label={isActive ? 'Stop automation' : 'Start automation'}
+              aria-label={isActive ? 'Stop automation' : status?.dry_run ? 'Start automation dry run' : 'Start automation'}
               leftIcon={isActive ? <Square size={12} /> : <Play size={12} />}
-              onClick={isActive ? onStop : onStart}>{isActive ? 'Stop' : 'Start'}</Button>
+              onClick={isActive ? onStop : onStart}>{isActive ? 'Stop' : status?.dry_run ? 'Start dry run' : 'Start'}</Button>
           </div>
         </div>
       </div>

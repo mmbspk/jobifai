@@ -44,6 +44,7 @@ import (
 )
 
 func main() {
+	dryRun := flag.Bool("dry-run", false, "scan native application forms without submitting or processing approved jobs")
 	addr := flag.String("addr", ":8081", "HTTP listen address")
 	dbPath := flag.String("db", "data/jobifai.db", "SQLite database path")
 	showVersion := flag.Bool("version", false, "print build metadata and exit")
@@ -201,6 +202,9 @@ func main() {
 		}
 	}
 	botMgr := bot.NewManager(shutdownCtx, database, cfgStore, secretsStore, sessionStore, botTailor, botScorer, botHalalChecker, botRenderer, "resume_markets")
+	if *dryRun {
+		botMgr.EnableDryRun()
+	}
 	botMgr.SetRunLogSink(runLogSink)
 	answerSvc := applicationanswers.NewService(database, cfgStore)
 	answerSvc.RecheckInBackground = true

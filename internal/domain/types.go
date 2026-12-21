@@ -257,6 +257,7 @@ type JobSummary struct {
 }
 
 type BotStatus struct {
+	Stopping        bool        `json:"stopping,omitempty"`
 	State           BotState    `json:"state"`
 	AutomationRunID string      `json:"automation_run_id"` // "" when idle; always present
 	Platform        Platform    `json:"platform,omitempty"`

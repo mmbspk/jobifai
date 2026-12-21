@@ -126,6 +126,8 @@ func NewRouter(svc *Services) *chi.Mux {
 		// ── Bot ──────────────────────────────────────────────────────────
 		r.Route("/api/bot", func(r chi.Router) {
 			r.Post("/start", botH.Start)
+			r.Post("/dry-run/start", botH.requireDryRun(botH.Start))
+			r.Post("/dry-run/apply-tasks", botH.requireDryRun(botH.StartApplyTask))
 			r.Post("/stop", botH.Stop)
 			r.Post("/pause", botH.Pause)
 			r.Post("/resume", botH.Resume)

@@ -140,7 +140,24 @@ func (h *BotHandlers) Status(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, s)
 		return
 	}
-	writeJSON(w, http.StatusOK, h.svc.Bot.Status(userID))
+	writeJSON(w, http.StatusOK, struct {
+		domain.BotStatus
+		DryRun bool `json:"dry_run,omitempty"`
+	}{h.svc.Bot.Status(userID), h.dryRun()})
+}
+
+func (h *BotHandlers) requireDryRun(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !h.dryRun() {
+			conflict(w, "Dry-run server required. Refresh the dashboard.")
+			return
+		}
+		next(w, r)
+	}
+}
+func (h *BotHandlers) dryRun() bool {
+	d, ok := h.svc.Bot.(interface{ DryRun() bool })
+	return ok && d.DryRun()
 }
 
 // GET /api/bot/run-logs
@@ -323,6 +340,10 @@ func (h *BotHandlers) ReviewPrepareDocuments(w http.ResponseWriter, r *http.Requ
 
 // POST /api/bot/review/{job_id}/approve
 func (h *BotHandlers) ReviewApprove(w http.ResponseWriter, r *http.Request) {
+	if h.dryRun() {
+		conflict(w, "Approval is disabled during a dry run")
+		return
+	}
 	userID := auth.UserIDFromCtx(r.Context())
 	jobID := chi.URLParam(r, "job_id")
 
@@ -470,6 +491,10 @@ func (h *BotHandlers) ApplyURL(w http.ResponseWriter, r *http.Request) {
 		}
 		log.Error().Err(err).Str("user_id", userID).Str("url", req.URL).Str("company", res.Company).Str("role", res.Role).Msg("apply-url: AI Apply failed")
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"message": err.Error()})
+		return
+	}
+	if res.DryRun {
+		writeJSON(w, http.StatusOK, map[string]any{"status": "dry_run", "message": "Final review reached. No application submitted.", "company": res.Company, "role": res.Role, "job_id": res.JobID})
 		return
 	}
 	if res.PendingReview {

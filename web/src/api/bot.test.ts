@@ -110,3 +110,12 @@ describe('botApi.applyFromURL', () => {
     expect(body.force).toBe(false)
   })
 })
+
+test('dry runs use dedicated endpoints and never fall back to live routes', async () => {
+  const spy = vi.spyOn(globalThis, 'fetch').mockResolvedValue({
+    ok: false, status: 409, json: async () => ({ message: 'Dry-run server required' }),
+  } as Response)
+  await expect(botApi.start('linkedin', true)).rejects.toThrow()
+  await expect(botApi.startApplyTask('id', 'https://au.seek.com/job/12345678', '', false, '', true)).rejects.toThrow()
+  expect(spy.mock.calls.map(([url]) => url)).toEqual(['/api/bot/dry-run/start', '/api/bot/dry-run/apply-tasks'])
+})
