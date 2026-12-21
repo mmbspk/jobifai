@@ -19,11 +19,10 @@ import (
 // decided per application form.
 const Optional = "optional"
 
-// AchievementAnswerKinds are the responses a candidate may give to an
-// achievement question.
+// AchievementAnswerKinds are the kinds of answer to an achievement question;
+// skipping or not knowing are response statuses, not answer kinds.
 var AchievementAnswerKinds = []string{
-	"qualitative", "exact_number", "approximate_number", "team_attribution",
-	"confidential", "skip", "unknown",
+	"qualitative", "exact_number", "approximate_number", "team_attribution", "confidential",
 }
 
 type Prompt struct {
@@ -158,4 +157,53 @@ func isVague(line string) bool {
 		return false
 	}
 	return vague.MatchString(line) || len(strings.Fields(line)) < 5
+}
+
+// Response statuses a candidate may record for a prompt.
+const (
+	StatusAnswered = "answered"
+	StatusSkipped  = "skipped"
+	StatusUnknown  = "unknown"
+)
+
+const MaxAnswerLength = 1000
+
+// Response is a candidate's reply to a prompt. It is stored apart from the
+// profile and never changes it or any application permission.
+type Response struct {
+	Status     string `json:"status"`
+	AnswerKind string `json:"answer_kind,omitempty"`
+	Text       string `json:"text,omitempty"`
+	UpdatedAt  string `json:"updated_at"`
+}
+
+// Validate checks a response for the given prompt.
+func (r Response) Validate(p Prompt) error {
+	switch r.Status {
+	case StatusSkipped, StatusUnknown:
+		if r.Text != "" || r.AnswerKind != "" {
+			return fmt.Errorf("%s responses carry no answer", r.Status)
+		}
+	case StatusAnswered:
+		if strings.TrimSpace(r.Text) == "" {
+			return fmt.Errorf("an answer is needed")
+		}
+		if len([]rune(r.Text)) > MaxAnswerLength {
+			return fmt.Errorf("answer is longer than %d characters", MaxAnswerLength)
+		}
+		if len(p.AnswerKinds) > 0 {
+			ok := false
+			for _, k := range p.AnswerKinds {
+				ok = ok || k == r.AnswerKind
+			}
+			if !ok {
+				return fmt.Errorf("answer_kind must be one of %v", p.AnswerKinds)
+			}
+		} else if r.AnswerKind != "" {
+			return fmt.Errorf("this prompt takes no answer_kind")
+		}
+	default:
+		return fmt.Errorf("status must be answered, skipped or unknown")
+	}
+	return nil
 }

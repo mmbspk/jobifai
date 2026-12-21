@@ -1,30 +1,53 @@
 import { render, screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ProfileReviewPanel } from './ProfileReviewPanel'
-import { settingsApi } from '../../api/settings'
+import { settingsApi, type ProfileReviewItem } from '../../api/settings'
+
+const item: ProfileReviewItem = {
+  id: 'pr_1', kind: 'vague_responsibility', section: 'experience', record_id: 'r1', field: 'key_responsibilities/0',
+  label: 'Nurse at Clinic', requirement: 'optional', question: 'What was the result?', source: 'Your profile: Nurse at Clinic',
+  intended_use: 'stronger statements', answer_kinds: ['qualitative', 'skip', 'unknown'],
+}
 
 function renderPanel() {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   return render(<QueryClientProvider client={qc}><ProfileReviewPanel /></QueryClientProvider>)
 }
 
+afterEach(() => vi.restoreAllMocks())
+
 describe('ProfileReviewPanel', () => {
-  it('shows optional suggestions with source and intended use', async () => {
-    vi.spyOn(settingsApi.resume, 'review').mockResolvedValue({ prompts: [{
-      id: 'pr_1', kind: 'vague_responsibility', section: 'experience', record_id: 'r1', field: 'key_responsibilities/0',
-      label: 'Nurse at Clinic', requirement: 'optional', question: 'What was the result?', source: 'Your profile: Nurse at Clinic',
-      intended_use: 'stronger statements', answer_kinds: ['qualitative', 'unknown'],
-    }] })
+  it('previews and saves an answer, and states it is optional', async () => {
+    vi.spyOn(settingsApi.resume, 'review').mockResolvedValue({ prompts: [item], resolved: [] })
+    const respond = vi.spyOn(settingsApi.resume, 'respondToReview').mockResolvedValue({ status: 'answered' })
     renderPanel()
     expect(await screen.findByRole('heading', { name: /strengthen your profile/i })).toBeInTheDocument()
     expect(screen.getByText(/apply without answering/i)).toBeInTheDocument()
     expect(screen.getByText(/Used for: stronger statements/)).toBeInTheDocument()
-    expect(screen.getByText(/Describe the result, I don't know/)).toBeInTheDocument()
+    await userEvent.type(screen.getByLabelText('Your answer'), 'Cut errors by a third')
+    expect(screen.getByText(/Your profile and application settings are not changed/)).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Save answer' }))
+    expect(respond).toHaveBeenCalledWith('pr_1', { status: 'answered', answer_kind: 'qualitative', text: 'Cut errors by a third' })
+  })
+
+  it('supports skip, and withdrawing a resolved answer', async () => {
+    vi.spyOn(settingsApi.resume, 'review').mockResolvedValue({
+      prompts: [{ ...item, id: 'pr_2' }],
+      resolved: [{ ...item, response: { status: 'answered', answer_kind: 'qualitative', text: 'Done' } }],
+    })
+    const respond = vi.spyOn(settingsApi.resume, 'respondToReview').mockResolvedValue({ status: 'skipped' })
+    const withdraw = vi.spyOn(settingsApi.resume, 'withdrawReview').mockResolvedValue(undefined)
+    renderPanel()
+    await userEvent.click(await screen.findByRole('button', { name: 'Skip' }))
+    expect(respond).toHaveBeenCalledWith('pr_2', { status: 'skipped' })
+    await userEvent.click(screen.getByRole('button', { name: 'Withdraw' }))
+    expect(withdraw).toHaveBeenCalledWith('pr_1')
   })
 
   it('renders nothing when there are no gaps', async () => {
-    vi.spyOn(settingsApi.resume, 'review').mockResolvedValue({ prompts: [] })
+    vi.spyOn(settingsApi.resume, 'review').mockResolvedValue({ prompts: [], resolved: [] })
     const { container } = renderPanel()
     await vi.waitFor(() => expect(settingsApi.resume.review).toHaveBeenCalled())
     expect(container).toBeEmptyDOMElement()

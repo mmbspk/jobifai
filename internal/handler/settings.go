@@ -11,8 +11,10 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
+	"github.com/go-chi/chi/v5"
 	"github.com/user/jobifai/internal/auth"
 	"github.com/user/jobifai/internal/config"
 	"github.com/user/jobifai/internal/documents"
@@ -30,31 +32,115 @@ const (
 )
 
 // SettingsHandlers groups all settings/configuration handlers.
-type SettingsHandlers struct{ svc *Services }
+type SettingsHandlers struct {
+	svc      *Services
+	reviewMu sync.Mutex
+}
 
 func NewSettingsHandlers(svc *Services) *SettingsHandlers { return &SettingsHandlers{svc: svc} }
 
 // ── Resume profile ─────────────────────────────────────────────────────────
 
-// GET /api/settings/resume/review
-// Lists optional, deterministic profile gaps. It never calls a provider or
-// changes the profile.
-func (h *SettingsHandlers) ResumeReview(w http.ResponseWriter, r *http.Request) {
-	userID := auth.UserIDFromCtx(r.Context())
+const keyProfileReviewResponses = "profile_review_responses"
+
+type reviewItem struct {
+	profilereview.Prompt
+	Response *profilereview.Response `json:"response,omitempty"`
+}
+
+// reviewState loads the profile prompts and the candidate's stored responses.
+func (h *SettingsHandlers) reviewState(userID string) ([]profilereview.Prompt, map[string]profilereview.Response, error) {
 	var p domain.ResumeProfile
 	if err := h.svc.Config.Get(userID, keyResumeProfile, &p); errors.Is(err, domain.ErrNotFound) {
-		writeJSON(w, http.StatusOK, map[string]any{"prompts": []profilereview.Prompt{}})
-		return
+		return nil, nil, nil
 	} else if err != nil {
+		return nil, nil, err
+	}
+	facts.EnsureRecordIDs(userID, &p)
+	responses := map[string]profilereview.Response{}
+	if err := h.svc.Config.Get(userID, keyProfileReviewResponses, &responses); err != nil && !errors.Is(err, domain.ErrNotFound) {
+		return nil, nil, err
+	}
+	return profilereview.Detect(&p, time.Now()), responses, nil
+}
+
+// GET /api/settings/resume/review
+// Lists optional, deterministic profile gaps: open prompts and ones the
+// candidate already resolved (so they can edit or withdraw). It never calls a
+// provider or changes the profile.
+func (h *SettingsHandlers) ResumeReview(w http.ResponseWriter, r *http.Request) {
+	prompts, responses, err := h.reviewState(auth.UserIDFromCtx(r.Context()))
+	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"message": err.Error()})
 		return
 	}
-	facts.EnsureRecordIDs(userID, &p)
-	prompts := profilereview.Detect(&p, time.Now())
-	if prompts == nil {
-		prompts = []profilereview.Prompt{}
+	open, resolved := []reviewItem{}, []reviewItem{}
+	for _, p := range prompts {
+		if resp, ok := responses[p.ID]; ok {
+			resolved = append(resolved, reviewItem{Prompt: p, Response: &resp})
+		} else {
+			open = append(open, reviewItem{Prompt: p})
+		}
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"prompts": prompts})
+	writeJSON(w, http.StatusOK, map[string]any{"prompts": open, "resolved": resolved})
+}
+
+// PUT /api/settings/resume/review/{prompt_id}
+// Records, or replaces, the candidate's response. A resolved prompt is not
+// asked again. The response never edits the profile or application permissions.
+func (h *SettingsHandlers) ResumeReviewRespond(w http.ResponseWriter, r *http.Request) {
+	userID := auth.UserIDFromCtx(r.Context())
+	var resp profilereview.Response
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10)).Decode(&resp); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"message": "invalid request body"})
+		return
+	}
+	resp.Text = strings.TrimSpace(resp.Text)
+	h.reviewMu.Lock()
+	defer h.reviewMu.Unlock()
+	prompts, responses, err := h.reviewState(userID)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"message": err.Error()})
+		return
+	}
+	id := chi.URLParam(r, "prompt_id")
+	for _, p := range prompts {
+		if p.ID != id {
+			continue
+		}
+		if err := resp.Validate(p); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"message": err.Error()})
+			return
+		}
+		resp.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
+		responses[id] = resp
+		if err := h.svc.Config.Set(userID, keyProfileReviewResponses, responses); err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"message": err.Error()})
+			return
+		}
+		writeJSON(w, http.StatusOK, resp)
+		return
+	}
+	notFound(w, "no such review prompt")
+}
+
+// DELETE /api/settings/resume/review/{prompt_id}
+// Withdraws a response; the prompt becomes open again.
+func (h *SettingsHandlers) ResumeReviewWithdraw(w http.ResponseWriter, r *http.Request) {
+	userID := auth.UserIDFromCtx(r.Context())
+	h.reviewMu.Lock()
+	defer h.reviewMu.Unlock()
+	responses := map[string]profilereview.Response{}
+	if err := h.svc.Config.Get(userID, keyProfileReviewResponses, &responses); err != nil && !errors.Is(err, domain.ErrNotFound) {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"message": err.Error()})
+		return
+	}
+	delete(responses, chi.URLParam(r, "prompt_id"))
+	if err := h.svc.Config.Set(userID, keyProfileReviewResponses, responses); err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"message": err.Error()})
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 // GET /api/settings/resume
