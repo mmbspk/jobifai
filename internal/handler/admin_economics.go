@@ -1,7 +1,9 @@
 package handler
 
 import (
+	"math"
 	"net/http"
+	"strconv"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -53,6 +55,10 @@ type resourceEconomics struct {
 	ServerWorkDurationMS     int64                `json:"server_work_duration_ms"`
 	ServerWorkUnpricedEvents int64                `json:"server_work_unpriced_events"`
 	ServerWorkCategories     []serverWorkCategory `json:"server_work_categories"`
+	// Present only when an admin supplies a measured infrastructure rate for a
+	// what-if estimate. It is never stored, billed or added to the totals.
+	ServerWorkScenarioUSDPerHour *float64 `json:"server_work_scenario_usd_per_hour,omitempty"`
+	ServerWorkScenarioCostMicro  *int64   `json:"server_work_scenario_cost_usd_micro,omitempty"`
 }
 
 type serverWorkCategory struct {
@@ -178,6 +184,11 @@ func (h *AdminHandlers) EconomicsOverview(w http.ResponseWriter, r *http.Request
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"message": "query failed"})
 		return
 	}
+	if rate, ok := serverScenarioRate(r); ok {
+		cost := int64(math.Round(float64(res.ServerWorkDurationMS) / 3_600_000 * rate * 1_000_000))
+		res.ServerWorkScenarioUSDPerHour = &rate
+		res.ServerWorkScenarioCostMicro = &cost
+	}
 	out.Resource = res
 	out.TotalCreditsBurned = out.CreditsBurned + res.CreditsBurned
 	out.TotalRawCostUSDMicro = out.RawCostUSDMicro + res.RawCostUSDMicro
@@ -189,6 +200,20 @@ func (h *AdminHandlers) EconomicsOverview(w http.ResponseWriter, r *http.Request
 	}
 
 	writeJSON(w, http.StatusOK, out)
+}
+
+// serverScenarioRate reads an optional admin-supplied USD-per-hour rate. Invalid,
+// negative or non-finite values are ignored, so no rate is ever assumed.
+func serverScenarioRate(r *http.Request) (float64, bool) {
+	raw := r.URL.Query().Get("server_usd_per_hour")
+	if raw == "" {
+		return 0, false
+	}
+	rate, err := strconv.ParseFloat(raw, 64)
+	if err != nil || rate < 0 || math.IsNaN(rate) || math.IsInf(rate, 0) {
+		return 0, false
+	}
+	return rate, true
 }
 
 func (h *AdminHandlers) economicsUnitMetrics(r *http.Request, since time.Time, allTime bool) (*unitEconomics, error) {
