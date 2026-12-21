@@ -472,6 +472,10 @@ func (h *BotHandlers) ApplyURL(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"message": err.Error()})
 		return
 	}
+	if res.PendingReview {
+		writeJSON(w, http.StatusOK, map[string]any{"status": "pending_review", "message": "Waiting for your approval", "job_id": res.JobID, "role": res.Role, "company": res.Company})
+		return
+	}
 	if res.ScoreWarning {
 		log.Info().Str("user_id", userID).Str("url", req.URL).Str("job_id", res.JobID).Int("score", res.Score).Msg("apply-url: score below threshold, not applying")
 		writeJSON(w, http.StatusOK, map[string]any{

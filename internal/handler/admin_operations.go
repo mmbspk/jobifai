@@ -16,12 +16,13 @@ import (
 func (h *AdminHandlers) OperationsJobsSummary(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	writeJSON(w, http.StatusOK, map[string]any{
-		"applied":        adminCountWhere(ctx, h.svc.DB, `SELECT COUNT(*) FROM jobs_applied`, nil),
-		"skipped":        adminCountWhere(ctx, h.svc.DB, `SELECT COUNT(*) FROM jobs_skipped WHERE `+sqlSkippedNormalOnly, nil),
-		"cannot_apply":   adminCountWhere(ctx, h.svc.DB, `SELECT COUNT(*) FROM jobs_skipped WHERE `+sqlCannotApplyFilter, nil),
-		"pending_review": adminCountWhere(ctx, h.svc.DB, `SELECT COUNT(*) FROM jobs_pending_review WHERE easy_apply = 1`, nil),
-		"top_matches":    adminCountWhere(ctx, h.svc.DB, `SELECT COUNT(*) FROM jobs_pending_review WHERE easy_apply = 0`, nil),
-		"approved_queue": adminCountWhere(ctx, h.svc.DB, `SELECT COUNT(*) FROM jobs_approved_queue`, nil),
+		"applied":          adminCountWhere(ctx, h.svc.DB, `SELECT COUNT(*) FROM jobs_applied`, nil),
+		"skipped":          adminCountWhere(ctx, h.svc.DB, `SELECT COUNT(*) FROM jobs_skipped WHERE `+sqlSkippedNormalOnly, nil),
+		"cannot_apply":     adminCountWhere(ctx, h.svc.DB, `SELECT COUNT(*) FROM jobs_skipped WHERE `+sqlCannotApplyFilter, nil),
+		"pending_review":   adminCountWhere(ctx, h.svc.DB, `SELECT COUNT(*) FROM jobs_pending_review WHERE easy_apply = 1`, nil),
+		"top_matches":      adminCountWhere(ctx, h.svc.DB, `SELECT COUNT(*) FROM jobs_pending_review WHERE easy_apply = 0`, nil),
+		"approved_queue":   adminCountWhere(ctx, h.svc.DB, `SELECT COUNT(*) FROM jobs_approved_queue WHERE needs_evaluation=0`, nil),
+		"evaluation_queue": adminCountWhere(ctx, h.svc.DB, `SELECT COUNT(*) FROM jobs_approved_queue WHERE needs_evaluation=1`, nil),
 	})
 }
 
@@ -262,7 +263,7 @@ func (h *AdminHandlers) Health(w http.ResponseWriter, r *http.Request) {
 		"api_credential_configured": hasKey, "proxy_enabled": gs.LLM.UseProxy, "proxy_key_configured": hasProxy,
 		"pricing_catalog_source": catSource, "pricing_catalog_last_refresh": catRefresh,
 		"pricing_catalog_last_error": catErr,
-		"stripe_configured": stripeConfigured, "stripe_webhook_configured": webhookConfigured,
+		"stripe_configured":          stripeConfigured, "stripe_webhook_configured": webhookConfigured,
 		"resource_metering": resourceMeteringHealth(h.svc.Resource),
 	}
 
@@ -274,9 +275,9 @@ func (h *AdminHandlers) Health(w http.ResponseWriter, r *http.Request) {
 // status=invalid) so callers always receive the same JSON structure.
 func resourceMeteringHealth(svc ResourceService) domain.ResourceMeteringReadiness {
 	unavailable := domain.ResourceMeteringReadiness{
-		Ready:    false,
-		Status:   domain.ResourceMeteringStatusInvalid,
-		Warnings: []string{"resource metering service unavailable"},
+		Ready:             false,
+		Status:            domain.ResourceMeteringStatusInvalid,
+		Warnings:          []string{"resource metering service unavailable"},
 		BrowserAutomation: domain.ResourceBrowserReadiness{},
 		DocumentRender:    domain.ResourceRenderReadiness{},
 	}
@@ -286,9 +287,9 @@ func resourceMeteringHealth(svc ResourceService) domain.ResourceMeteringReadines
 	rm, err := svc.Readiness()
 	if err != nil {
 		return domain.ResourceMeteringReadiness{
-			Ready:    false,
-			Status:   domain.ResourceMeteringStatusInvalid,
-			Warnings: []string{"failed to compute resource metering readiness"},
+			Ready:             false,
+			Status:            domain.ResourceMeteringStatusInvalid,
+			Warnings:          []string{"failed to compute resource metering readiness"},
 			BrowserAutomation: domain.ResourceBrowserReadiness{},
 			DocumentRender:    domain.ResourceRenderReadiness{},
 		}

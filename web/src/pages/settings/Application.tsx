@@ -91,16 +91,27 @@ export function ApplicationSettingsPage() {
           </SettingsField>
         </div>
         {inputForm && <ApplicationInputSettingsFields value={inputForm} disabled={save.isPending} onChange={setInputForm} />}
-        <Switch
-          label="Review before submission"
-          helper="Require your approval before Jobifai submits an application."
-          checked={form.require_review_before_submit ?? false}
-          disabled={isPending || save.isPending}
-          onCheckedChange={v => set('require_review_before_submit', v)}
-        />
-        <p className="text-xs text-[var(--color-text-dim)]">
-          Turning this off hides the approval queue. Existing queued applications stay saved and are not submitted automatically. Turn it on again to review them.
-        </p>
+        <fieldset className="space-y-3">
+          <legend className="font-medium">Review before submission</legend>
+          <Switch
+            label="Automation Bot"
+            helper="Hold matching jobs for your approval."
+            checked={form.require_review_before_submit ?? false}
+            disabled={isPending || save.isPending}
+            onCheckedChange={v => setForm(f => ({ ...f, require_review_before_submit: v,
+              require_ai_apply_review_before_submit: f.require_ai_apply_review_before_submit ?? f.require_review_before_submit ?? false }))}
+          />
+          <Switch
+            label="AI Apply"
+            helper="Hold individual applications for approval, even if you override the score."
+            checked={form.require_ai_apply_review_before_submit ?? form.require_review_before_submit ?? false}
+            disabled={isPending || save.isPending}
+            onCheckedChange={v => set('require_ai_apply_review_before_submit', v)}
+          />
+          <p className="text-xs text-[var(--color-text-dim)]">
+            When a switch is off, that workflow can submit automatically. Turning both off hides the queue and keeps existing reviews saved.
+          </p>
+        </fieldset>
         <SettingsField
           label="Suitability threshold"
           sub={`Skip roles scoring below ${threshold}/10`}

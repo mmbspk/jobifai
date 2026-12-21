@@ -1666,7 +1666,13 @@ func (m *Manager) ApplyFromURL(ctx context.Context, userID, jobURL, market strin
 	if platform == domain.PlatformLinkedIn {
 		var resolveErr error
 		linkedInResolved, resolveErr = waitLinkedInJob(ctx, jobPage, linkedInExpectedID(jobURL))
+		if errors.Is(resolveErr, errLinkedInClosed) {
+			ac.JobID = linkedInExpectedID(jobURL)
+			finishAttempt(m.db, ac, OutcomeSkipped, "classification", "listing_closed", resolveErr.Error())
+			return ApplyFromURLResult{JobID: ac.JobID}, resolveErr
+		}
 		if resolveErr != nil {
+			b.log.Warn().Interface("pane", linkedInResolved.PaneDiagnostics).Str("reason", linkedInResolved.Reason).Msg("linkedin: direct listing verification failed")
 			job := linkedInJob{ID: linkedInExpectedID(jobURL), URL: jobURL, Title: "Listing requires verification", Company: "LinkedIn"}
 			ac.JobID = job.ID
 			if ctx.Err() == nil {
@@ -1696,6 +1702,16 @@ func (m *Manager) ApplyFromURL(ctx context.Context, userID, jobURL, market strin
 		// Native SEEK ownership compares the declared listing ID with both
 		// URLs. Use that same ID throughout AI Apply and its persisted records.
 		jobID = seekJobIDFromURL(jobURL)
+	} else if gs.AIApplyReviewRequired() {
+		// Keep repeated requests for the same listing on the same review.
+		var existing string
+		err := m.db.QueryRowContext(ctx, "SELECT job_id FROM jobs_pending_review WHERE user_id=? AND platform=? AND link=? AND easy_apply=1 LIMIT 1", userID, platform, jobURL).Scan(&existing)
+		if err == nil {
+			jobID = existing
+		} else if !errors.Is(err, sql.ErrNoRows) {
+			finishAttempt(m.db, ac, OutcomeBlocked, "review", "review_lookup_failed", err.Error())
+			return ApplyFromURLResult{}, err
+		}
 	}
 
 	// DOM check: page itself shows a prior application (handles jobs applied outside this app).
@@ -1838,6 +1854,23 @@ func (m *Manager) ApplyFromURL(ctx context.Context, userID, jobURL, market strin
 		}
 	}
 
+	// Score overrides never override review. No submission or document generation
+	// may start if persistence fails or an existing review conflicts.
+	var latest domain.GeneralSettings
+	if err := m.cfgStore.Get(userID, config.KeyGeneralSettings, &latest); err != nil && !errors.Is(err, domain.ErrNotFound) {
+		finishAttempt(m.db, ac, OutcomeBlocked, "review", "review_settings_unavailable", err.Error())
+		return ApplyFromURLResult{JobID: jobID}, fmt.Errorf("cannot verify AI Apply approval settings: %w", err)
+	}
+	if gs.AIApplyReviewRequired() || config.ApplyUnsetUserApplicationFields(latest).AIApplyReviewRequired() {
+		result := ApplyFromURLResult{Company: company, Role: role, JobID: jobID, Score: score}
+		if err := m.holdAIApply(ctx, userID, platform, job, score, scoreReason, halalJSON); err != nil {
+			finishAttempt(m.db, ac, OutcomeBlocked, "review", "review_save_failed", err.Error())
+			return result, err
+		}
+		result.PendingReview = true
+		finishAttempt(m.db, ac, OutcomeBlocked, "review", "awaiting_approval", "")
+		return result, nil
+	}
 	b.log.Info().Msg("AI Apply: preparing application")
 	// STEP 4: Apply — use request ctx (includes 4m handler timeout) so a hung
 	// browser/form cannot block "Submitting application…" indefinitely.
@@ -2137,4 +2170,21 @@ func extractJobMeta(page *rod.Page, platform domain.Platform) (company, role str
 		return m.Company, m.Title
 	}
 	return "", ""
+}
+
+// holdAIApply never replaces an existing prepared pack or another user's job.
+func (m *Manager) holdAIApply(ctx context.Context, user string, platform domain.Platform, job linkedInJob, score int, reason string, verdict []byte) error {
+	pack := documents.WriteApplicationPackJSON(documents.ApplicationDocumentPack{HoldReason: requireReviewHoldReason(true)})
+	_, err := m.db.ExecContext(ctx, `INSERT INTO jobs_pending_review
+ (job_id,user_id,company,role,location,platform,link,document_refs_json,suitability_score,suitability_reasoning,easy_apply,halal_verdict,created_at)
+ VALUES(?,?,?,?,?,?,?,?,?,?,1,?,?) ON CONFLICT(job_id) DO NOTHING`,
+		job.ID, user, job.Company, job.Title, job.Location, platform, job.URL, pack, score, reason, verdict, time.Now().UTC().Format(time.RFC3339))
+	if err != nil {
+		return fmt.Errorf("save AI Apply review: %w", err)
+	}
+	var exists int
+	if err = m.db.QueryRowContext(ctx, `SELECT 1 FROM jobs_pending_review WHERE job_id=? AND user_id=? AND platform=? AND link=? AND easy_apply=1`, job.ID, user, platform, job.URL).Scan(&exists); err != nil {
+		return fmt.Errorf("cannot verify pending review for this listing: %w", err)
+	}
+	return nil
 }

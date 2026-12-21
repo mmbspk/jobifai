@@ -10,6 +10,8 @@ import (
 // asked for anything; the hold is reported in job and attempt status only.
 var errAnswerFormatHold = errors.New("application held: a saved answer did not fit this employer's form; no new information is needed")
 
+var errAnswerLimit = errors.New("application held: form capture or answer processing hit a safety limit. No answer confirmation is needed")
+
 // candidatePending reports results that only the candidate can resolve:
 // missing information, a needed permission or clarification, or a proposal
 // that could not be verified against current evidence.
@@ -63,11 +65,16 @@ func writtenResponseField(f SnapField) bool {
 // precedence because they are actionable; a hold alone is technical.
 func pausedStepError(prefix string, stepIdx int, interp StepInterpretation) error {
 	hold := false
+	limited := interp.PauseReason == PendingLimitExceeded
 	for _, r := range interp.Fields {
 		if candidatePending(r) {
 			return &candidatePauseError{err: fmt.Errorf("%w: %sstep %d (%s)", errAdaptiveQuestionReview, prefix, stepIdx, r.Reason)}
 		}
+		limited = limited || (r.Pending && r.Reason == PendingLimitExceeded)
 		hold = hold || technicalHoldPending(r)
+	}
+	if limited {
+		return fmt.Errorf("%w: %sstep %d (%s)", errAnswerLimit, prefix, stepIdx, PendingLimitExceeded)
 	}
 	if hold {
 		return fmt.Errorf("%w: %sstep %d (%s)", errAnswerFormatHold, prefix, stepIdx, interp.PauseReason)

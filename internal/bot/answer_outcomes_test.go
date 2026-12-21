@@ -295,3 +295,17 @@ func mustRequestBody(prompt string) []byte {
 	raw, _ := json.Marshal(map[string]any{"messages": []map[string]string{{"role": "user", "content": prompt}}})
 	return raw
 }
+
+func TestLimitExceededIsNotACandidateRequest(t *testing.T) {
+	for _, fields := range [][]FieldResolution{nil, {{Pending: true, Reason: PendingLimitExceeded}}} {
+		interp := StepInterpretation{Paused: true, PauseReason: PendingLimitExceeded, Fields: fields}
+		err := pausedStepError("", 3, interp)
+		require.ErrorIs(t, err, errAnswerLimit)
+		require.False(t, isCandidateDeferral(err))
+		require.Equal(t, OutcomeBlocked, classifyApplyOutcome(err))
+		code, _ := listingFailureMessage(err)
+		require.Equal(t, "answer_limit", code)
+		interp.Fields = append(interp.Fields, FieldResolution{Pending: true, Reason: PendingNeedsPermission})
+		require.True(t, isCandidatePause(pausedStepError("", 3, interp)))
+	}
+}

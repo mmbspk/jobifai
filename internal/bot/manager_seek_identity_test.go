@@ -94,3 +94,22 @@ func TestApplyFromURL_SeekExternalStopsBeforeScoring(t *testing.T) {
 	require.NoError(t, manager.db.QueryRow("SELECT stage FROM apply_attempts WHERE user_id=? ORDER BY started_at DESC LIMIT 1", pageTestUser).Scan(&stage))
 	require.Equal(t, "classification", stage)
 }
+
+func TestAIApplyReviewBlocksEvenForcedNativeFlow(t *testing.T) {
+	m := seekURLApplyFixture(t, false)
+	yes := true
+	require.NoError(t, config.NewStore(m.db).Set(pageTestUser, "general_settings", domain.GeneralSettings{RequireAIApplyReview: &yes, JobSuitabilityScore: 10}))
+	const url = "https://au.seek.com/job/82345680"
+	res, err := m.ApplyFromURL(t.Context(), pageTestUser, url, "", true)
+	require.NoError(t, err)
+	require.True(t, res.PendingReview)
+	var pending, submitted int
+	require.NoError(t, m.db.QueryRow("SELECT count(*) FROM jobs_pending_review WHERE user_id=? AND link=? AND easy_apply=1", pageTestUser, url).Scan(&pending))
+	require.Equal(t, 1, pending)
+	require.NoError(t, m.db.QueryRow("SELECT count(*) FROM jobs_applied").Scan(&submitted))
+	require.Zero(t, submitted)
+	probe := navigateAndWait(t, m.seekBrowsers[pageTestUser], url)
+	v, err := probe.Eval("()=>Number(localStorage.getItem('submits'))")
+	require.NoError(t, err)
+	require.Zero(t, v.Value.Int())
+}

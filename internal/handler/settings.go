@@ -263,8 +263,8 @@ func (h *SettingsHandlers) isAdmin(r *http.Request) bool {
 
 func userFacingGeneral(s domain.GeneralSettings) domain.GeneralSettings {
 	out := domain.GeneralSettings{
-		DefaultResumeMarket:   s.DefaultResumeMarket,
-		RequireReview:         s.RequireReview,
+		DefaultResumeMarket: s.DefaultResumeMarket,
+		RequireReview:       s.RequireReview, RequireAIApplyReview: s.RequireAIApplyReview,
 		JobSuitabilityScore:   s.JobSuitabilityScore,
 		MaxJobsPerKeyword:     s.MaxJobsPerKeyword,
 		HalalJobFilter:        s.HalalJobFilter,
@@ -284,6 +284,9 @@ func mergeUserGeneralUpdate(stored, incoming domain.GeneralSettings) domain.Gene
 	out := stored
 	out.DefaultResumeMarket = incoming.DefaultResumeMarket
 	out.RequireReview = incoming.RequireReview
+	if incoming.RequireAIApplyReview != nil {
+		out.RequireAIApplyReview = incoming.RequireAIApplyReview
+	}
 	out.JobSuitabilityScore = incoming.JobSuitabilityScore
 	out.MaxJobsPerKeyword = incoming.MaxJobsPerKeyword
 	out.HalalJobFilter = incoming.HalalJobFilter
@@ -353,6 +356,9 @@ func (h *SettingsHandlers) GeneralSet(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if incoming.RequireAIApplyReview == nil {
+		incoming.RequireAIApplyReview = stored.RequireAIApplyReview
+	}
 	toSave := incoming
 	if !h.isAdmin(r) {
 		toSave = mergeUserGeneralUpdate(stored, incoming)

@@ -226,8 +226,11 @@ export function GeneralSettingsPage() {
         <Field label="Max Jobs Per Keyword" sub="How many jobs to collect per search keyword before processing (default 25)">
           <NumInput value={form.max_jobs_per_keyword ?? 25} onChange={v => set('max_jobs_per_keyword', v)} min={1} max={200} />
         </Field>
-        <Field label="Require Review Before Submit" sub="Pause for manual approval before each application">
-          <Toggle checked={form.require_review_before_submit ?? false} onChange={v => set('require_review_before_submit', v)} />
+        <Field label="Automation Bot review before submission" sub="Pause for manual approval before each application">
+          <Toggle checked={form.require_review_before_submit ?? false} onChange={v => setForm(f => ({ ...f, require_review_before_submit: v, require_ai_apply_review_before_submit: f.require_ai_apply_review_before_submit ?? f.require_review_before_submit ?? false }))} />
+        </Field>
+        <Field label="AI Apply review before submission" sub="Pause for manual approval before individual submissions">
+          <Toggle checked={form.require_ai_apply_review_before_submit ?? form.require_review_before_submit ?? false} onChange={v => set('require_ai_apply_review_before_submit', v)} />
         </Field>
         <Field label="Halal Job Filter" sub="Automatically skip jobs that are impermissible or doubtful under Islamic employment ethics">
           <Toggle checked={form.halal_job_filter ?? false} onChange={v => set('halal_job_filter', v)} />

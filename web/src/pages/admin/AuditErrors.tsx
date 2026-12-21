@@ -65,7 +65,7 @@ export function AdminAuditErrorsPage() {
           <StatCard label="Cannot apply" value={js ? String(js.cannot_apply) : '…'} />
           {review.enabled && <StatCard label="Pending review" value={js ? String(js.pending_review) : '…'} />}
         </div>
-        {js && <p className="text-xs text-[var(--color-text-muted)]">{js.top_matches ?? 0} top matches{review.enabled && <> · {js.approved_queue ?? 0} approved and queued</>}</p>}
+        {js && <p className="text-xs text-[var(--color-text-muted)]">{js.top_matches ?? 0} top matches · {js.evaluation_queue ?? 0} awaiting re-evaluation{review.enabled && <> · {js.approved_queue ?? 0} approved and queued</>}</p>}
       </section>
 
       <section className="space-y-4">

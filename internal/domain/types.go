@@ -492,7 +492,16 @@ type HumanBehaviorConfig struct {
 	BusinessHoursEnd      int     `json:"business_hours_end,omitempty"`
 }
 
+// AIApplyReviewRequired inherits the legacy review switch until explicitly set.
+func (s GeneralSettings) AIApplyReviewRequired() bool {
+	if s.RequireAIApplyReview != nil {
+		return *s.RequireAIApplyReview
+	}
+	return s.RequireReview
+}
+
 type GeneralSettings struct {
+	RequireAIApplyReview  *bool               `json:"require_ai_apply_review_before_submit,omitempty"`
 	LLM                   LLMConfig           `json:"llm,omitempty"`
 	Browser               BrowserConfig       `json:"browser,omitempty"`
 	HumanBehavior         HumanBehaviorConfig `json:"human_behavior,omitempty"`

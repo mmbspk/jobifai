@@ -44,7 +44,18 @@ func newManagerLazy(b *Bot, ctx context.Context, req SubmitRequest) *lazyDocGen 
 func (m *Manager) openReviewJobPage(ctx context.Context, b *Bot, gs domain.GeneralSettings, userID string, req SubmitRequest) (*rod.Page, bool, error) {
 	var jobPage *rod.Page
 	ownsBr := false
-	if req.Platform == "seek" && gs.Browser.RemoteDebugPort == 0 {
+	if req.Platform == "linkedin" && gs.Browser.RemoteDebugPort == 0 {
+		// Use the authenticated worker. A fresh browser may redirect to sign-in
+		// or expose about:blank to the identity reader during navigation.
+		br, err := m.getLinkedInBrowser(userID, gs, ctx)
+		if err != nil {
+			return nil, false, err
+		}
+		jobPage, err = br.Context(ctx).Page(proto.TargetCreateTarget{URL: req.Link})
+		if err != nil {
+			return nil, false, err
+		}
+	} else if req.Platform == "seek" && gs.Browser.RemoteDebugPort == 0 {
 		seekBr, brErr := m.getSeekBrowser(userID, gs)
 		if brErr != nil {
 			return nil, false, brErr
@@ -72,7 +83,16 @@ func (m *Manager) openReviewJobPage(ctx context.Context, b *Bot, gs domain.Gener
 		}
 		jobPage = newPage
 	}
-	if req.Platform == "seek" {
+	if req.Platform == "linkedin" {
+		if err := jobPage.Context(ctx).Timeout(30 * time.Second).WaitLoad(); err != nil {
+			_ = jobPage.Context(context.WithoutCancel(ctx)).Timeout(3 * time.Second).Close()
+			if ownsBr {
+				_ = jobPage.Browser().Close()
+			}
+			return nil, false, fmt.Errorf("load LinkedIn review listing: %w", err)
+		}
+		_ = jobPage.Context(ctx).Timeout(5 * time.Second).WaitStable(500 * time.Millisecond)
+	} else if req.Platform == "seek" {
 		_ = jobPage.Timeout(30 * time.Second).WaitLoad()
 		_ = jobPage.Timeout(5 * time.Second).WaitStable(500 * time.Millisecond)
 	}
