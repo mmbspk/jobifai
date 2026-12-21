@@ -206,6 +206,8 @@ func (h *BotHandlers) runApplyTask(ctx context.Context, userID string, t ApplyTa
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 			message = "AI Apply timed out. Check the job site's application status before retrying."
 		}
+	case res.DryRun:
+		response["status"], response["message"] = "dry_run", "Final review reached. No application submitted."
 	case res.PendingReview:
 		response["status"], response["message"] = "pending_review", "Waiting for your approval"
 	case res.ScoreWarning:
@@ -233,7 +235,7 @@ func (h *BotHandlers) runApplyTask(ctx context.Context, userID string, t ApplyTa
 	if saveErr != nil || count != 1 {
 		return
 	}
-	if state == "succeeded" && !heldForInput && !errors.Is(err, bot.ErrNotEasyApply) {
+	if !h.dryRun() && !res.DryRun && state == "succeeded" && !heldForInput && !errors.Is(err, bot.ErrNotEasyApply) {
 		// Eligibility rejection has no replacement record; keep manual listings.
 		// Opening the retry form or a failed/interrupted run also preserves them.
 		if _, cleanupErr := tx.Exec("DELETE FROM jobs_skipped WHERE user_id=? AND link=? AND "+sqlCannotApplyFilter, userID, t.URL); cleanupErr != nil {

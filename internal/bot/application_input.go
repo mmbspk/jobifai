@@ -228,7 +228,7 @@ func (b *Bot) awaitCandidateInput(ctx context.Context, page *rod.Page, lazy *laz
 	job := b.inputJobRef(lazy)
 	// A question answered once in this attempt that blocks again is saved for
 	// an explicit retry rather than asked again.
-	live := !repeat && lazy.inputWaits < maxInputWaitsPerAttempt && page != nil && !lazy.reviewPrepareOnly
+	live := !repeat && lazy.inputWaits < maxInputWaitsPerAttempt && page != nil && (!lazy.reviewPrepareOnly || b.cfg.DryRun && lazy.dryRunScan)
 	before := b.currentProfile()
 	if live && b.cfg.BrowserMeter != nil {
 		b.cfg.BrowserMeter.Deactivate()

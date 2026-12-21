@@ -68,6 +68,9 @@ func (b *Bot) applyAttempt(ctx context.Context, page *rod.Page, lazy *lazyDocGen
 }
 
 func (b *Bot) runApplyAttempt(ctx context.Context, page *rod.Page, lazy *lazyDocGen, ac *AttemptContext) error {
+	if b.cfg.DryRun && ac == nil {
+		return errDryRun
+	}
 	ctx = recovery.WithBudget(ctx, 60, 80)
 	if b.cfg.Platform == domain.PlatformLinkedIn && page != nil {
 		if err := clearLinkedInApplyScope(ctx, page); err != nil {
@@ -98,6 +101,9 @@ func (b *Bot) runApplyAttempt(ctx context.Context, page *rod.Page, lazy *lazyDoc
 		})
 		if lazy != nil {
 			lazy.ctx = ctx
+		}
+		if b.cfg.DryRun {
+			return b.scanDryRun(ctx, page, lazy)
 		}
 		if ac.Engine == domain.ApplyEngineAdaptive {
 			if platform == domain.PlatformLinkedIn && b.cfg.EnableExternalATS && lazy != nil && page != nil {

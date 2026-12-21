@@ -109,6 +109,11 @@ export function Dashboard() {
         actions={<Button variant="secondary" size="sm" onClick={() => navigate('/settings/application')}>Application settings</Button>}
       />
 
+      {status?.dry_run && <div role="status" className="workspace-panel p-4">
+        <strong>Dry run · Submissions disabled</strong>
+        <p>AI Apply and Automation Bot stop at review. Job sites may save drafts and uploads. Answers and credit usage are real. Approved jobs stay queued.</p>
+      </div>}
+
       <SetupGuide
         steps={setup.steps}
         ready={setup.ready}
@@ -145,7 +150,7 @@ export function Dashboard() {
             pausePending={pause.isPending}
             resumePending={resume.isPending}
           >
-            <AIApplyPanel key={user?.id} />
+            <AIApplyPanel key={user?.id} dryRun={status?.dry_run} />
           </BotStatusCard>
 
           <DashboardOverview stats={stats} pending={pending} reviewEnabled={review.enabled} />
