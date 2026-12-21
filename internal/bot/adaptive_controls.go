@@ -182,6 +182,9 @@ func currentAdaptiveControl(ctx context.Context, page *rod.Page, field SnapField
 	if len(matches) != 1 {
 		return formField{}, recovery.Fail(recovery.Stale, fmt.Errorf("current control for %s is absent or ambiguous", field.Ref))
 	}
+	if field.BrowserField != nil && field.BrowserField.ApplicationHeading != matches[0].ApplicationHeading {
+		return formField{}, errAdaptiveQuestionReview
+	}
 	return matches[0], nil
 }
 
@@ -526,9 +529,6 @@ func checkPermissionControl(ctx context.Context, page *rod.Page, field SnapField
 	current, err := currentAdaptiveControl(ctx, page, field)
 	if err != nil {
 		return err
-	}
-	if field.BrowserField != nil && field.BrowserField.ApplicationHeading != current.ApplicationHeading {
-		return errAdaptiveQuestionReview
 	}
 	if current.ValidationErr != "" || current.HelpText != field.HelpText {
 		return errAdaptiveQuestionReview
