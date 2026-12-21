@@ -527,6 +527,9 @@ func checkPermissionControl(ctx context.Context, page *rod.Page, field SnapField
 	if err != nil {
 		return err
 	}
+	if field.BrowserField != nil && field.BrowserField.ApplicationHeading != current.ApplicationHeading {
+		return errAdaptiveQuestionReview
+	}
 	if current.ValidationErr != "" || current.HelpText != field.HelpText {
 		return errAdaptiveQuestionReview
 	}

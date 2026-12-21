@@ -307,6 +307,33 @@ func permissionMethod(f SnapField) string {
 	return domain.PermissionMethod(f.Label, &domain.ApplicationAnswerField{Version: 1, Type: string(f.Type), Options: f.Options, Group: f.Group, HelpText: f.HelpText, Truncated: f.Truncated})
 }
 
+// permissionContext drops a verified page title only for an otherwise
+// exact permission. Never infer heading provenance from stored text.
+func permissionContext(snap StepSnapshot, f SnapField) SnapField {
+	if f.BrowserField == nil || f.Group == "" || f.BrowserField.ApplicationHeading != snap.Platform || normalizeLabel(f.BrowserField.Group) != f.Group {
+		return f
+	}
+	switch domain.Platform(snap.Platform) {
+	case domain.PlatformLinkedIn:
+		employer := normalizeLabel(snap.EmployerKey)
+		if employer == "" || !strings.EqualFold(f.Group, "Apply to "+employer) {
+			return f
+		}
+	case domain.PlatformSeek:
+		if f.Group != "Your details" {
+			return f
+		}
+	default:
+		return f
+	}
+	candidate := f
+	candidate.Group = ""
+	if permissionMethod(candidate) == "" {
+		return f
+	}
+	return candidate
+}
+
 // New instructions never enter the model path, even as fallback evidence.
 func standingPermission(p *domain.ResumeProfile, snap StepSnapshot, f SnapField) (FieldResolution, bool) {
 	if p == nil {
@@ -322,7 +349,7 @@ func standingPermission(p *domain.ResumeProfile, snap StepSnapshot, f SnapField)
 	if !active {
 		return FieldResolution{}, false
 	}
-	method := permissionMethod(f)
+	method := permissionMethod(permissionContext(snap, f))
 	if method == "" && !manualDeclaration(f) {
 		return FieldResolution{}, false
 	}
