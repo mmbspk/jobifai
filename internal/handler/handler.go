@@ -225,6 +225,12 @@ type ApplicationAnswersService interface {
 	CaptureImport(context.Context, string, *domain.ResumeProfile, []domain.CVAnswerPrefill, string) (string, error)
 }
 
+// ConfirmedAnswersReader is implemented by the answers service; handlers use it
+// only to show already-confirmed statements as context.
+type ConfirmedAnswersReader interface {
+	LoadConfirmedAnswers(context.Context, string) ([]domain.ConfirmedApplicationAnswer, error)
+}
+
 // ApplicationInputService asks the candidate for required answers while an
 // application waits, and resumes or releases it.
 type ApplicationInputService interface {

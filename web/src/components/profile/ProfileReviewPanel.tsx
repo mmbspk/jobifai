@@ -28,6 +28,19 @@ function PromptCard({ item, onSave, onWithdraw, busy }: {
     <li className="rounded-[var(--radius-md)] border border-[var(--color-border)] p-3 text-sm">
       <p className="text-[var(--color-text)]">{item.question}</p>
       <p className="mt-1 text-xs text-[var(--color-text-dim)]">{item.source} · Used for: {item.intended_use}</p>
+      {!resolved && (item.confirmed_statements?.length ?? 0) > 0 && (
+        <div className="mt-2 text-xs text-[var(--color-text-dim)]">
+          <p>You already confirmed this about the same employer. Reuse it only if it applies:</p>
+          <ul className="mt-1 list-disc pl-4">
+            {item.confirmed_statements!.map(s => (
+              <li key={s}>
+                <q>{s}</q>{' '}
+                <button type="button" className="min-h-11 underline" onClick={() => setText(s)}>Use as my answer</button>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
       {resolved ? (
         <div className="mt-2 flex flex-wrap items-center gap-3 text-xs">
           <span>
