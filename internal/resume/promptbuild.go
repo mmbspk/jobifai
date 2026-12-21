@@ -14,7 +14,7 @@ import (
 
 // BuildJobScoringPrompt renders the production job-scoring user prompt.
 func BuildJobScoringPrompt(profile *domain.ResumeProfile, jobDesc string) (string, error) {
-	trimmed := ForScoring(profile)
+	trimmed := ForScoringJob(profile, jobDesc)
 	profileJSON, err := json.Marshal(trimmed)
 	if err != nil {
 		return "", fmt.Errorf("scoring prompt: marshal: %w", err)

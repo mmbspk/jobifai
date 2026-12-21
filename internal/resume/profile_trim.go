@@ -20,29 +20,10 @@ func capExperience(exp []domain.ExperienceDetail, maxRoles, maxBullets int) []do
 	return out
 }
 
-// ForScoring returns a trimmed profile suitable for job suitability scoring.
-// Keeps: summary, skills, recent 3 roles (3 bullets each), education level only.
-// Drops: certifications, presentations, grants, interests, publications, projects.
+// ForScoring is ForScoringJob without a job description: recent roles with
+// their usual bullets, older roles as headers, plus credentials and languages.
 func ForScoring(p *domain.ResumeProfile) domain.ResumeProfile {
-	if p == nil {
-		return domain.ResumeProfile{}
-	}
-	edu := make([]domain.EducationDetail, len(p.EducationDetails))
-	for i, e := range p.EducationDetails {
-		edu[i] = domain.EducationDetail{
-			EducationLevel: e.EducationLevel,
-			FieldOfStudy:   e.FieldOfStudy,
-		}
-	}
-	out := domain.ResumeProfile{
-		Summary:            p.Summary,
-		Skills:             p.Skills,
-		ExperienceDetails:  capExperience(p.ExperienceDetails, 3, 3),
-		EducationDetails:   edu,
-		PromptInstructions: p.PromptInstructions,
-	}
-	clearRecordIDs(&out)
-	return out
+	return ForScoringJob(p, "")
 }
 
 // ForCoverLetter returns a trimmed profile for cover letter generation.
