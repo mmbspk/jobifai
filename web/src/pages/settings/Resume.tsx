@@ -7,6 +7,7 @@ import { Button } from '../../components/Button'
 import { PageHeader } from '../../components/shell/PageHeader'
 import { SettingsCollapsibleSection as Section } from '../../components/settings/settings-ui'
 import { TagInput } from '../../components/TagInput'
+import { ProfileReviewPanel } from '../../components/profile/ProfileReviewPanel'
 import { OpenProfileLink } from '../../components/profile/OpenProfileLink'
 import * as Tabs from '@radix-ui/react-tabs'
 import { useSearchParams } from 'react-router-dom'
@@ -387,6 +388,7 @@ export function Resume() {
           <Tabs.Trigger value="answers" className="min-h-11 border-b-2 border-transparent pb-3 text-sm text-[var(--color-text-dim)] outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-accent)] data-[state=active]:border-[var(--color-accent)] data-[state=active]:text-[var(--color-text)]">Application answers</Tabs.Trigger>
         </Tabs.List>
         <Tabs.Content value="cv" forceMount hidden={profileView !== 'cv'} className="space-y-6 outline-none">
+      <ProfileReviewPanel />
       {/* Import / Export */}
       <div className="rounded-[var(--radius-lg)] border border-[var(--color-border)] bg-[var(--color-surface)] p-4 space-y-3 shadow-[var(--shadow-sm)]">
         <div className="flex items-center justify-between">

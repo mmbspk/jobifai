@@ -11,12 +11,14 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/user/jobifai/internal/auth"
 	"github.com/user/jobifai/internal/config"
 	"github.com/user/jobifai/internal/documents"
 	"github.com/user/jobifai/internal/domain"
 	"github.com/user/jobifai/internal/facts"
+	"github.com/user/jobifai/internal/profilereview"
 	"gopkg.in/yaml.v3"
 )
 
@@ -33,6 +35,27 @@ type SettingsHandlers struct{ svc *Services }
 func NewSettingsHandlers(svc *Services) *SettingsHandlers { return &SettingsHandlers{svc: svc} }
 
 // ── Resume profile ─────────────────────────────────────────────────────────
+
+// GET /api/settings/resume/review
+// Lists optional, deterministic profile gaps. It never calls a provider or
+// changes the profile.
+func (h *SettingsHandlers) ResumeReview(w http.ResponseWriter, r *http.Request) {
+	userID := auth.UserIDFromCtx(r.Context())
+	var p domain.ResumeProfile
+	if err := h.svc.Config.Get(userID, keyResumeProfile, &p); errors.Is(err, domain.ErrNotFound) {
+		writeJSON(w, http.StatusOK, map[string]any{"prompts": []profilereview.Prompt{}})
+		return
+	} else if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"message": err.Error()})
+		return
+	}
+	facts.EnsureRecordIDs(userID, &p)
+	prompts := profilereview.Detect(&p, time.Now())
+	if prompts == nil {
+		prompts = []profilereview.Prompt{}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"prompts": prompts})
+}
 
 // GET /api/settings/resume
 func (h *SettingsHandlers) ResumeGet(w http.ResponseWriter, r *http.Request) {
