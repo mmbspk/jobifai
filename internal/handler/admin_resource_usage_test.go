@@ -414,4 +414,22 @@ func TestEconomicsOverview_UnitEconomicsAndUnpricedServerWork(t *testing.T) {
 	assert.Zero(t, resp.UnitEconomics.UnpricedDocuments)
 	assert.EqualValues(t, 500, resp.UnitEconomics.DocumentRenderRawCostUSDMicro)
 	assert.InDelta(t, 0.0005, resp.UnitEconomics.RawCostPerDocumentUSD, 1e-12)
+
+	// 125 ms at 36 USD/hour = 1250 micro-USD, reported separately from priced totals.
+	w = authGet(t, router, "/api/admin/economics/overview?period=30d&server_usd_per_hour=36", tok)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	var scenario struct {
+		Resource struct {
+			ScenarioCost *int64 `json:"server_work_scenario_cost_usd_micro"`
+		} `json:"resource"`
+		TotalRawCostUSDMicro int64 `json:"total_raw_cost_usd_micro"`
+	}
+	require.NoError(t, json.NewDecoder(w.Body).Decode(&scenario))
+	require.NotNil(t, scenario.Resource.ScenarioCost)
+	assert.EqualValues(t, 1250, *scenario.Resource.ScenarioCost)
+	assert.EqualValues(t, 1500, scenario.TotalRawCostUSDMicro, "scenario never changes priced totals")
+
+	w = authGet(t, router, "/api/admin/economics/overview?period=30d&server_usd_per_hour=-5", tok)
+	require.Equal(t, http.StatusOK, w.Code)
+	assert.NotContains(t, w.Body.String(), "server_work_scenario")
 }
