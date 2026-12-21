@@ -120,6 +120,8 @@ export interface JobStats {
 }
 
 export interface BotStatus {
+  stopping?: boolean
+  dry_run?: boolean
   state: BotState
   automation_run_id: string // always present; "" when idle
   platform?: Platform

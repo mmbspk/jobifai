@@ -77,6 +77,7 @@ type lazyDocGen struct {
 	materialized            bool
 	capsFingerprint         string
 	reviewPrepareOnly       bool
+	dryRunScan              bool
 	prepareScanComplete     bool
 	packRestored            bool
 	packMetaApplied         bool
@@ -187,6 +188,7 @@ type JobHalalChecker interface {
 
 // Config bundles everything the bot needs to run.
 type Config struct {
+	DryRun            bool
 	applications      *applicationReservations
 	JobPageReader     *jobpage.Reader
 	JobPageStore      *jobpage.SQLStore
@@ -330,6 +332,9 @@ func (b *Bot) SearchQuery() (string, string) {
 }
 
 func New(cfg Config) *Bot {
+	if cfg.DryRun {
+		cfg.EnableExternalATS = false
+	}
 	var botLog zerolog.Logger
 	if cfg.Logger != nil {
 		botLog = *cfg.Logger
@@ -712,6 +717,7 @@ var ErrAlreadyApplied = errors.New("already_applied")
 
 // ApplyFromURLResult is returned by Manager.ApplyFromURL.
 type ApplyFromURLResult struct {
+	DryRun        bool
 	PendingReview bool
 	Company       string
 	Role          string
@@ -1512,7 +1518,11 @@ func (b *Bot) processLinkedInJob(ctx context.Context, br *rod.Browser, job linke
 		return false
 	}
 
-	if b.cfg.RequireReview {
+	if b.cfg.DryRun && !easyApply {
+		b.log.Info().Msg("Dry run skipped external application")
+		return false
+	}
+	if b.cfg.RequireReview && !b.cfg.DryRun {
 		packJSON := documents.WriteApplicationPackJSON(documents.ApplicationDocumentPack{
 			HoldReason: requireReviewHoldReason(easyApply),
 		})
@@ -1865,7 +1875,13 @@ func (b *Bot) submitEasyApplyOnPage(ctx context.Context, br *rod.Browser, jobPag
 	}
 	jobPage = jobPage.Context(ctx)
 
-	if err := b.applyAttempt(ctx, jobPage, lazy, ac); err != nil {
+	applyErr := b.applyAttempt(ctx, jobPage, lazy, ac)
+	if b.cfg.DryRun {
+		// finishDryRun records errors and enforces run-wide holds. Neither outcome counts as an application.
+		_ = b.finishDryRun(ctx, ac, lazy, applyErr)
+		return false
+	}
+	if err := applyErr; err != nil {
 		if dir := saveAdaptiveDiagnostic(jobPage, "linkedin"); dir != "" {
 			b.log.Warn().Str("diagnostic_directory", dir).Str("job_id", job.ID).Msg("linkedin: private application diagnostic saved")
 		}
@@ -1946,6 +1962,9 @@ func (b *Bot) submitEasyApplyOnPage(ctx context.Context, br *rod.Browser, jobPag
 // ── Easy Apply modal navigation ────────────────────────────────────────────
 
 func (b *Bot) easyApply(ctx context.Context, page *rod.Page, lazy *lazyDocGen) (retErr error) {
+	if b.cfg.DryRun && (lazy == nil || !lazy.reviewPrepareOnly) {
+		return errDryRun
+	}
 	if lazy == nil {
 		return fmt.Errorf("%w: missing declared job", errLinkedInIdentity)
 	}
@@ -2695,6 +2714,9 @@ type approvedJob struct {
 }
 
 func (b *Bot) processApprovedQueue(ctx context.Context, br *rod.Browser, remaining int) int {
+	if b.cfg.DryRun {
+		return 0
+	}
 	if b.cfg.DB == nil {
 		return 0
 	}
@@ -2979,6 +3001,9 @@ func (b *Bot) countAppliedToday() int {
 }
 
 func (b *Bot) recordApplied(job linkedInJob, resumePath, coverPath, resumeVer, coverVer, refsJSON string, score int, halalVerdict []byte) {
+	if b.cfg.DryRun {
+		return
+	}
 	if b.cfg.DB == nil {
 		return
 	}
@@ -2999,6 +3024,9 @@ func (b *Bot) recordApplied(job linkedInJob, resumePath, coverPath, resumeVer, c
 }
 
 func (b *Bot) recordSkipped(job linkedInJob, reason string, score int, reasoning string, halalVerdict []byte) {
+	if b.cfg.DryRun {
+		return
+	}
 	if b.cfg.DB == nil {
 		return
 	}
@@ -3017,6 +3045,9 @@ func (b *Bot) recordSkipped(job linkedInJob, reason string, score int, reasoning
 }
 
 func (b *Bot) savePendingReview(ctx context.Context, p *domain.PendingReview) {
+	if b.cfg.DryRun {
+		return
+	}
 	if b.cfg.DB == nil {
 		return
 	}

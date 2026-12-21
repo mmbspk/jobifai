@@ -54,6 +54,7 @@ type botEntry struct {
 // Manager is the long-lived bot controller exposed to HTTP handlers.
 // It supports concurrent bots, one per user, and satisfies handler.BotController.
 type Manager struct {
+	dryRun             bool
 	pageReader         *jobpage.Reader
 	pageStore          *jobpage.SQLStore
 	mu                 sync.Mutex
@@ -464,6 +465,8 @@ func (m *Manager) Status(userID string) domain.BotStatus {
 	}
 	s := e.status
 	if e.bot != nil {
+		// Stop cancels immediately, but the run retains its slot until cleanup.
+		s.Stopping = s.State == domain.BotStateStopped && e.runID != "" && !(e.applyRef && e.runRefs == 1)
 		s.Keyword, s.Location = e.bot.SearchQuery()
 		if e.bot.IsPaused() {
 			s.State = domain.BotStatePaused
@@ -490,6 +493,9 @@ func (m *Manager) SubmitSync(ctx context.Context, userID string, req SubmitReque
 // runSubmit executes the full apply flow for a queued job and records the result.
 // Called directly by SubmitSync and inside a goroutine by SubmitNow.
 func (m *Manager) runSubmit(ctx context.Context, userID string, req SubmitRequest) error {
+	if m.dryRun {
+		return errDryRun
+	}
 	ac := newAttemptContext(userID, req.Platform, req.JobID, req.Link, req.Role, req.Company, "runSubmit", "")
 	ac.Engine = pinnedEngine(m.cfgStore, userID, domain.Platform(req.Platform))
 	beginAttempt(m.db, ac)
@@ -1214,6 +1220,7 @@ func (m *Manager) buildConfig(userID string, platform domain.Platform) (*Config,
 		browserMeter = NewLiveBrowserMeter(m.browserMeterSvc, userID, runID, inc, nil)
 	}
 	cfg := &Config{
+		DryRun:      m.dryRun,
 		Platform:    resolved,
 		Settings:    gs,
 		Preferences: prefs,
@@ -1413,6 +1420,7 @@ func (m *Manager) setupBot(userID string, platform domain.Platform, market strin
 		Hook(logIDHook{})
 
 	cfg := Config{
+		DryRun:          m.dryRun,
 		Platform:        platform,
 		Settings:        gs,
 		Cookies:         cookies,
@@ -1477,6 +1485,9 @@ func (m *Manager) setupBot(userID string, platform domain.Platform, market strin
 // ApplyFromURL opens a browser at jobURL, scores the job, checks for Easy/Quick Apply,
 // and either applies immediately (background goroutine) or routes to the appropriate queue.
 func (m *Manager) ApplyFromURL(ctx context.Context, userID, jobURL, market string, force bool) (ApplyFromURLResult, error) {
+	if m.dryRun {
+		force = false
+	}
 	// Detect platform first so an unrecognised URL never writes an attempt row.
 	platform, err := detectAIApplyPlatformFromURL(jobURL)
 	if err != nil {
@@ -1861,7 +1872,7 @@ func (m *Manager) ApplyFromURL(ctx context.Context, userID, jobURL, market strin
 		finishAttempt(m.db, ac, OutcomeBlocked, "review", "review_settings_unavailable", err.Error())
 		return ApplyFromURLResult{JobID: jobID}, fmt.Errorf("cannot verify AI Apply approval settings: %w", err)
 	}
-	if gs.AIApplyReviewRequired() || config.ApplyUnsetUserApplicationFields(latest).AIApplyReviewRequired() {
+	if !m.dryRun && (gs.AIApplyReviewRequired() || config.ApplyUnsetUserApplicationFields(latest).AIApplyReviewRequired()) {
 		result := ApplyFromURLResult{Company: company, Role: role, JobID: jobID, Score: score}
 		if err := m.holdAIApply(ctx, userID, platform, job, score, scoreReason, halalJSON); err != nil {
 			finishAttempt(m.db, ac, OutcomeBlocked, "review", "review_save_failed", err.Error())
@@ -1884,6 +1895,10 @@ func (m *Manager) ApplyFromURL(ctx context.Context, userID, jobURL, market strin
 		return ApplyFromURLResult{}, ksErr
 	}
 	applyErr = b.applyAttempt(ctx, jobPage, lazy, ac)
+	if m.dryRun {
+		err := b.finishDryRun(ctx, ac, lazy, applyErr)
+		return ApplyFromURLResult{DryRun: true, Company: company, Role: role, Score: score, JobID: jobID, InputRequestID: lazy.inputRequestID, InputSkipped: lazy.inputSkipped}, err
+	}
 
 	if heldForInput(applyErr, lazy) {
 		m.recordHeldForInput(ctx, ac, userID, string(platform), company, role, location, jobURL, applyLabel+": "+applyErr.Error(), score, scoreReason, applyErr)

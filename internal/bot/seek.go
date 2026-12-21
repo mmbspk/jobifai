@@ -923,7 +923,11 @@ func (b *Bot) processSeekJobEvaluation(ctx context.Context, br *rod.Browser, job
 		return false
 	}
 
-	if b.cfg.RequireReview {
+	if b.cfg.DryRun && !job.EasyApply {
+		b.log.Info().Msg("Dry run skipped external application")
+		return false
+	}
+	if b.cfg.RequireReview && !b.cfg.DryRun {
 		packJSON := documents.WriteApplicationPackJSON(documents.ApplicationDocumentPack{
 			HoldReason: requireReviewHoldReason(job.EasyApply),
 		})
@@ -1194,6 +1198,9 @@ func (b *Bot) saveSeekPendingReview(ctx context.Context, p *domain.PendingReview
 // Cannot Apply. Jobs without Quick Apply stay in Top Matches with attempt_count
 // incremented so they are not rechecked on subsequent runs.
 func (b *Bot) processTopMatchesQuickApply(ctx context.Context, br *rod.Browser, remaining int) int {
+	if b.cfg.DryRun {
+		return 0
+	}
 	if remaining <= 0 || b.cfg.DB == nil {
 		return 0
 	}
@@ -1400,7 +1407,13 @@ func (b *Bot) submitSeekApplication(ctx context.Context, br *rod.Browser, job se
 	}
 	defer func() { _ = jobPage.Close() }()
 
-	if err := b.applyAttempt(ctx, jobPage, lazy, ac); err != nil {
+	applyErr := b.applyAttempt(ctx, jobPage, lazy, ac)
+	if b.cfg.DryRun {
+		// finishDryRun records errors and enforces run-wide holds. Neither outcome counts as an application.
+		_ = b.finishDryRun(ctx, ac, lazy, applyErr)
+		return seekSubmitHeld
+	}
+	if err := applyErr; err != nil {
 		if dir := saveAdaptiveDiagnostic(jobPage, "seek"); dir != "" {
 			b.log.Warn().Str("diagnostic_directory", dir).Str("job_id", job.ID).Msg("seek: private application diagnostic saved")
 		}
@@ -1441,6 +1454,9 @@ func (b *Bot) submitSeekApplication(ctx context.Context, br *rod.Browser, job se
 //  4. Click Continue through any additional steps (screening questions etc.)
 //  5. On the review page click Submit and verify the confirmation
 func (b *Bot) seekApply(ctx context.Context, page *rod.Page, lazy *lazyDocGen) (retErr error) {
+	if b.cfg.DryRun {
+		return errDryRun
+	}
 	if lazy == nil || b.cfg.DB == nil || lazy.attemptID == "" {
 		return ErrNoActiveAttempt
 	}
@@ -2293,6 +2309,14 @@ func (b *Bot) seekOpenQuickApplyForm(page *rod.Page, blockSilentSubmit bool) err
 			return fmt.Errorf("external application")
 		}
 		resolved := resolveSeekHrefOnPage(raw, page)
+		if b.cfg.DryRun {
+			// No generic application URLs, one-click buttons or cross-job redirects.
+			u, err := url.Parse(resolved)
+			id := seekJobIDFromURL(currentPageURL(page))
+			if err != nil || id == "" || !trustedSeekURL(resolved) || strings.TrimSuffix(u.Path, "/") != "/job/"+id+"/apply" {
+				return errDryRun
+			}
+		}
 		if isSeekHostedApplyHref(resolved) {
 			b.log.Info().Str("url", redactURL(resolved)).Msg("seek: opening apply via button href")
 			if err := page.Navigate(resolved); err != nil {
@@ -2668,6 +2692,9 @@ func (b *Bot) seekUploadCoverLetter(page *rod.Page, filePath string) error {
 // ── DB helpers (Seek-specific wrappers) ───────────────────────────────────
 
 func (b *Bot) recordSeekApplied(job seekJob, resumePath, coverPath, resumeVer, coverVer, refsJSON string, score int, halalVerdict []byte) {
+	if b.cfg.DryRun {
+		return
+	}
 	if b.cfg.DB == nil {
 		return
 	}
@@ -2688,6 +2715,9 @@ func (b *Bot) recordSeekApplied(job seekJob, resumePath, coverPath, resumeVer, c
 }
 
 func (b *Bot) recordSeekSkipped(job seekJob, reason string, score int, reasoning string, halalVerdict []byte) {
+	if b.cfg.DryRun {
+		return
+	}
 	if b.cfg.DB == nil {
 		return
 	}

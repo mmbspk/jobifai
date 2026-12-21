@@ -321,6 +321,29 @@ func (b *Bot) clickEasyApplyNavigation(ctx context.Context, page *rod.Page, veri
 			if _, err := button.Eval(`()=>this.scrollIntoView({block:'center',behavior:'instant'})`); err != nil {
 				return label, false, err
 			}
+			if b.cfg.DryRun {
+				if verify != nil {
+					if err := verify(ctx); err != nil {
+						return label, false, err
+					}
+				}
+				// A native pointer click can hit a replacement Submit button. Revalidate
+				// and activate only the same, explicit navigation node in one JS turn.
+				ok, err := button.Eval(`(kind,label)=>{
+ if(!this.isConnected||this.tagName!=="BUTTON"||this.form&&this.type!=="button"||this.hasAttribute("formaction")||
+ this!==(`+jsLinkedInNavigationControl+`)(kind,true))return false;
+ const names=[this.innerText,this.getAttribute('aria-label'),this.title].filter(Boolean);
+ if(!names.length||!names.every(t=>/^(next|continue|continue to next step|review|review (your )?application)$/i.test(t.trim())))return false;
+ this.click();return true
+ }`, kind, label)
+				if err != nil {
+					return label, false, err
+				}
+				if !ok.Value.Bool() {
+					return label, false, errDryRun
+				}
+				return label, true, nil
+			}
 			point, err := linkedInNativeClickPoint(ctx, button)
 			if p.IsIframe() {
 				point, err = button.Context(ctx).Interactable()

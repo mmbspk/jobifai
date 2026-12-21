@@ -91,3 +91,10 @@ describe('BotStatusCard — credit disclosure', () => {
     expect(screen.getByRole('button', { name: 'Seek' })).toBeInTheDocument()
   })
 })
+
+it('keeps a dry-run restart disabled until the previous worker exits', () => {
+  const status = { state: 'stopped' as const, dry_run: true, stopping: true, automation_run_id: 'run' }
+  render(<MemoryRouter><BotStatusCard {...DEFAULT_PROPS} state="stopped" status={status} /></MemoryRouter>)
+  expect(screen.getByText('Stopping')).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: 'Start automation dry run' })).toBeDisabled()
+})

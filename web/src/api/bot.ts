@@ -2,7 +2,7 @@ import { apiGet, apiPost, apiPut, type ApiRequestOpts } from './client'
 import type { BotStatus, BotRunLogs, PendingReview, TargetRole } from '../types'
 
 export interface ApplyURLResponse {
-  status: 'pending_review' | 'applied' | 'score_warning' | 'already_applied' | 'not_easy_apply' | 'awaiting_input' | 'input_deferred' | 'skipped'
+  status: 'dry_run' | 'pending_review' | 'applied' | 'score_warning' | 'already_applied' | 'not_easy_apply' | 'awaiting_input' | 'input_deferred' | 'skipped'
   message?: string
   /** Set while the application waits for an answer, or after it was deferred or skipped on one. */
   input_request_id?: string
@@ -77,7 +77,7 @@ export const botApi = {
   runLogs: () => apiGet<BotRunLogs>('/bot/run-logs'),
   allRunLogs: (afterId?: string) =>
     apiGet<BotRunLogs>(`/bot/run-logs?all=true${afterId ? `&after_id=${encodeURIComponent(afterId)}` : ''}`),
-  start: (platform: string) => apiPost<void>('/bot/start', { platform }),
+  start: (platform: string, dryRun = false) => apiPost<void>(dryRun ? '/bot/dry-run/start' : '/bot/start', { platform }),
   stop: () => apiPost<void>('/bot/stop'),
   pause: () => apiPost<void>('/bot/pause'),
   resume: () => apiPost<void>('/bot/resume'),
@@ -96,8 +96,8 @@ export const botApi = {
   reviewPrepare: (jobId: string) => apiPost<void>(`/bot/review/${jobId}/prepare`, undefined, { timeoutMs: 4.5 * 60 * 1000 }),
   reviewApprove: (jobId: string) => apiPost<void>(`/bot/review/${jobId}/approve`, undefined, { timeoutMs: 4.5 * 60 * 1000 }),
   reviewReject: (jobId: string) => apiPost<void>(`/bot/review/${jobId}/reject`),
-  startApplyTask: (id: string, url: string, market: string, force = false, targetRoleId = '') =>
-    apiPost<ApplyTask>('/bot/apply-tasks', { id, url, market, force, target_role_id: targetRoleId }),
+  startApplyTask: (id: string, url: string, market: string, force = false, targetRoleId = '', dryRun = false) =>
+    apiPost<ApplyTask>(dryRun ? '/bot/dry-run/apply-tasks' : '/bot/apply-tasks', { id, url, market, force, target_role_id: targetRoleId }),
   currentApplyTask: () => apiGet<{ task: ApplyTask | null }>('/bot/apply-tasks/current'),
   cancelApplyTask: (id: string) => apiPost<void>('/bot/apply-tasks/' + encodeURIComponent(id) + '/cancel'),
   applyFromURL: (url: string, market: string, force = false, opts?: Pick<ApiRequestOpts, 'signal'>) =>
