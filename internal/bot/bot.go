@@ -1877,7 +1877,8 @@ func (b *Bot) submitEasyApplyOnPage(ctx context.Context, br *rod.Browser, jobPag
 
 	applyErr := b.applyAttempt(ctx, jobPage, lazy, ac)
 	if b.cfg.DryRun {
-		b.finishDryRun(ctx, ac, lazy, applyErr)
+		// finishDryRun records errors and enforces run-wide holds. Neither outcome counts as an application.
+		_ = b.finishDryRun(ctx, ac, lazy, applyErr)
 		return false
 	}
 	if err := applyErr; err != nil {

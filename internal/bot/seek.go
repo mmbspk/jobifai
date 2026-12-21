@@ -1409,7 +1409,8 @@ func (b *Bot) submitSeekApplication(ctx context.Context, br *rod.Browser, job se
 
 	applyErr := b.applyAttempt(ctx, jobPage, lazy, ac)
 	if b.cfg.DryRun {
-		b.finishDryRun(ctx, ac, lazy, applyErr)
+		// finishDryRun records errors and enforces run-wide holds. Neither outcome counts as an application.
+		_ = b.finishDryRun(ctx, ac, lazy, applyErr)
 		return seekSubmitHeld
 	}
 	if err := applyErr; err != nil {
