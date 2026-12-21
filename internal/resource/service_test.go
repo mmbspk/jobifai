@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -105,6 +106,9 @@ func TestRecordOnce_HappyPath(t *testing.T) {
 	require.NoError(t, err)
 	// Render = 3 credits; trial bucket decremented by 3.
 	assert.Equal(t, int64(500-3), row.TrialRemainingCredits)
+	var pricingStatus string
+	require.NoError(t, svc.DB().QueryRow(`SELECT pricing_status FROM resource_usage_events WHERE idempotency_key='render:v1'`).Scan(&pricingStatus))
+	assert.Equal(t, "priced", pricingStatus)
 }
 
 // TestRecordOnce_Idempotent verifies the second call with the same key is a no-op.
@@ -973,4 +977,36 @@ func TestRecordOnce_GraceWithTopUp_ExhaustedGraceFails(t *testing.T) {
 	})
 	require.Error(t, err, "second render must fail: grace already exhausted")
 	assert.True(t, errors.Is(err, quota.ErrExceeded), "error must be quota.ErrExceeded")
+}
+
+func TestRecordServerWorkIsIdempotentUnpricedAndNeverBurnsCredits(t *testing.T) {
+	t.Parallel()
+	svc, quotaSvc, userID, _ := testResourceService(t)
+	before, err := quotaSvc.RowForUser(userID)
+	require.NoError(t, err)
+
+	for _, duration := range []time.Duration{1500 * time.Millisecond, 3 * time.Second} {
+		require.NoError(t, svc.RecordServerWork(context.Background(), userID, "projection-revision-1", "profile_projection", duration, true))
+	}
+
+	after, err := quotaSvc.RowForUser(userID)
+	require.NoError(t, err)
+	assert.Equal(t, before.TrialRemainingCredits, after.TrialRemainingCredits)
+	var count, raw, loaded, credits int64
+	var status, category, unit string
+	var durationMS int64
+	require.NoError(t, svc.DB().QueryRow(`
+		SELECT COUNT(*), SUM(raw_cost_usd_micro), SUM(loaded_cost_usd_micro),
+			SUM(credits_burned), MAX(pricing_status), MAX(work_category),
+			MAX(unit), MAX(duration_ms)
+		FROM resource_usage_events WHERE resource_type='server_compute'`,
+	).Scan(&count, &raw, &loaded, &credits, &status, &category, &unit, &durationMS))
+	assert.EqualValues(t, 1, count)
+	assert.Zero(t, raw)
+	assert.Zero(t, loaded)
+	assert.Zero(t, credits)
+	assert.Equal(t, "unpriced", status)
+	assert.Equal(t, "profile_projection", category)
+	assert.Equal(t, "server_wall_ms", unit)
+	assert.EqualValues(t, 1500, durationMS)
 }

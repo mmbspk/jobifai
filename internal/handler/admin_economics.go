@@ -22,32 +22,67 @@ type economicsOverview struct {
 	TotalCreditsBurned      int64              `json:"total_credits_burned"`
 	TotalRawCostUSDMicro    int64              `json:"total_raw_cost_usd_micro"`
 	TotalLoadedCostUSDMicro int64              `json:"total_loaded_cost_usd_micro"`
+	UnitEconomics           *unitEconomics     `json:"unit_economics,omitempty"`
 }
 
 type aiEconomics struct {
-	CreditsBurned      int64 `json:"credits_burned"`
-	RawCostUSDMicro    int64 `json:"raw_cost_usd_micro"`
-	LoadedCostUSDMicro int64 `json:"loaded_cost_usd_micro"`
+	CreditsBurned      int64           `json:"credits_burned"`
+	RawCostUSDMicro    int64           `json:"raw_cost_usd_micro"`
+	LoadedCostUSDMicro int64           `json:"loaded_cost_usd_micro"`
+	PricingCoverage    pricingCoverage `json:"pricing_coverage"`
+}
+
+type pricingCoverage struct {
+	PricedCalls              int64 `json:"priced_calls"`
+	EstimatedCalls           int64 `json:"estimated_calls"`
+	UnpricedCalls            int64 `json:"unpriced_calls"`
+	PricedRawCostUSDMicro    int64 `json:"priced_raw_cost_usd_micro"`
+	EstimatedRawCostUSDMicro int64 `json:"estimated_raw_cost_usd_micro"`
 }
 
 type resourceEconomics struct {
-	CreditsBurned      int64   `json:"credits_burned"`
-	RawCostUSDMicro    int64   `json:"raw_cost_usd_micro"`
-	LoadedCostUSDMicro int64   `json:"loaded_cost_usd_micro"`
-	BrowserDurationMS  int64   `json:"browser_duration_ms"`
-	BrowserEvents      int64   `json:"browser_events"`
-	RenderEvents       int64   `json:"render_events"`
+	CreditsBurned            int64                `json:"credits_burned"`
+	RawCostUSDMicro          int64                `json:"raw_cost_usd_micro"`
+	LoadedCostUSDMicro       int64                `json:"loaded_cost_usd_micro"`
+	BrowserRawCostUSDMicro   int64                `json:"browser_raw_cost_usd_micro"`
+	RenderRawCostUSDMicro    int64                `json:"render_raw_cost_usd_micro"`
+	BrowserDurationMS        int64                `json:"browser_duration_ms"`
+	BrowserEvents            int64                `json:"browser_events"`
+	RenderEvents             int64                `json:"render_events"`
+	ServerWorkEvents         int64                `json:"server_work_events"`
+	ServerWorkDurationMS     int64                `json:"server_work_duration_ms"`
+	ServerWorkUnpricedEvents int64                `json:"server_work_unpriced_events"`
+	ServerWorkCategories     []serverWorkCategory `json:"server_work_categories"`
+}
+
+type serverWorkCategory struct {
+	Category       string `json:"category"`
+	Events         int64  `json:"events"`
+	DurationMS     int64  `json:"duration_ms"`
+	UnpricedEvents int64  `json:"unpriced_events"`
+}
+
+type unitEconomics struct {
+	AttributedApplications        int64   `json:"attributed_applications"`
+	AttributedRawCostUSDMicro     int64   `json:"attributed_raw_cost_usd_micro"`
+	UnpricedAttributedEvents      int64   `json:"unpriced_attributed_events"`
+	RawCostPerApplicationUSD      float64 `json:"raw_cost_per_application_usd"`
+	SuccessfulDocuments           int64   `json:"successful_documents"`
+	PricedDocuments               int64   `json:"priced_documents"`
+	UnpricedDocuments             int64   `json:"unpriced_documents"`
+	DocumentRenderRawCostUSDMicro int64   `json:"document_render_raw_cost_usd_micro"`
+	RawCostPerDocumentUSD         float64 `json:"raw_cost_per_document_usd"`
 }
 
 type economicsTaskRow struct {
-	Task                 string   `json:"task"`
-	Calls                int64    `json:"calls"`
-	RawCostUSDMicro      int64    `json:"raw_cost_usd_micro"`
-	LoadedCostUSDMicro   int64    `json:"loaded_cost_usd_micro"`
-	CreditsBurned        int64    `json:"credits_burned"`
-	AvgLatencyMS         float64  `json:"avg_latency_ms"`
-	ErrorRate            *float64 `json:"error_rate,omitempty"`
-	ErrorRateAvailable   bool     `json:"error_rate_available"`
+	Task               string   `json:"task"`
+	Calls              int64    `json:"calls"`
+	RawCostUSDMicro    int64    `json:"raw_cost_usd_micro"`
+	LoadedCostUSDMicro int64    `json:"loaded_cost_usd_micro"`
+	CreditsBurned      int64    `json:"credits_burned"`
+	AvgLatencyMS       float64  `json:"avg_latency_ms"`
+	ErrorRate          *float64 `json:"error_rate,omitempty"`
+	ErrorRateAvailable bool     `json:"error_rate_available"`
 }
 
 // GET /api/admin/economics/overview?period=30d|7d|today|all
@@ -59,15 +94,23 @@ func (h *AdminHandlers) EconomicsOverview(w http.ResponseWriter, r *http.Request
 	if allTime {
 		out.PeriodStart = "all"
 	}
+	var coverage pricingCoverage
 	err := h.svc.DB.QueryRowContext(r.Context(), `
 		SELECT
 			COALESCE(SUM(raw_cost_usd_micro),0),
 			COALESCE(SUM(loaded_cost_usd_micro),0),
 			COALESCE(SUM(credits_burned),0),
 			COUNT(*),
-			COALESCE(SUM(CASE WHEN success=1 THEN 1 ELSE 0 END),0)
+			COALESCE(SUM(CASE WHEN success=1 THEN 1 ELSE 0 END),0),
+			COALESCE(SUM(CASE WHEN pricing_status='priced' THEN 1 ELSE 0 END),0),
+			COALESCE(SUM(CASE WHEN pricing_status='estimated' THEN 1 ELSE 0 END),0),
+			COALESCE(SUM(CASE WHEN pricing_status='unpriced' THEN 1 ELSE 0 END),0),
+			COALESCE(SUM(CASE WHEN pricing_status='priced' THEN raw_cost_usd_micro ELSE 0 END),0),
+			COALESCE(SUM(CASE WHEN pricing_status='estimated' THEN raw_cost_usd_micro ELSE 0 END),0)
 		FROM llm_usage_events WHERE `+economicsTimeWhere(allTime), economicsTimeArg(since, allTime)...).Scan(
 		&out.RawCostUSDMicro, &out.LoadedCostUSDMicro, &out.CreditsBurned, &out.Calls, &out.SuccessCalls,
+		&coverage.PricedCalls, &coverage.EstimatedCalls, &coverage.UnpricedCalls,
+		&coverage.PricedRawCostUSDMicro, &coverage.EstimatedRawCostUSDMicro,
 	)
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"message": "query failed"})
@@ -80,19 +123,21 @@ func (h *AdminHandlers) EconomicsOverview(w http.ResponseWriter, r *http.Request
 		CreditsBurned:      out.CreditsBurned,
 		RawCostUSDMicro:    out.RawCostUSDMicro,
 		LoadedCostUSDMicro: out.LoadedCostUSDMicro,
+		PricingCoverage:    coverage,
 	}
 
 	// Resource sub-object: aggregate browser_automation + document_render.
 	resRows, err := h.svc.DB.QueryContext(r.Context(), `
-		SELECT resource_type,
+		SELECT resource_type, COALESCE(work_category,''),
 			COUNT(*),
 			COALESCE(SUM(credits_burned),0),
 			COALESCE(SUM(raw_cost_usd_micro),0),
 			COALESCE(SUM(loaded_cost_usd_micro),0),
-			COALESCE(SUM(duration_ms),0)
+			COALESCE(SUM(duration_ms),0),
+			COALESCE(SUM(CASE WHEN pricing_status='unpriced' THEN 1 ELSE 0 END),0)
 		FROM resource_usage_events
 		WHERE `+economicsTimeWhere(allTime)+`
-		GROUP BY resource_type`,
+		GROUP BY resource_type, work_category`,
 		resourceTimeArg(since, allTime)...,
 	)
 	if err != nil {
@@ -101,10 +146,12 @@ func (h *AdminHandlers) EconomicsOverview(w http.ResponseWriter, r *http.Request
 	}
 	defer func() { _ = resRows.Close() }()
 	res := &resourceEconomics{}
+	res.ServerWorkCategories = make([]serverWorkCategory, 0)
 	for resRows.Next() {
 		var rt string
-		var events, credits, raw, loaded, durationMS int64
-		if err := resRows.Scan(&rt, &events, &credits, &raw, &loaded, &durationMS); err != nil {
+		var workCategory string
+		var events, credits, raw, loaded, durationMS, unpriced int64
+		if err := resRows.Scan(&rt, &workCategory, &events, &credits, &raw, &loaded, &durationMS, &unpriced); err != nil {
 			continue
 		}
 		res.CreditsBurned += credits
@@ -114,8 +161,17 @@ func (h *AdminHandlers) EconomicsOverview(w http.ResponseWriter, r *http.Request
 		case "browser_automation":
 			res.BrowserEvents = events
 			res.BrowserDurationMS = durationMS
+			res.BrowserRawCostUSDMicro = raw
 		case "document_render":
 			res.RenderEvents = events
+			res.RenderRawCostUSDMicro = raw
+		case "server_compute":
+			res.ServerWorkEvents = events
+			res.ServerWorkDurationMS = durationMS
+			res.ServerWorkUnpricedEvents = unpriced
+			res.ServerWorkCategories = append(res.ServerWorkCategories, serverWorkCategory{
+				Category: workCategory, Events: events, DurationMS: durationMS, UnpricedEvents: unpriced,
+			})
 		}
 	}
 	if err := resRows.Err(); err != nil {
@@ -126,8 +182,55 @@ func (h *AdminHandlers) EconomicsOverview(w http.ResponseWriter, r *http.Request
 	out.TotalCreditsBurned = out.CreditsBurned + res.CreditsBurned
 	out.TotalRawCostUSDMicro = out.RawCostUSDMicro + res.RawCostUSDMicro
 	out.TotalLoadedCostUSDMicro = out.LoadedCostUSDMicro + res.LoadedCostUSDMicro
+	out.UnitEconomics, err = h.economicsUnitMetrics(r, since, allTime)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"message": "unit economics query failed"})
+		return
+	}
 
 	writeJSON(w, http.StatusOK, out)
+}
+
+func (h *AdminHandlers) economicsUnitMetrics(r *http.Request, since time.Time, allTime bool) (*unitEconomics, error) {
+	timeWhere := economicsTimeWhere(allTime)
+	llmArgs := economicsTimeArg(since, allTime)
+	resourceArgs := resourceTimeArg(since, allTime)
+	var out unitEconomics
+	err := h.svc.DB.QueryRowContext(r.Context(), `
+		SELECT COUNT(DISTINCT application_id),
+			COALESCE(SUM(CASE WHEN pricing_status IN ('priced','estimated') THEN raw_cost_usd_micro ELSE 0 END),0),
+			COALESCE(SUM(CASE WHEN pricing_status='unpriced' THEN 1 ELSE 0 END),0)
+		FROM (
+			SELECT application_id, raw_cost_usd_micro, pricing_status FROM llm_usage_events
+			WHERE `+timeWhere+` AND COALESCE(application_id,'') != ''
+			UNION ALL
+			SELECT application_id, raw_cost_usd_micro, pricing_status FROM resource_usage_events
+			WHERE `+timeWhere+` AND COALESCE(application_id,'') != ''
+		)`,
+		append(llmArgs, resourceArgs...)...,
+	).Scan(&out.AttributedApplications, &out.AttributedRawCostUSDMicro, &out.UnpricedAttributedEvents)
+	if err != nil {
+		return nil, err
+	}
+	if out.AttributedApplications > 0 {
+		out.RawCostPerApplicationUSD = float64(out.AttributedRawCostUSDMicro) / float64(out.AttributedApplications) / 1_000_000
+	}
+	err = h.svc.DB.QueryRowContext(r.Context(), `
+		SELECT COALESCE(SUM(CASE WHEN success=1 THEN 1 ELSE 0 END),0),
+			COALESCE(SUM(CASE WHEN success=1 AND pricing_status='priced' THEN 1 ELSE 0 END),0),
+			COALESCE(SUM(CASE WHEN success=1 AND pricing_status='unpriced' THEN 1 ELSE 0 END),0),
+			COALESCE(SUM(CASE WHEN success=1 AND pricing_status='priced' THEN raw_cost_usd_micro ELSE 0 END),0)
+		FROM resource_usage_events
+		WHERE `+timeWhere+` AND resource_type='document_render'`,
+		resourceArgs...,
+	).Scan(&out.SuccessfulDocuments, &out.PricedDocuments, &out.UnpricedDocuments, &out.DocumentRenderRawCostUSDMicro)
+	if err != nil {
+		return nil, err
+	}
+	if out.PricedDocuments > 0 {
+		out.RawCostPerDocumentUSD = float64(out.DocumentRenderRawCostUSDMicro) / float64(out.PricedDocuments) / 1_000_000
+	}
+	return &out, nil
 }
 
 // GET /api/admin/economics/tasks?period=30d
@@ -283,4 +386,3 @@ func (h *AdminHandlers) EconomicsUsers(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"users": list, "period": period})
 }
-

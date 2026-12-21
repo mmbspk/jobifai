@@ -241,6 +241,10 @@ func (s *Service) RecordOnce(ctx context.Context, in RecordInput) error {
 		return err
 	}
 	pricing := PriceResource(cfg, s.quotaDefaultsFn(), in.ResourceType)
+	pricingStatus := "unpriced"
+	if pricing.RawCostUSDMicro > 0 {
+		pricingStatus = "priced"
+	}
 
 	var burnCredits int64
 	var prep quota.BurnPrepare
@@ -268,22 +272,23 @@ func (s *Service) RecordOnce(ctx context.Context, in RecordInput) error {
 	}
 
 	event := domain.ResourceUsageEvent{
-		ID:              uuid.NewString(),
-		UserID:          in.UserID,
-		ResourceType:    in.ResourceType,
-		OperationID:     in.OperationID,
-		IdempotencyKey:  in.IdempotencyKey,
-		AutomationRunID: in.AutomationRunID,
-		ApplicationID:   in.ApplicationID,
-		JobID:           in.JobID,
-		Quantity:        in.Quantity,
-		Unit:            in.Unit,
-		DurationMS:      in.DurationMS,
+		ID:                 uuid.NewString(),
+		UserID:             in.UserID,
+		ResourceType:       in.ResourceType,
+		OperationID:        in.OperationID,
+		IdempotencyKey:     in.IdempotencyKey,
+		AutomationRunID:    in.AutomationRunID,
+		ApplicationID:      in.ApplicationID,
+		JobID:              in.JobID,
+		Quantity:           in.Quantity,
+		Unit:               in.Unit,
+		DurationMS:         in.DurationMS,
 		RawCostUSDMicro:    pricing.RawCostUSDMicro,
 		LoadedCostUSDMicro: pricing.LoadedCostUSDMicro,
-		Success:      in.Success,
-		ErrorCode:    in.ErrorCode,
-		MetadataJSON: in.MetadataJSON,
+		Success:            in.Success,
+		ErrorCode:          in.ErrorCode,
+		PricingStatus:      pricingStatus,
+		MetadataJSON:       in.MetadataJSON,
 	}
 
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -318,4 +323,37 @@ func (s *Service) RecordOnce(ctx context.Context, in RecordInput) error {
 		return err
 	}
 	return nil
+}
+
+// RecordServerWork stores measured server processing without applying a rate or
+// burning credits. operationID must identify the same logical work across retries.
+func (s *Service) RecordServerWork(ctx context.Context, userID, operationID, category string, duration time.Duration, success bool) error {
+	if userID == "" || operationID == "" || category == "" {
+		return errors.New("server work attribution requires user, operation, and category")
+	}
+	if duration < 0 {
+		return errors.New("server work duration cannot be negative")
+	}
+	event := domain.ResourceUsageEvent{
+		ID:            uuid.NewString(),
+		UserID:        userID,
+		ResourceType:  domain.ResourceTypeServerCompute,
+		OperationID:   operationID,
+		Quantity:      float64(duration) / float64(time.Millisecond),
+		Unit:          "server_wall_ms",
+		DurationMS:    duration.Milliseconds(),
+		Success:       success,
+		PricingStatus: "unpriced",
+		WorkCategory:  category,
+		MetadataJSON:  "{}",
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if err := resourcedb.RecordServerWorkTx(tx, event); err != nil {
+		return err
+	}
+	return tx.Commit()
 }

@@ -64,6 +64,7 @@ func (l *Ledger) Record(ctx context.Context, in RecordInput) error {
 	localOllama := in.Provider == "ollama"
 	pricingSource := "local/ollama"
 	pricingVersion := "local"
+	pricingStatus := "unpriced"
 	var rawMicro int64
 	if localOllama {
 		rawMicro = 0
@@ -81,6 +82,11 @@ func (l *Ledger) Record(ctx context.Context, in RecordInput) error {
 		}
 		rawMicro = pricing.RawCostMicroUSD(res.Record, in.Tokens)
 		pricingSource = res.Source
+		if res.Known && !res.UsedFallback {
+			pricingStatus = "priced"
+		} else {
+			pricingStatus = "estimated"
+		}
 		_, ver, refreshed := l.Catalog.Meta()
 		pricingVersion = ver
 		if !refreshed.IsZero() {
@@ -91,11 +97,24 @@ func (l *Ledger) Record(ctx context.Context, in RecordInput) error {
 	if l.Defaults != nil {
 		def = l.Defaults()
 	}
+	logicalOp := in.LogicalOp
+	if in.Success && logicalOp && in.Call.OperationID != "" {
+		var alreadyCharged int
+		err := l.DB.QueryRowContext(ctx, `
+			SELECT EXISTS(
+				SELECT 1 FROM llm_usage_events
+				WHERE user_id=? AND operation_id=? AND success=1 AND logical_op=1
+			)`, userID, in.Call.OperationID).Scan(&alreadyCharged)
+		if err != nil {
+			return err
+		}
+		logicalOp = alreadyCharged == 0
+	}
 	loadedMicro := int64(0)
 	credits := int64(0)
 	if !localOllama {
 		loadedUSD := quota.USDFromMicro(rawMicro) * (1 + def.ServiceMarkup)
-		if in.LogicalOp && in.Success && def.PerCallFeeUSD > 0 {
+		if logicalOp && in.Success && def.PerCallFeeUSD > 0 {
 			loadedUSD += def.PerCallFeeUSD
 		}
 		if loadedUSD < 0 {
@@ -103,21 +122,22 @@ func (l *Ledger) Record(ctx context.Context, in RecordInput) error {
 		}
 		loadedMicro = int64(loadedUSD * 1_000_000)
 		credits = quota.CreditsFromLoadedUSD(def, loadedMicro)
-		if credits < 1 && in.Success && in.LogicalOp && (rawMicro > 0 || def.PerCallFeeUSD > 0) {
+		if credits < 1 && in.Success && logicalOp && (rawMicro > 0 || def.PerCallFeeUSD > 0) {
 			credits = 1
 		}
 	}
-	if !in.Success || !in.LogicalOp {
+	if !in.Success {
 		credits = 0
-		if localOllama {
-			loadedMicro = 0
-		} else {
-			loadedMicro = 0
-		}
+		loadedMicro = 0
+	}
+	if !logicalOp {
+		credits = 0
 	}
 
 	idempotencyKey := ""
-	if in.LogicalOp && in.Call.OperationID != "" {
+	if in.Call.OperationID != "" && in.Call.AttemptID != "" {
+		idempotencyKey = in.Call.OperationID + ":attempt:" + in.Call.AttemptID
+	} else if in.LogicalOp && in.Call.OperationID != "" {
 		idempotencyKey = in.Call.OperationID
 		if !in.Success {
 			idempotencyKey += ":failed"
@@ -127,6 +147,8 @@ func (l *Ledger) Record(ctx context.Context, in RecordInput) error {
 	event := db.LLMUsageEventInput{
 		UserID:              userID,
 		Task:                domain.LegacyToStableTask(in.Call.Task),
+		OperationID:         in.Call.OperationID,
+		AttemptID:           in.Call.AttemptID,
 		Provider:            in.Provider,
 		RequestedModel:      in.Requested,
 		ActualModel:         in.Actual,
@@ -139,9 +161,10 @@ func (l *Ledger) Record(ctx context.Context, in RecordInput) error {
 		RawCostUSDMicro:     rawMicro,
 		LoadedCostUSDMicro:  loadedMicro,
 		CreditsBurned:       credits,
+		PerCallFeeUSDMicro:  int64(def.PerCallFeeUSD * 1_000_000),
 		LatencyMS:           in.LatencyMS,
 		Success:             in.Success,
-		LogicalOp:           in.LogicalOp,
+		LogicalOp:           logicalOp,
 		ErrorCode:           in.ErrorCode,
 		CorrelationID:       in.Call.CorrelationID,
 		IdempotencyKey:      idempotencyKey,
@@ -151,6 +174,7 @@ func (l *Ledger) Record(ctx context.Context, in RecordInput) error {
 		Attempt:             in.Call.Attempt,
 		PricingSource:       pricingSource,
 		PricingVersion:      pricingVersion,
+		PricingStatus:       pricingStatus,
 		PersonalProvider:    in.PersonalProvider,
 		Engine:              string(in.Call.Engine),
 		ApplyAttemptID:      in.Call.ApplyAttemptID,

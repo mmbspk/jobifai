@@ -11,9 +11,15 @@ is no separate resource wallet.
 |---|---|---|
 | Browser automation | Per billing-increment (default 30 s of active session) | `resource_usage_events` |
 | Document rendering | Per new PDF render (cache hits are free) | `resource_usage_events` |
+| Server processing | Measured wall-time, recorded as unpriced and no-charge | `resource_usage_events` |
 
 Credits are burned atomically at the time of the event. Each event row is
 idempotency-key protected — duplicate calls are silently ignored.
+
+Server-processing events are attribution telemetry only. Wall-time is not CPU time and
+does not establish infrastructure cost. Until a rate is calibrated from measured spend,
+these events retain zero raw cost and credits, are marked `unpriced`, and do not introduce
+user charges.
 
 ## Credit algorithm
 
@@ -95,6 +101,14 @@ the bot stops further billable (and any further destructive) work for that sessi
 - PDF reconstruction by the Jobifai retention/eviction process (platform-internal rebuild of
   an evicted artifact; no new user-visible render has been requested).
 - Failed renders (render job errors, timeouts, etc. do not produce a charge).
+
+### Server processing
+
+Measured processing time is recorded as `server_wall_ms` with a bounded work category and
+an idempotent operation ID. It is not billed and is not translated into raw cost or credits.
+Do not treat wall-time as CPU utilization or as evidence that server processing is free.
+A future calibrated rate must be based on measured infrastructure spend; adding measurement
+does not automatically enable charges.
 
 ## Configuration
 

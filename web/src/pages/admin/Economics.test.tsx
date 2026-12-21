@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { vi, beforeEach } from 'vitest'
@@ -34,14 +34,38 @@ const OVERVIEW_FIXTURE = {
     credits_burned: 365,
     raw_cost_usd_micro: 200000,
     loaded_cost_usd_micro: 300000,
+    pricing_coverage: {
+      priced_calls: 480,
+      estimated_calls: 10,
+      unpriced_calls: 10,
+      priced_raw_cost_usd_micro: 190000,
+      estimated_raw_cost_usd_micro: 10000,
+    },
   },
   resource: {
     credits_burned: 135,
     raw_cost_usd_micro: 50000,
     loaded_cost_usd_micro: 75000,
+    browser_raw_cost_usd_micro: 25000,
+    render_raw_cost_usd_micro: 25000,
     browser_duration_ms: 3600000,
     browser_events: 120,
     render_events: 15,
+    server_work_events: 1,
+    server_work_duration_ms: 250,
+    server_work_unpriced_events: 1,
+    server_work_categories: [{ category: 'profile_projection', events: 1, duration_ms: 250, unpriced_events: 1 }],
+  },
+  unit_economics: {
+    attributed_applications: 2,
+    attributed_raw_cost_usd_micro: 100000,
+    unpriced_attributed_events: 0,
+    raw_cost_per_application_usd: 0.05,
+    successful_documents: 15,
+    priced_documents: 15,
+    unpriced_documents: 0,
+    document_render_raw_cost_usd_micro: 25000,
+    raw_cost_per_document_usd: 0.0016666667,
   },
   total_credits_burned: 500,
   total_raw_cost_usd_micro: 250000,
@@ -85,6 +109,14 @@ describe('AdminEconomicsPage', () => {
     })
   })
 
+  it('distinguishes catalog-priced, fallback-estimated, and unpriced calls', async () => {
+    renderPage()
+    await waitFor(() => {
+      expect(screen.getByText(/480 catalog-priced, 10 fallback-estimated \(0\.0100\), 10 unpriced/i)).toBeInTheDocument()
+    })
+    expect(screen.getAllByText(/not provider invoices/i)).toHaveLength(2)
+  })
+
   it('renders resource section with browser stats', async () => {
     renderPage()
     await waitFor(() => {
@@ -98,6 +130,78 @@ describe('AdminEconomicsPage', () => {
     renderPage()
     await waitFor(() => {
       expect(screen.getByText('15')).toBeInTheDocument()
+    })
+  })
+
+  it('calculates an explicit scenario with cache hits, retries and unpriced server time', async () => {
+    const user = userEvent.setup()
+    renderPage()
+
+    await user.type(screen.getByLabelText('Application volume'), '10')
+    await user.type(screen.getByLabelText('Logical AI operations / application'), '2')
+    await user.type(screen.getByLabelText('Cache hit rate (%)'), '50')
+    await user.type(screen.getByLabelText('Retry attempts / cache miss'), '1')
+    await user.type(screen.getByLabelText('Raw AI USD / provider attempt'), '0.01')
+    await user.type(screen.getByLabelText('Browser minutes / application'), '30')
+    await user.type(screen.getByLabelText('Raw browser USD / hour'), '2')
+    await user.type(screen.getByLabelText('Documents / application'), '1')
+    await user.type(screen.getByLabelText('Raw render USD / document'), '0.005')
+    await user.type(screen.getByLabelText('Server wall seconds / application'), '2')
+
+    expect(screen.getByLabelText('Application volume')).toHaveValue(10)
+    expect(screen.getByLabelText('Cache hit rate (%)')).toHaveValue(50)
+    expect(screen.getByLabelText('Raw AI USD / provider attempt')).toHaveValue(0.01)
+    expect(screen.getByLabelText('Logical AI operations / application')).toHaveValue(2)
+    expect(screen.getByLabelText('Retry attempts / cache miss')).toHaveValue(1)
+    expect(screen.getByLabelText('Browser minutes / application')).toHaveValue(30)
+    expect(screen.getByLabelText('Raw browser USD / hour')).toHaveValue(2)
+    expect(screen.getByLabelText('Documents / application')).toHaveValue(1)
+    expect(screen.getByLabelText('Raw render USD / document')).toHaveValue(0.005)
+    expect(screen.getByLabelText('Server wall seconds / application')).toHaveValue(2)
+    await waitFor(() => {
+      expect(screen.getByText('0.200000')).toBeInTheDocument()
+      expect(screen.getByText('10.000000')).toBeInTheDocument()
+      expect(screen.getByText('0.050000')).toBeInTheDocument()
+      expect(screen.getByText('Unpriced')).toBeInTheDocument()
+      expect(screen.getByText('10.250000')).toBeInTheDocument()
+    })
+    expect(screen.getByText(/1\.025000 USD\/application/)).toBeInTheDocument()
+
+    await user.type(screen.getByLabelText('Calibrated raw server USD / wall second (optional)'), '0.001')
+    await waitFor(() => {
+      expect(screen.getByText('0.020000')).toBeInTheDocument()
+      expect(screen.getByText('10.270000')).toBeInTheDocument()
+    })
+  })
+
+  it('does not treat blank scenario assumptions as zero', () => {
+    renderPage()
+    expect(screen.getByText(/blank assumptions are not treated as zero/i)).toBeInTheDocument()
+  })
+
+  it('handles an explicit zero-volume scenario without dividing by zero', async () => {
+    renderPage()
+    const values: Record<string, string> = {
+      'Application volume': '0',
+      'Logical AI operations / application': '0',
+      'Cache hit rate (%)': '0',
+      'Retry attempts / cache miss': '0',
+      'Raw AI USD / provider attempt': '0',
+      'Browser minutes / application': '0',
+      'Raw browser USD / hour': '0',
+      'Documents / application': '0',
+      'Raw render USD / document': '0',
+      'Server wall seconds / application': '0',
+    }
+    for (const [label, value] of Object.entries(values)) {
+      fireEvent.change(screen.getByLabelText(label), { target: { value } })
+    }
+
+    await waitFor(() => {
+      const scenarioText = screen.getByText('Cost mix scenario').closest('section')?.textContent?.replace(/\s+/g, ' ') ?? ''
+      expect(scenarioText).toContain('Forecast average: —; —.')
+      expect(scenarioText).not.toMatch(/NaN|Infinity/)
+      expect(screen.getAllByText('0.000000').length).toBeGreaterThan(0)
     })
   })
 

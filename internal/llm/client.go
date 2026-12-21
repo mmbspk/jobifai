@@ -291,6 +291,7 @@ func (c *Client) chat(ctx context.Context, msgs []Message, validate func(string)
 		}
 		call := CallContextFrom(ctx)
 		call.Attempt = attempt
+		call.AttemptID = uuid.NewString()
 		attempts = attempt
 		attemptCtx := WithCallContext(ctx, call)
 		switch c.cfg.Provider {
@@ -621,6 +622,10 @@ func (c *Client) chatWithImage(ctx context.Context, imageBytes []byte, system, p
 		return "", err
 	}
 	ctx = c.prepareCallContext(ctx)
+	call := CallContextFrom(ctx)
+	call.Attempt = 1
+	call.AttemptID = uuid.NewString()
+	ctx = WithCallContext(ctx, call)
 
 	type imageSource struct {
 		Type      string `json:"type"`

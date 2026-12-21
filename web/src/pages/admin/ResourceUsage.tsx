@@ -12,6 +12,7 @@ import type { ResourceUsageEvent } from '../../types'
 const RESOURCE_TYPE_LABELS: Record<string, string> = {
   browser_automation: 'Browser automation',
   document_render: 'Document rendering',
+  server_compute: 'Server processing',
 }
 
 function resourceLabel(rt: string): string {
@@ -59,12 +60,13 @@ export function AdminResourceUsagePage() {
   const total = eventsQ.data?.total ?? 0
   const ba = s?.browser_automation
   const dr = s?.document_render
+  const sc = s?.server_compute
 
   return (
     <div className="space-y-6">
       <PageHeader
         title="Resource usage"
-        description="Browser automation and document rendering audit log."
+        description="Browser, document-rendering and measured server-processing audit log. Server processing is unpriced and does not burn credits."
       />
 
       <div className="flex flex-wrap gap-2">
@@ -106,6 +108,13 @@ export function AdminResourceUsagePage() {
         {dr && (
           <StatCard label="Document renders" value={String(dr.events)} />
         )}
+        {sc && (
+          <>
+            <StatCard label="Server work events" value={String(sc.events)} />
+            <StatCard label="Server wall time" value={`${((sc.duration_ms ?? 0) / 1000).toFixed(2)} sec`} />
+            <StatCard label="Server events unpriced" value={String(sc.unpriced_events ?? 'Not available')} />
+          </>
+        )}
       </div>
 
       <details className="rounded-[var(--radius-lg)] border border-[var(--color-border)] bg-[var(--color-surface)] p-4">
@@ -132,6 +141,7 @@ export function AdminResourceUsagePage() {
               <option value="">All types</option>
               <option value="browser_automation">Browser automation</option>
               <option value="document_render">Document rendering</option>
+              <option value="server_compute">Server processing</option>
             </select>
           </label>
         </div>
@@ -147,6 +157,8 @@ export function AdminResourceUsagePage() {
               <th className="px-2 py-2">Time</th>
               <th className="px-2 py-2">User</th>
               <th className="px-2 py-2">Resource</th>
+              <th className="px-2 py-2">Work category</th>
+              <th className="px-2 py-2">Cost status</th>
               <th className="px-2 py-2">Qty</th>
               <th className="px-2 py-2">Duration</th>
               <th className="px-2 py-2">Credits</th>
@@ -167,6 +179,8 @@ export function AdminResourceUsagePage() {
                   {ev.user_id.slice(0, 8)}
                 </td>
                 <td className="px-2 py-1.5 text-xs">{resourceLabel(ev.resource_type)}</td>
+                <td className="px-2 py-1.5 text-xs">{ev.work_category || 'Not applicable'}</td>
+                <td className="px-2 py-1.5 text-xs">{ev.pricing_status || 'Not available'}</td>
                 <td className="px-2 py-1.5 tabular-nums text-xs">{ev.quantity} {ev.unit}</td>
                 <td className="px-2 py-1.5 tabular-nums text-xs">
                   {ev.duration_ms > 0 ? `${ev.duration_ms} ms` : 'Not available'}

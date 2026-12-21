@@ -17,16 +17,6 @@ func RecordBillingTx(tx *sql.Tx, in LLMUsageEventInput, quotaBurnCredits int64, 
 	if in.UserID == "" {
 		return "", errors.New("billing: missing user_id")
 	}
-	if in.IdempotencyKey != "" {
-		var exists int
-		err := tx.QueryRow(`SELECT 1 FROM llm_usage_events WHERE idempotency_key = ? LIMIT 1`, in.IdempotencyKey).Scan(&exists)
-		if err == nil {
-			return "", ErrIdempotencyConflict
-		}
-		if !errors.Is(err, sql.ErrNoRows) {
-			return "", err
-		}
-	}
 	id := uuid.NewString()
 	success := 0
 	if in.Success {
@@ -45,16 +35,19 @@ func RecordBillingTx(tx *sql.Tx, in LLMUsageEventInput, quotaBurnCredits int64, 
 			id, created_at, user_id, task, provider, requested_model, actual_model, actual_model_verified,
 			input_tokens, output_tokens, cache_write_5m_tokens, cache_write_1h_tokens, cache_read_tokens,
 			raw_cost_usd_micro, loaded_cost_usd_micro, credits_burned, latency_ms,
-			success, error_code, correlation_id, idempotency_key, job_id, application_id, automation_run_id,
-			attempt, pricing_source, pricing_version, personal_provider,
+			success, error_code, correlation_id, idempotency_key, operation_id, attempt_id,
+			logical_op, job_id, application_id, automation_run_id,
+			attempt, pricing_source, pricing_version, pricing_status, personal_provider,
 			engine, apply_attempt_id, platform
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		id, time.Now().UTC(), in.UserID, in.Task, in.Provider, in.RequestedModel, in.ActualModel, verified,
 		in.InputTokens, in.OutputTokens, in.CacheWrite5mTokens, in.CacheWrite1hTokens, in.CacheReadTokens,
 		in.RawCostUSDMicro, in.LoadedCostUSDMicro, in.CreditsBurned, in.LatencyMS,
 		success, nullIfEmpty(in.ErrorCode), in.CorrelationID, nullIfEmpty(in.IdempotencyKey),
+		in.OperationID, in.AttemptID,
+		in.LogicalOp,
 		nullIfEmpty(in.JobID), nullIfEmpty(in.ApplicationID), nullIfEmpty(in.AutomationRunID),
-		in.Attempt, in.PricingSource, in.PricingVersion, personalProvider,
+		in.Attempt, in.PricingSource, in.PricingVersion, in.PricingStatus, personalProvider,
 		in.Engine, in.ApplyAttemptID, in.Platform,
 	)
 	if err != nil {
@@ -62,6 +55,32 @@ func RecordBillingTx(tx *sql.Tx, in LLMUsageEventInput, quotaBurnCredits int64, 
 			return "", ErrIdempotencyConflict
 		}
 		return "", err
+	}
+	if in.Success && in.LogicalOp && in.OperationID != "" {
+		var alreadyCharged int
+		err := tx.QueryRow(`
+			SELECT EXISTS(
+				SELECT 1 FROM llm_usage_events
+				WHERE user_id=? AND operation_id=? AND success=1 AND logical_op=1 AND id!=?
+			)`, in.UserID, in.OperationID, id).Scan(&alreadyCharged)
+		if err != nil {
+			return "", err
+		}
+		if alreadyCharged != 0 {
+			in.LogicalOp = false
+			in.CreditsBurned = 0
+			quotaBurnCredits = 0
+			in.LoadedCostUSDMicro -= in.PerCallFeeUSDMicro
+			if in.LoadedCostUSDMicro < 0 {
+				in.LoadedCostUSDMicro = 0
+			}
+			if _, err := tx.Exec(`
+				UPDATE llm_usage_events
+				SET logical_op=0, credits_burned=0, loaded_cost_usd_micro=?
+				WHERE id=?`, in.LoadedCostUSDMicro, id); err != nil {
+				return "", err
+			}
+		}
 	}
 	if in.Success && in.LogicalOp && (in.InputTokens > 0 || in.OutputTokens > 0) {
 		_, err = tx.Exec(`

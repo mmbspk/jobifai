@@ -141,7 +141,7 @@ func TestReuse_ValidationFailureRetryAndCrashRecoveryDeduplicateBilling(t *testi
 	_, err = f.client.ChatValidated(coverCtx(), msgs, validProse)
 	require.NoError(t, err)
 	require.Equal(t, int32(2), f.calls.Load())
-	require.Equal(t, 1, f.events(t))
+	require.Equal(t, 2, f.events(t), "both successful provider attempts must be metered")
 	require.Equal(t, charged, f.quota.credits.Load())
 	// Simulate a restart after billing committed, before cache publication committed.
 	_, err = f.db.Exec(`UPDATE llm_generation_cache SET state='in_progress',response_text='',lease_until=datetime('now','-1 minute')`)
@@ -149,8 +149,25 @@ func TestReuse_ValidationFailureRetryAndCrashRecoveryDeduplicateBilling(t *testi
 	_, err = f.client.ChatValidated(coverCtx(), msgs, validProse)
 	require.NoError(t, err)
 	require.Equal(t, int32(3), f.calls.Load())
-	require.Equal(t, 1, f.events(t))
+	require.Equal(t, 3, f.events(t), "each successful provider attempt must be metered")
 	require.Equal(t, charged, f.quota.credits.Load())
+
+	var attemptCount, operationCount, logicalOperationCount int
+	var totalRawCost, totalCredits, minRawCost, maxRawCost int64
+	require.NoError(t, f.db.QueryRow(`
+		SELECT COUNT(DISTINCT attempt_id), COUNT(DISTINCT operation_id),
+			SUM(CASE WHEN logical_op=1 THEN 1 ELSE 0 END), SUM(raw_cost_usd_micro),
+			SUM(credits_burned), MIN(raw_cost_usd_micro), MAX(raw_cost_usd_micro)
+		FROM llm_usage_events WHERE user_id='u' AND success=1`,
+	).Scan(&attemptCount, &operationCount, &logicalOperationCount, &totalRawCost, &totalCredits, &minRawCost, &maxRawCost))
+	require.Equal(t, 3, attemptCount)
+	require.Equal(t, 1, operationCount)
+	require.Equal(t, 1, logicalOperationCount, "the reuse operation is charged once")
+	require.Positive(t, totalRawCost, "raw cost must include all provider attempts")
+	require.Positive(t, minRawCost)
+	require.Equal(t, minRawCost, maxRawCost, "each provider attempt uses the same fixture token usage")
+	require.Equal(t, minRawCost*3, totalRawCost, "raw cost is retained for every provider attempt")
+	require.Equal(t, charged, totalCredits)
 }
 
 func TestReuse_CanceledValidationReleasesLease(t *testing.T) {

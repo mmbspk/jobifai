@@ -40,6 +40,7 @@ func TestResourceUsageSummary_Empty(t *testing.T) {
 	assert.EqualValues(t, 0, resp["total_loaded_cost_usd_micro"])
 	assert.Nil(t, resp["browser_automation"])
 	assert.Nil(t, resp["document_render"])
+	assert.Nil(t, resp["server_compute"])
 }
 
 // TestResourceUsageSummary_KnownEvents inserts events and verifies the aggregate
@@ -56,6 +57,12 @@ func TestResourceUsageSummary_KnownEvents(t *testing.T) {
 	seedResourceEvent(t, db, userID, "browser_automation", isoFmt(now.Add(-2*time.Hour)), 1, 30000, true)
 	// Render: 1 event, 2 credits.
 	seedResourceEvent(t, db, userID, "document_render", isoFmt(now.Add(-3*time.Hour)), 2, 0, true)
+	seedResourceEvent(t, db, userID, "server_compute", isoFmt(now.Add(-4*time.Hour)), 0, 1500, true)
+	_, err := db.Exec(`UPDATE resource_usage_events
+		SET raw_cost_usd_micro=0, loaded_cost_usd_micro=0, pricing_status='unpriced',
+			work_category='profile_projection', unit='server_wall_ms'
+		WHERE user_id=? AND resource_type='server_compute'`, userID)
+	require.NoError(t, err)
 
 	w := authGet(t, router, "/api/admin/resource-usage/summary?period=30d", tok)
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
@@ -63,6 +70,10 @@ func TestResourceUsageSummary_KnownEvents(t *testing.T) {
 	var resp map[string]any
 	require.NoError(t, json.NewDecoder(w.Body).Decode(&resp))
 	assert.EqualValues(t, 4, resp["total_credits_burned"])
+	server := resp["server_compute"].(map[string]any)
+	assert.EqualValues(t, 1, server["events"])
+	assert.EqualValues(t, 1500, server["duration_ms"])
+	assert.EqualValues(t, 1, server["unpriced_events"])
 
 	ba := resp["browser_automation"].(map[string]any)
 	assert.EqualValues(t, 2, ba["events"])
@@ -73,6 +84,30 @@ func TestResourceUsageSummary_KnownEvents(t *testing.T) {
 	dr := resp["document_render"].(map[string]any)
 	assert.EqualValues(t, 1, dr["events"])
 	assert.EqualValues(t, 2, dr["credits_burned"])
+}
+
+func TestResourceUsageEvents_ReportsUnpricedServerWork(t *testing.T) {
+	svc, db := newTestServices(t)
+	router := handler.NewRouter(svc)
+	tok := adminTokenFor(t, router, db, "admin-res-server-work@example.com")
+	userID := createTestUser(t, db)
+	seedResourceEvent(t, db, userID, "server_compute", isoFmt(time.Now().UTC()), 0, 250, true)
+	_, err := db.Exec(`UPDATE resource_usage_events
+		SET raw_cost_usd_micro=0, loaded_cost_usd_micro=0, pricing_status='unpriced',
+			work_category='profile_projection', unit='server_wall_ms'
+		WHERE user_id=? AND resource_type='server_compute'`, userID)
+	require.NoError(t, err)
+
+	w := authGet(t, router, "/api/admin/resource-usage/events?period=30d&resource_type=server_compute", tok)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	var resp struct {
+		Events []map[string]any `json:"events"`
+	}
+	require.NoError(t, json.NewDecoder(w.Body).Decode(&resp))
+	require.Len(t, resp.Events, 1)
+	assert.Equal(t, "unpriced", resp.Events[0]["pricing_status"])
+	assert.Equal(t, "profile_projection", resp.Events[0]["work_category"])
+	assert.Equal(t, "server_wall_ms", resp.Events[0]["unit"])
 }
 
 // TestResourceUsageSummary_PeriodFilter verifies that events outside the
@@ -267,11 +302,116 @@ func TestEconomicsOverview_UnifiedTotals(t *testing.T) {
 
 	// resource sub-object.
 	res := resp["resource"].(map[string]any)
-	assert.EqualValues(t, 5, res["credits_burned"])  // 3 + 2
+	assert.EqualValues(t, 5, res["credits_burned"]) // 3 + 2
 	assert.EqualValues(t, 1, res["browser_events"])
 	assert.EqualValues(t, 1, res["render_events"])
 	assert.EqualValues(t, 30000, res["browser_duration_ms"])
 
 	// Unified totals: ai (10) + resource (5) = 15.
 	assert.EqualValues(t, 15, resp["total_credits_burned"])
+}
+
+func TestEconomicsOverview_PricingCoverage(t *testing.T) {
+	svc, db := newTestServices(t)
+	router := handler.NewRouter(svc)
+	tok := adminTokenFor(t, router, db, "admin-eco-pricing@example.com")
+	userID := createTestUser(t, db)
+
+	seedLLMEvent(t, db, userID, isoFmt(time.Now().UTC()), 0, false)
+	_, err := db.Exec(`UPDATE llm_usage_events SET pricing_status='priced' WHERE user_id=?`, userID)
+	require.NoError(t, err)
+	_, err = db.Exec(`
+		INSERT INTO llm_usage_events
+			(id, user_id, task, provider, requested_model, actual_model, pricing_status,
+			 raw_cost_usd_micro, loaded_cost_usd_micro, credits_burned)
+		VALUES ('estimated-event', ?, 'job_scoring', 'claude', 'unknown', 'unknown', 'estimated', 125, 0, 0),
+		       ('unpriced-event', ?, 'job_scoring', 'ollama', 'local', 'local', 'unpriced', 0, 0, 0)`,
+		userID, userID,
+	)
+	require.NoError(t, err)
+
+	w := authGet(t, router, "/api/admin/economics/overview?period=30d", tok)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	var resp struct {
+		AI struct {
+			PricingCoverage struct {
+				PricedCalls              int64 `json:"priced_calls"`
+				EstimatedCalls           int64 `json:"estimated_calls"`
+				UnpricedCalls            int64 `json:"unpriced_calls"`
+				PricedRawCostUSDMicro    int64 `json:"priced_raw_cost_usd_micro"`
+				EstimatedRawCostUSDMicro int64 `json:"estimated_raw_cost_usd_micro"`
+			} `json:"pricing_coverage"`
+		} `json:"ai"`
+	}
+	require.NoError(t, json.NewDecoder(w.Body).Decode(&resp))
+	assert.EqualValues(t, 1, resp.AI.PricingCoverage.PricedCalls)
+	assert.EqualValues(t, 1, resp.AI.PricingCoverage.EstimatedCalls)
+	assert.EqualValues(t, 1, resp.AI.PricingCoverage.UnpricedCalls)
+	assert.EqualValues(t, 10, resp.AI.PricingCoverage.PricedRawCostUSDMicro)
+	assert.EqualValues(t, 125, resp.AI.PricingCoverage.EstimatedRawCostUSDMicro)
+}
+
+func TestEconomicsOverview_UnitEconomicsAndUnpricedServerWork(t *testing.T) {
+	svc, db := newTestServices(t)
+	router := handler.NewRouter(svc)
+	tok := adminTokenFor(t, router, db, "admin-eco-units@example.com")
+	userID := createTestUser(t, db)
+	now := time.Now().UTC()
+
+	seedLLMEvent(t, db, userID, isoFmt(now.Add(-time.Hour)), 0, false)
+	_, err := db.Exec(`UPDATE llm_usage_events
+		SET application_id='app-1', raw_cost_usd_micro=1000, pricing_status='priced'
+		WHERE user_id=?`, userID)
+	require.NoError(t, err)
+	seedResourceEvent(t, db, userID, "document_render", isoFmt(now.Add(-time.Hour)), 0, 0, true)
+	_, err = db.Exec(`UPDATE resource_usage_events
+		SET application_id='app-1', raw_cost_usd_micro=500, pricing_status='priced', unit='render'
+		WHERE user_id=? AND resource_type='document_render'`, userID)
+	require.NoError(t, err)
+	seedResourceEvent(t, db, userID, "server_compute", isoFmt(now.Add(-time.Hour)), 0, 125, true)
+	_, err = db.Exec(`UPDATE resource_usage_events
+		SET raw_cost_usd_micro=0, loaded_cost_usd_micro=0, pricing_status='unpriced',
+			work_category='profile_projection', unit='server_wall_ms'
+		WHERE user_id=? AND resource_type='server_compute'`, userID)
+	require.NoError(t, err)
+
+	w := authGet(t, router, "/api/admin/economics/overview?period=30d", tok)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	var resp struct {
+		Resource struct {
+			ServerWorkEvents         int64 `json:"server_work_events"`
+			ServerWorkDurationMS     int64 `json:"server_work_duration_ms"`
+			ServerWorkUnpricedEvents int64 `json:"server_work_unpriced_events"`
+			ServerWorkCategories     []struct {
+				Category string `json:"category"`
+				Events   int64  `json:"events"`
+			} `json:"server_work_categories"`
+		} `json:"resource"`
+		UnitEconomics struct {
+			AttributedApplications        int64   `json:"attributed_applications"`
+			AttributedRawCostUSDMicro     int64   `json:"attributed_raw_cost_usd_micro"`
+			UnpricedAttributedEvents      int64   `json:"unpriced_attributed_events"`
+			RawCostPerApplicationUSD      float64 `json:"raw_cost_per_application_usd"`
+			SuccessfulDocuments           int64   `json:"successful_documents"`
+			PricedDocuments               int64   `json:"priced_documents"`
+			UnpricedDocuments             int64   `json:"unpriced_documents"`
+			DocumentRenderRawCostUSDMicro int64   `json:"document_render_raw_cost_usd_micro"`
+			RawCostPerDocumentUSD         float64 `json:"raw_cost_per_document_usd"`
+		} `json:"unit_economics"`
+	}
+	require.NoError(t, json.NewDecoder(w.Body).Decode(&resp))
+	assert.EqualValues(t, 1, resp.Resource.ServerWorkEvents)
+	assert.EqualValues(t, 125, resp.Resource.ServerWorkDurationMS)
+	assert.EqualValues(t, 1, resp.Resource.ServerWorkUnpricedEvents)
+	require.Len(t, resp.Resource.ServerWorkCategories, 1)
+	assert.Equal(t, "profile_projection", resp.Resource.ServerWorkCategories[0].Category)
+	assert.EqualValues(t, 1, resp.UnitEconomics.AttributedApplications)
+	assert.EqualValues(t, 1500, resp.UnitEconomics.AttributedRawCostUSDMicro)
+	assert.Zero(t, resp.UnitEconomics.UnpricedAttributedEvents)
+	assert.InDelta(t, 0.0015, resp.UnitEconomics.RawCostPerApplicationUSD, 1e-12)
+	assert.EqualValues(t, 1, resp.UnitEconomics.SuccessfulDocuments)
+	assert.EqualValues(t, 1, resp.UnitEconomics.PricedDocuments)
+	assert.Zero(t, resp.UnitEconomics.UnpricedDocuments)
+	assert.EqualValues(t, 500, resp.UnitEconomics.DocumentRenderRawCostUSDMicro)
+	assert.InDelta(t, 0.0005, resp.UnitEconomics.RawCostPerDocumentUSD, 1e-12)
 }

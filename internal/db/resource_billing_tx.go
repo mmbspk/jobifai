@@ -64,13 +64,13 @@ func RecordResourceBillingTx(tx *sql.Tx, e domain.ResourceUsageEvent, quotaBurnC
 			automation_run_id, application_id, job_id,
 			quantity, unit, duration_ms,
 			raw_cost_usd_micro, loaded_cost_usd_micro, credits_burned,
-			success, error_code, metadata_json, created_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))`,
+			success, error_code, pricing_status, work_category, metadata_json, created_at
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))`,
 		e.ID, e.UserID, string(e.ResourceType), e.OperationID, e.IdempotencyKey,
 		e.AutomationRunID, e.ApplicationID, e.JobID,
 		e.Quantity, e.Unit, e.DurationMS,
 		e.RawCostUSDMicro, loadedMicro, actualBurn,
-		success, e.ErrorCode, resourceMetadataOrEmpty(e.MetadataJSON),
+		success, e.ErrorCode, e.PricingStatus, e.WorkCategory, resourceMetadataOrEmpty(e.MetadataJSON),
 	)
 	if err != nil {
 		if strings.Contains(err.Error(), "UNIQUE") {
@@ -79,6 +79,47 @@ func RecordResourceBillingTx(tx *sql.Tx, e domain.ResourceUsageEvent, quotaBurnC
 		return "", err
 	}
 	return e.ID, nil
+}
+
+// RecordServerWorkTx records measured local processing without billing it.
+// The event is explicitly unpriced until a calibrated cost rate is configured.
+func RecordServerWorkTx(tx *sql.Tx, e domain.ResourceUsageEvent) error {
+	if e.UserID == "" || e.OperationID == "" || !validWorkCategory(e.WorkCategory) {
+		return errors.New("server work attribution requires user, operation, and category")
+	}
+	if e.DurationMS < 0 || e.Quantity < 0 {
+		return errors.New("server work attribution cannot have negative duration")
+	}
+	e.ResourceType = domain.ResourceTypeServerCompute
+	e.IdempotencyKey = "server-work:" + e.UserID + ":" + e.OperationID
+	e.PricingStatus = "unpriced"
+	e.Unit = "server_wall_ms"
+	e.RawCostUSDMicro = 0
+	e.LoadedCostUSDMicro = 0
+	e.CreditsBurned = 0
+	e.MetadataJSON = "{}"
+	if e.Success {
+		e.ErrorCode = ""
+	} else {
+		e.ErrorCode = "processing_failed"
+	}
+	_, err := RecordResourceBillingTx(tx, e, 0, nil)
+	if errors.Is(err, ErrResourceIdempotencyConflict) {
+		return nil
+	}
+	return err
+}
+
+func validWorkCategory(category string) bool {
+	if category == "" || len(category) > 64 {
+		return false
+	}
+	for _, r := range category {
+		if !(r >= 'a' && r <= 'z') && !(r >= '0' && r <= '9') && r != '_' {
+			return false
+		}
+	}
+	return true
 }
 
 func resourceMetadataOrEmpty(s string) string {

@@ -8,6 +8,8 @@ import (
 type LLMUsageEventInput struct {
 	UserID              string
 	Task                string
+	OperationID         string
+	AttemptID           string
 	Provider            string
 	RequestedModel      string
 	ActualModel         string
@@ -20,6 +22,7 @@ type LLMUsageEventInput struct {
 	RawCostUSDMicro     int64
 	LoadedCostUSDMicro  int64
 	CreditsBurned       int64
+	PerCallFeeUSDMicro  int64
 	LatencyMS           int64
 	Success             bool
 	LogicalOp           bool
@@ -32,6 +35,7 @@ type LLMUsageEventInput struct {
 	Attempt             int
 	PricingSource       string
 	PricingVersion      string
+	PricingStatus       string
 	PersonalProvider    bool
 	// Engine/attempt/platform dimensions for adaptive engine reporting (story #135).
 	Engine         string

@@ -95,3 +95,66 @@ func TestRecordBillingTx_QuotaFailureRollsBackEvent(t *testing.T) {
 	assert.Equal(t, int64(1), calls)
 	assert.Equal(t, int64(1000), trial)
 }
+
+func TestRecordBillingTx_ProviderAttemptsKeepRawCostAndChargeLogicalOperationOnce(t *testing.T) {
+	t.Parallel()
+	sqldb, err := appdb.Open(filepath.Join(t.TempDir(), "test.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = sqldb.Close() })
+
+	quotaCalls := 0
+	quotaUpdate := func(_ *sql.Tx, _ string, credits int64) error {
+		quotaCalls++
+		assert.Equal(t, int64(7), credits)
+		return nil
+	}
+	record := func(attemptID string, loadedCost int64) {
+		t.Helper()
+		tx, beginErr := sqldb.Begin()
+		require.NoError(t, beginErr)
+		_, recordErr := appdb.RecordBillingTx(tx, appdb.LLMUsageEventInput{
+			UserID:             "attempt-user",
+			Task:               "job_scoring",
+			OperationID:        "logical-op",
+			AttemptID:          attemptID,
+			Provider:           "claude",
+			RequestedModel:     "claude-sonnet-4-6",
+			ActualModel:        "claude-sonnet-4-6",
+			InputTokens:        100,
+			OutputTokens:       10,
+			RawCostUSDMicro:    500,
+			LoadedCostUSDMicro: loadedCost,
+			CreditsBurned:      7,
+			PerCallFeeUSDMicro: 200,
+			Success:            true,
+			LogicalOp:          true,
+			IdempotencyKey:     "logical-op:attempt:" + attemptID,
+		}, 7, quotaUpdate)
+		require.NoError(t, recordErr)
+		require.NoError(t, tx.Commit())
+	}
+
+	record("attempt-1", 950)
+	record("attempt-2", 950)
+
+	var eventCount, logicalCount, callCount int
+	var rawCost, loadedCost, creditsBurned, inputTokens int64
+	require.NoError(t, sqldb.QueryRow(`
+		SELECT COUNT(*), SUM(CASE WHEN logical_op=1 THEN 1 ELSE 0 END),
+			SUM(raw_cost_usd_micro), SUM(loaded_cost_usd_micro), SUM(credits_burned)
+		FROM llm_usage_events WHERE user_id='attempt-user'`,
+	).Scan(&eventCount, &logicalCount, &rawCost, &loadedCost, &creditsBurned))
+	require.NoError(t, sqldb.QueryRow(`
+		SELECT input_tokens, calls FROM usage_totals
+		WHERE user_id='attempt-user' AND model='claude-sonnet-4-6'`,
+	).Scan(&inputTokens, &callCount))
+
+	assert.Equal(t, 2, eventCount)
+	assert.Equal(t, 1, logicalCount)
+	assert.Equal(t, int64(1000), rawCost, "raw provider cost is retained for both attempts")
+	assert.Equal(t, int64(1700), loadedCost, "only the first attempt includes the logical-operation fee")
+	assert.Equal(t, int64(7), creditsBurned)
+	assert.Equal(t, 1, quotaCalls)
+	assert.Equal(t, int64(100), inputTokens, "usage totals include only the charged logical operation")
+	assert.Equal(t, 1, callCount)
+}
