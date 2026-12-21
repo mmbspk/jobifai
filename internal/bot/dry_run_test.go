@@ -84,7 +84,7 @@ func TestDryRunLiveInputPreservesPreparationAndRepeatSafeguards(t *testing.T) {
 		lazy.inputAnswered = map[string]bool{"review": tt.repeat}
 		_, err := b.prepareAnswerReviews(t.Context(), lazy, snap, interp, basicProfile())
 		require.NoError(t, err)
-		b.awaitCandidateInput(t.Context(), &rod.Page{}, lazy, pausedStepError("", 0, interp), nil)
+		_, _ = b.awaitCandidateInput(t.Context(), &rod.Page{}, lazy, pausedStepError("", 0, interp), nil)
 		require.Len(t, coord.calls, 1)
 		require.Equal(t, tt.live, coord.calls[0].Live)
 	}
