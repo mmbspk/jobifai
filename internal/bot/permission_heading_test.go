@@ -40,47 +40,7 @@ func TestPermissionReuseNativeHeading(t *testing.T) {
 				if mode == "broader" {
 					q = "Do you consent to a background check and facial biometric verification?"
 				}
-				coord := &fakeInputCoordinator{result: applicationinput.WaitResult{Outcome: applicationinput.Deferred, RequestIDs: []string{"ask"}}}
-				br := workerFixtureBrowser(t, func(raw string) string {
-					h := strings.Replace(linkedInWorkerHTML(linkedInExpectedID(raw), "Acme Inc."), "Coordinator at Acme Inc.", "Coordinator", 1)
-					if ai {
-						h = seekWorkerHTML(raw)
-						if !strings.Contains(raw, "/apply") {
-							h = strings.Replace(h, "<body>", "<body><main data-job-id='82345680'>", 1)
-							h = strings.Replace(h, "</body>", "<section data-automation='jobAdDetails'>"+strings.Repeat("Coordinate reliable services and maintain production applications. ", 10)+"</section></main></body>", 1)
-						}
-					}
-					return strings.Replace(h, `How soon can you leave?</label><input id="notice" required>`, q+`</label><select id="notice" required><option value="">Select</option><option>No</option><option>Yes</option></select>`, 1)
-				})
-				var complete bool
-				var err error
-				url := "https://www.linkedin.com/jobs/view/12345678/"
-				if ai {
-					url = "https://au.seek.com/job/82345680"
-					m := pageHookManager(t, pageHookDB(t))
-					m.scorer = &capturingScorer{}
-					m.userTypeChecker = func(string) (bool, bool) { return true, false }
-					m.EnableDryRun()
-					m.SetApplicationAnswers(r)
-					m.SetApplicationInput(coord)
-					m.seekBrowsers[pageTestUser] = br
-					store := config.NewStore(m.db)
-					require.NoError(t, store.Set(pageTestUser, "resume_profile", basicProfile()))
-					res, e := m.ApplyFromURL(t.Context(), pageTestUser, url, "", false)
-					err = e
-					complete = res.DryRun && e == nil
-				} else {
-					prof := basicProfile()
-					prof.ConfirmedAnswers = r.rules
-					b := New(Config{DryRun: true, DB: openMappingDB(t), UserID: "fixture", Platform: domain.PlatformLinkedIn, Profile: prof, RequireReview: true, InputCoordinator: coord, ApplicationAnswers: r})
-					job := linkedInJob{ID: "12345678", URL: url, Title: "Coordinator", Company: "Acme Inc."}
-					lazy := &lazyDocGen{b: b, ctx: t.Context(), job: job}
-					require.False(t, b.submitEasyApply(t.Context(), br, job, lazy, 8, "fixture", nil, llm.UsageSnapshot{}))
-					complete = lazy.prepareScanComplete
-				}
-				p := navigateAndWait(t, br, url)
-				val := p.MustEval("()=>localStorage.getItem('lastNotice')||''").String()
-				require.Zero(t, p.MustEval("()=>Number(localStorage.getItem('submits'))").Int())
+				complete, val, coord, err := runHeadingFixture(t, ai, q, r)
 				if mode == "allowed" {
 					require.NoError(t, err)
 					require.True(t, complete)
@@ -103,6 +63,52 @@ func TestPermissionReuseNativeHeading(t *testing.T) {
 			})
 		}
 	}
+}
+
+func runHeadingFixture(t *testing.T, ai bool, q string, r *headingAnswerStore) (bool, string, *fakeInputCoordinator, error) {
+	t.Helper()
+	coord := &fakeInputCoordinator{result: applicationinput.WaitResult{Outcome: applicationinput.Deferred, RequestIDs: []string{"ask"}}}
+	br := workerFixtureBrowser(t, func(raw string) string {
+		h := strings.Replace(linkedInWorkerHTML(linkedInExpectedID(raw), "Acme Inc."), "Coordinator at Acme Inc.", "Coordinator", 1)
+		if ai {
+			h = seekWorkerHTML(raw)
+			if !strings.Contains(raw, "/apply") {
+				h = strings.Replace(h, "<body>", "<body><main data-job-id='82345680'>", 1)
+				h = strings.Replace(h, "</body>", "<section data-automation='jobAdDetails'>"+strings.Repeat("Coordinate reliable services and maintain production applications. ", 10)+"</section></main></body>", 1)
+			}
+		}
+		return strings.Replace(h, `How soon can you leave?</label><input id="notice" required>`, q+`</label><select id="notice" required><option value="">Select</option><option>No</option><option>Yes</option></select>`, 1)
+	})
+	var complete bool
+	var err error
+	url := "https://www.linkedin.com/jobs/view/12345678/"
+	if ai {
+		url = "https://au.seek.com/job/82345680"
+		m := pageHookManager(t, pageHookDB(t))
+		m.scorer = &capturingScorer{}
+		m.userTypeChecker = func(string) (bool, bool) { return true, false }
+		m.EnableDryRun()
+		m.SetApplicationAnswers(r)
+		m.SetApplicationInput(coord)
+		m.seekBrowsers[pageTestUser] = br
+		store := config.NewStore(m.db)
+		require.NoError(t, store.Set(pageTestUser, "resume_profile", basicProfile()))
+		res, e := m.ApplyFromURL(t.Context(), pageTestUser, url, "", false)
+		err = e
+		complete = res.DryRun && e == nil
+	} else {
+		prof := basicProfile()
+		prof.ConfirmedAnswers = r.rules
+		b := New(Config{DryRun: true, DB: openMappingDB(t), UserID: "fixture", Platform: domain.PlatformLinkedIn, Profile: prof, RequireReview: true, InputCoordinator: coord, ApplicationAnswers: r})
+		job := linkedInJob{ID: "12345678", URL: url, Title: "Coordinator", Company: "Acme Inc."}
+		lazy := &lazyDocGen{b: b, ctx: t.Context(), job: job}
+		require.False(t, b.submitEasyApply(t.Context(), br, job, lazy, 8, "fixture", nil, llm.UsageSnapshot{}))
+		complete = lazy.prepareScanComplete
+	}
+	p := navigateAndWait(t, br, url)
+	val := p.MustEval("()=>localStorage.getItem('lastNotice')||''").String()
+	require.Zero(t, p.MustEval("()=>Number(localStorage.getItem('submits'))").Int())
+	return complete, val, coord, err
 }
 
 func TestPermissionHeadingRequiresNativeSource(t *testing.T) {

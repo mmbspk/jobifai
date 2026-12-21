@@ -800,7 +800,7 @@ const jsScanFieldsInner = `
 		              nativeType: el.tagName === 'TEXTAREA' ? 'textarea' : el.type,
 		              placeholder: el.placeholder || '', datePicker: datePickerSignal(el),
 		              a11yName: accessibleName(el), a11yRole: el.getAttribute('role') || '',
-		              group: sectionGroupFor(el), helpText: helpTextFor(el),
+		              applicationHeading: applicationHeading(el), group: sectionGroupFor(el), helpText: helpTextFor(el),
 		              inputType: (el.id.endsWith('-numeric') || el.type === 'number' || el.getAttribute('inputmode') === 'numeric')
 		                         ? 'numeric'
 		                         : (el.tagName === 'TEXTAREA' ? 'textarea' : (el.type || 'text')) });

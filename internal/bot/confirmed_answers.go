@@ -307,23 +307,27 @@ func permissionMethod(f SnapField) string {
 	return domain.PermissionMethod(f.Label, &domain.ApplicationAnswerField{Version: 1, Type: string(f.Type), Options: f.Options, Group: f.Group, HelpText: f.HelpText, Truncated: f.Truncated})
 }
 
-// permissionContext drops a verified page title only for an otherwise
-// exact permission. Never infer heading provenance from stored text.
-func permissionContext(snap StepSnapshot, f SnapField) SnapField {
-	if f.BrowserField == nil || f.Group == "" || f.BrowserField.ApplicationHeading != snap.Platform || normalizeLabel(f.BrowserField.Group) != f.Group {
-		return f
-	}
-	switch domain.Platform(snap.Platform) {
+// verifiedApplicationHeading requires scanner provenance as well as a title
+// matching this board and employer. Text alone cannot identify a page title.
+func verifiedApplicationHeading(snap StepSnapshot, f SnapField) bool {
+	b := f.BrowserField
+	return b != nil && b.Recovered == nil && b.ApplicationHeading == snap.Platform &&
+		normalizeLabel(b.Group) == f.Group && applicationTitle(snap.Platform, snap.EmployerKey, f.Group)
+}
+
+func applicationTitle(platform, employer, group string) bool {
+	switch domain.Platform(platform) {
 	case domain.PlatformLinkedIn:
-		employer := normalizeLabel(snap.EmployerKey)
-		if employer == "" || !strings.EqualFold(f.Group, "Apply to "+employer) {
-			return f
-		}
+		employer = normalizeLabel(employer)
+		return employer != "" && strings.EqualFold(group, "Apply to "+employer)
 	case domain.PlatformSeek:
-		if f.Group != "Your details" {
-			return f
-		}
-	default:
+		return group == "Your details"
+	}
+	return false
+}
+
+func permissionContext(snap StepSnapshot, f SnapField) SnapField {
+	if !verifiedApplicationHeading(snap, f) {
 		return f
 	}
 	candidate := f
