@@ -4,14 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"regexp"
-	"strconv"
 	"strings"
 	"text/template"
 	"time"
 	"unicode"
 
 	"github.com/user/jobifai/internal/domain"
+	"github.com/user/jobifai/internal/facts"
 	"github.com/user/jobifai/internal/llm"
 )
 
@@ -304,38 +303,8 @@ func stripJSON(s string) string {
 	return s
 }
 
-var reYear = regexp.MustCompile(`\b(19|20)\d{2}\b`)
-
-// parseYearsFromPeriod extracts start/end years from strings like
-// "Jan 2019 - Mar 2023", "2019 - Present", "2020 - 2022".
-func parseYearsFromPeriod(period string) (start, end int) {
-	matches := reYear.FindAllString(period, -1)
-	lower := strings.ToLower(period)
-	isPresent := strings.Contains(lower, "present") ||
-		strings.Contains(lower, "current") ||
-		strings.Contains(lower, "now")
-	now := time.Now().Year()
-	switch len(matches) {
-	case 0:
-		if isPresent {
-			return now, now
-		}
-		return 0, 0
-	case 1:
-		y, _ := strconv.Atoi(matches[0])
-		if isPresent {
-			return y, now
-		}
-		return y, y
-	default:
-		s, _ := strconv.Atoi(matches[0])
-		e, _ := strconv.Atoi(matches[len(matches)-1])
-		if isPresent {
-			e = now
-		}
-		return s, e
-	}
-}
+// now is the clock for tenure calculations; tests replace it.
+var now = time.Now
 
 // computeExperienceContext builds a factual tenure summary injected into the
 // cover letter prompt so the LLM uses pre-calculated values instead of
@@ -344,23 +313,26 @@ func computeExperienceContext(profile *domain.ResumeProfile) string {
 	if profile == nil || len(profile.ExperienceDetails) == 0 {
 		return ""
 	}
+	asOf := now()
 	var lines []string
+	var all []string
 	for _, exp := range profile.ExperienceDetails {
 		if exp.Company == "" || exp.EmploymentPeriod == "" {
 			continue
 		}
-		start, end := parseYearsFromPeriod(exp.EmploymentPeriod)
-		if start == 0 {
+		lo, hi, known, _, ok := facts.CompletedMonths([]string{exp.EmploymentPeriod}, asOf)
+		if !ok {
 			continue
 		}
-		years := end - start
-		if years < 1 {
-			years = 1
-		}
-		lines = append(lines, fmt.Sprintf("- %s: %d years", exp.Company, years))
+		all = append(all, exp.EmploymentPeriod)
+		lines = append(lines, fmt.Sprintf("- %s: %s", exp.Company, facts.FormatTenure(lo, hi, known)))
 	}
 	if len(lines) == 0 {
 		return ""
+	}
+	if len(lines) > 1 {
+		lo, hi, known, _, _ := facts.CompletedMonths(all, asOf)
+		lines = append(lines, fmt.Sprintf("- Total career (overlapping roles counted once): %s", facts.FormatTenure(lo, hi, known)))
 	}
 	return strings.Join(lines, "\n")
 }

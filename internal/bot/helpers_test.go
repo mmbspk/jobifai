@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"os"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/user/jobifai/internal/domain"
@@ -34,70 +33,6 @@ func TestDeduplicateTitle(t *testing.T) {
 			assert.Equal(t, tc.want, deduplicateTitle(tc.input))
 		})
 	}
-}
-
-// ── parseEmploymentYears ──────────────────────────────────────────────────────
-
-func TestParseEmploymentYears(t *testing.T) {
-	currentYear := time.Now().Year()
-	cases := []struct {
-		name      string
-		period    string
-		wantStart int
-		wantEnd   int
-	}{
-		{"empty", "", 0, 0},
-		{"full range", "Jan 2019 - Mar 2023", 2019, 2023},
-		{"present", "2020 - Present", 2020, currentYear},
-		{"current", "2018 - current", 2018, currentYear},
-		{"now", "2017 - now", 2017, currentYear},
-		{"single year only", "2021", 2021, 2021},
-		{"single year present", "2021 - present", 2021, currentYear},
-		{"year range no month", "2015 - 2019", 2015, 2019},
-		{"no years in string", "Not applicable", 0, 0},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			start, end := parseEmploymentYears(tc.period, currentYear)
-			assert.Equal(t, tc.wantStart, start, "start year")
-			assert.Equal(t, tc.wantEnd, end, "end year")
-		})
-	}
-}
-
-// ── totalExperienceYears ──────────────────────────────────────────────────────
-
-func TestTotalExperienceYears(t *testing.T) {
-	currentYear := time.Now().Year()
-
-	t.Run("nil profile", func(t *testing.T) {
-		assert.Equal(t, 0, totalExperienceYears(nil))
-	})
-
-	t.Run("two non-overlapping roles", func(t *testing.T) {
-		p := &domain.ResumeProfile{
-			ExperienceDetails: []domain.ExperienceDetail{
-				{EmploymentPeriod: "2015 - 2018"}, // 3 years
-				{EmploymentPeriod: "2019 - 2022"}, // 3 years
-			},
-		}
-		assert.Equal(t, 6, totalExperienceYears(p))
-	})
-
-	t.Run("one role to present", func(t *testing.T) {
-		p := &domain.ResumeProfile{
-			ExperienceDetails: []domain.ExperienceDetail{
-				{EmploymentPeriod: "2020 - Present"},
-			},
-		}
-		want := currentYear - 2020
-		assert.Equal(t, want, totalExperienceYears(p))
-	})
-
-	t.Run("empty experience", func(t *testing.T) {
-		p := &domain.ResumeProfile{}
-		assert.Equal(t, 0, totalExperienceYears(p))
-	})
 }
 
 // ── extractFirstNumber ────────────────────────────────────────────────────────
