@@ -34,12 +34,27 @@ var stopwords = map[string]bool{
 
 func terms(text string) map[string]bool {
 	out := map[string]bool{}
-	for _, w := range strings.FieldsFunc(strings.ToLower(text), func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) }) {
-		if len(w) >= 4 && !stopwords[w] {
-			out[w] = true
+	for _, w := range strings.FieldsFunc(text, func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) }) {
+		lw := strings.ToLower(w)
+		if (len(lw) >= 4 || isShortAcronym(w)) && !stopwords[lw] {
+			out[lw] = true
 		}
 	}
 	return out
+}
+
+// isShortAcronym keeps 2-3 character professional terms such as AWS, CPA, SQL
+// or RN. Only upper-case spellings count, so ordinary short words are ignored.
+func isShortAcronym(w string) bool {
+	if len(w) < 2 || len(w) > 3 {
+		return false
+	}
+	for _, r := range w {
+		if !unicode.IsUpper(r) && !unicode.IsDigit(r) {
+			return false
+		}
+	}
+	return true
 }
 
 func overlap(job map[string]bool, text string) int {
