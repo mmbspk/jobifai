@@ -712,12 +712,13 @@ var ErrAlreadyApplied = errors.New("already_applied")
 
 // ApplyFromURLResult is returned by Manager.ApplyFromURL.
 type ApplyFromURLResult struct {
-	Company      string
-	Role         string
-	Score        int
-	ScoreReason  string
-	JobID        string // set when ScoreWarning=true; use with existing approve/reject endpoints
-	ScoreWarning bool   // true = score below threshold; job saved in pending_review for confirmation
+	PendingReview bool
+	Company       string
+	Role          string
+	Score         int
+	ScoreReason   string
+	JobID         string // set when ScoreWarning=true; use with existing approve/reject endpoints
+	ScoreWarning  bool   // true = score below threshold; job saved in pending_review for confirmation
 	// InputRequestID is set when the application waited for, or is deferred
 	// on, a required answer instead of failing.
 	InputRequestID string
@@ -1413,6 +1414,10 @@ func (b *Bot) processLinkedInJob(ctx context.Context, br *rod.Browser, job linke
 	_ = jobPage.Timeout(30 * time.Second).WaitLoad()
 	resolution, resolveErr := waitLinkedInJob(ctx, jobPage, linkedInExpectedID(job.URL), job)
 	logLinkedInResolution(resolution, job, "", "classification")
+	if errors.Is(resolveErr, errLinkedInClosed) {
+		b.recordSkipped(job, "listing_closed", 0, errLinkedInClosed.Error(), nil)
+		return false
+	}
 	// A missing/ambiguous CTA does not invalidate verified job content. Score
 	// that content normally, but never try to apply while the control is unknown.
 	controlUnverified := resolveErr != nil && resolution.IdentityVerified && errors.Is(resolveErr, errLinkedInUnknown)

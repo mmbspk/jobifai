@@ -205,7 +205,7 @@ func classifyApplyOutcome(err error) AttemptOutcome {
 		return OutcomeCancelled
 	case errors.Is(err, context.DeadlineExceeded):
 		return OutcomeTimedOut
-	case isCandidateDeferral(err), isAnswerFormatHold(err):
+	case isCandidateDeferral(err), isAnswerFormatHold(err), onlyCause(err, errAnswerLimit):
 		return OutcomeBlocked
 	case errors.Is(err, errCandidateSkipped):
 		return OutcomeSkipped
@@ -228,6 +228,9 @@ func finishAttempt(db *sql.DB, ac *AttemptContext, outcome AttemptOutcome, stage
 	}
 	if outcome == OutcomeBlocked && stage == "apply" && reasonCode == "apply_error" && strings.Contains(reasonText, errAnswerFormatHold.Error()) {
 		reasonCode = "answer_format"
+	}
+	if outcome == OutcomeBlocked && stage == "apply" && reasonCode == "apply_error" && strings.Contains(reasonText, errAnswerLimit.Error()) {
+		reasonCode = "answer_limit"
 	}
 	if outcome == OutcomeSkipped && strings.Contains(reasonText, errCandidateSkipped.Error()) {
 		reasonCode = "candidate_skipped"

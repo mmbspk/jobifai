@@ -90,6 +90,10 @@ func TestAdmin_PipelineMetricsSeeded(t *testing.T) {
 	require.NoError(t, json.NewDecoder(wMe.Body).Decode(&me))
 	userID := me["id"].(string)
 	seedAdminPipeline(t, db, userID)
+	for i, flag := range []int{0, 1, 1} {
+		_, err := db.Exec("INSERT INTO jobs_approved_queue(job_id,user_id,platform,company,role,link,approved_at,needs_evaluation) VALUES(?,?,'seek','Co','Role','https://example.org',CURRENT_TIMESTAMP,?)", i, userID, flag)
+		require.NoError(t, err)
+	}
 
 	w := authGet(t, router, "/api/admin/overview", adminToken)
 	require.Equal(t, http.StatusOK, w.Code)
@@ -106,6 +110,8 @@ func TestAdmin_PipelineMetricsSeeded(t *testing.T) {
 	require.Equal(t, http.StatusOK, wSum.Code)
 	var summary map[string]any
 	require.NoError(t, json.NewDecoder(wSum.Body).Decode(&summary))
+	assert.Equal(t, float64(1), summary["approved_queue"])
+	assert.Equal(t, float64(2), summary["evaluation_queue"])
 	assert.Equal(t, float64(1), summary["applied"])
 	assert.Equal(t, float64(1), summary["skipped"])
 	assert.Equal(t, float64(1), summary["cannot_apply"])

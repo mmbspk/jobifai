@@ -21,6 +21,7 @@ type applyTaskBot struct {
 	started chan context.Context
 	release chan struct{}
 	calls   atomic.Int32
+	review  bool
 	fail    bool
 	err     error
 }
@@ -34,6 +35,9 @@ func (b *applyTaskBot) ApplyFromURL(ctx context.Context, _, _, _ string, _ bool)
 	case <-b.release:
 		if b.err != nil {
 			return bot.ApplyFromURLResult{}, b.err
+		}
+		if b.review {
+			return bot.ApplyFromURLResult{JobID: "held", PendingReview: true}, nil
 		}
 		if b.fail {
 			return bot.ApplyFromURLResult{}, errors.New("resume library needs review")
@@ -187,4 +191,19 @@ func TestApplyTask_RestartPreservesInterruptedResultWithoutReplay(t *testing.T) 
 	require.NoError(t, db.QueryRow("SELECT state,error FROM apply_url_tasks WHERE id=?", id).Scan(&state, &message))
 	require.Equal(t, "interrupted", state)
 	require.Contains(t, message, "Check the job site's application status")
+}
+
+func TestAIApplyReviewTaskNeverReportsSubmission(t *testing.T) {
+	svc, db := newTestServices(t)
+	b := &applyTaskBot{review: true, started: make(chan context.Context, 1), release: make(chan struct{})}
+	close(b.release)
+	svc.Bot = b
+	router := handler.NewRouter(svc)
+	token := registerAndLogin(t, router, "hold@example.com", "password123")
+	id := uuid.NewString()
+	require.Equal(t, 202, authPost(t, router, "/api/bot/apply-tasks", token, map[string]any{"id": id, "url": "https://au.seek.com/job/123", "force": true}).Code)
+	require.Eventually(t, func() bool {
+		var status string
+		return db.QueryRow("SELECT json_extract(response_json,'$.status') FROM apply_url_tasks WHERE id=? AND state='succeeded'", id).Scan(&status) == nil && status == "pending_review"
+	}, 3*time.Second, 10*time.Millisecond)
 }

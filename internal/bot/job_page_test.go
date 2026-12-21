@@ -3,6 +3,7 @@ package bot
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"github.com/go-rod/rod"
 	"github.com/go-rod/rod/lib/launcher"
@@ -258,4 +259,55 @@ func TestJobPageReadDoesNotKillAnActiveApplicationProfile(t *testing.T) {
 	}
 	require.Empty(t, manager.seekBrowsers)
 	require.Empty(t, manager.linkedInBrowsers)
+}
+
+func TestLinkedInReviewWaitsForAuthenticatedPage(t *testing.T) {
+	m := pageHookManager(t, pageHookDB(t))
+	br := workerFixtureBrowser(t, func(string) string {
+		return pageHookHTML("linkedin", "12345678", strings.Repeat("Develop reliable services. ", 12))
+	})
+	m.linkedInBrowsers[pageTestUser] = br
+	const url = "https://www.linkedin.com/jobs/view/12345678/"
+	p, owned, err := m.openReviewJobPage(t.Context(), nil, domain.GeneralSettings{}, pageTestUser, SubmitRequest{Link: url, Platform: "linkedin"})
+	require.NoError(t, err)
+	defer func() { _ = p.Close() }()
+	require.False(t, owned)
+	b := New(Config{UserID: pageTestUser, JobPageReader: m.pageReader, JobPageStore: m.pageStore})
+	r, err := b.readJobPage(t.Context(), p, domain.PlatformLinkedIn, linkedInJob{ID: "12345678", URL: url, Title: "Engineer", Company: "Acme"})
+	require.NoError(t, err)
+	require.True(t, r.Identity.Verified)
+	v, err := p.Eval("()=>sessionStorage.getItem('read-only-apply-click')==='true'")
+	require.NoError(t, err)
+	require.False(t, v.Value.Bool())
+}
+
+func TestLinkedInDirectClosedListingIsNeverAnApplyControl(t *testing.T) {
+	const notice = "<span>No longer accepting applications</span>"
+	const button = `<button aria-label="Easy Apply to this job" onclick="window.unexpectedApply=true">Easy Apply</button>`
+	for _, c := range []struct {
+		label, replacement string
+		closed             bool
+	}{
+		{"closed", notice, true},
+		{"missing", "", false},
+		{"recommendation", "<aside>" + notice + "</aside>", false},
+		{"hidden", "<div hidden>" + notice + "</div>", false},
+		{"conflict", "<div data-job-id='222'>" + notice + "</div>", false},
+		{"open", button, false},
+	} {
+		t.Run(c.label, func(t *testing.T) {
+			br := workerFixtureBrowser(t, func(string) string {
+				return strings.Replace(semanticLinkedInDescriptionFixture(""), button, c.replacement, 1)
+			})
+			p := navigateAndWait(t, br, "https://www.linkedin.com/jobs/view/123/")
+			r, err := resolveLinkedInJob(p, "123", false)
+			require.NoError(t, err)
+			require.Equal(t, c.closed, errors.Is(r.resolutionError(), errLinkedInClosed))
+			require.Equal(t, c.label == "open", r.IdentityVerified && r.Kind == "native")
+			if c.closed {
+				_, err = waitLinkedInJob(t.Context(), p, "123")
+				require.ErrorIs(t, err, errLinkedInClosed)
+			}
+		})
+	}
 }

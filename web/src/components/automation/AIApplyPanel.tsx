@@ -107,6 +107,7 @@ export function AIApplyPanel() {
   useEffect(() => {
     if (applyTask?.state && applyTask.state !== 'running') {
       void qc.invalidateQueries({ queryKey: ['bot-status'] })
+      void qc.invalidateQueries({ queryKey: ['review-pending'] })
       void qc.invalidateQueries({ queryKey: ['jobs-stats'] })
       void qc.invalidateQueries({ queryKey: ['jobs-applied'] })
       void qc.invalidateQueries({ queryKey: ['jobs-cannot-apply'] })
@@ -182,6 +183,7 @@ export function AIApplyPanel() {
     : resultStatus === 'input_deferred' ? readyToRetry ? 'Ready to retry' : 'Deferred'
     : applyError && applyTask?.state === 'cancelled' ? 'Cancelled'
     : applyError ? 'Failed' : applyResponse?.status === 'applied' ? 'Applied'
+    : applyResponse?.status === 'pending_review' ? 'Awaiting review'
     : applyResponse?.status === 'score_warning' ? 'Review score' : ''
   return (
     <div className="ai-apply">
@@ -272,6 +274,9 @@ export function AIApplyPanel() {
           <p className="text-sm text-[var(--color-text-muted)]">{readyToRetry
             ? 'Your answer is saved. Open View questions to retry this application.'
             : 'This application is deferred. Open View questions to review it.'}</p>
+        )}
+        {applyResponse?.status === 'pending_review' && !applyLoading && (
+          <p role="status">Saved for review. No application was submitted. <a className="underline" href="/review">Open review queue</a></p>
         )}
         {applyResponse?.status === 'already_applied' && !applyLoading && (
           <div className="relative rounded-xl border border-sky-500/30 bg-sky-500/5 p-5">

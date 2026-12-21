@@ -8,7 +8,7 @@ export function useManualReview() {
   const { user, loading } = useAuth()
   const settings = useGeneralSettings()
   return {
-    enabled: !loading && !!user?.id && settings.data?.require_review_before_submit === true,
+    enabled: !loading && !!user?.id && (settings.data?.require_review_before_submit === true || settings.data?.require_ai_apply_review_before_submit === true),
     loading: loading || (settings.data === undefined && settings.isPending),
     isError: settings.data === undefined && settings.isError,
     refetch: settings.refetch,

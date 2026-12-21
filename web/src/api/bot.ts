@@ -2,7 +2,7 @@ import { apiGet, apiPost, apiPut, type ApiRequestOpts } from './client'
 import type { BotStatus, BotRunLogs, PendingReview, TargetRole } from '../types'
 
 export interface ApplyURLResponse {
-  status: 'applied' | 'score_warning' | 'already_applied' | 'not_easy_apply' | 'awaiting_input' | 'input_deferred' | 'skipped'
+  status: 'pending_review' | 'applied' | 'score_warning' | 'already_applied' | 'not_easy_apply' | 'awaiting_input' | 'input_deferred' | 'skipped'
   message?: string
   /** Set while the application waits for an answer, or after it was deferred or skipped on one. */
   input_request_id?: string

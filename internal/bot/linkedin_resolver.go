@@ -16,6 +16,7 @@ import (
 )
 
 // These are recoverable listing decisions, not permanent application failures.
+var errLinkedInClosed = errors.New("LinkedIn is no longer accepting applications for this job")
 var errLinkedInIdentity = errors.New("job identity: LinkedIn listing could not be verified")
 var errLinkedInExternal = errors.New("LinkedIn listing requires external application")
 var errLinkedInUnknown = errors.New("LinkedIn application control could not be verified")
@@ -439,6 +440,9 @@ func waitLinkedInJob(ctx context.Context, page *rod.Page, expectedID string, job
 		if err != nil {
 			return result, err
 		}
+		if result.Reason == "listing_closed" {
+			return result, errLinkedInClosed
+		}
 		if result.IdentityVerified && result.Kind != "unknown" {
 			return result, nil
 		}
@@ -585,6 +589,9 @@ func (b *Bot) readLinkedInURLListing(ctx context.Context, page *rod.Page, job li
 }
 
 func (r linkedInResolution) resolutionError() error {
+	if r.Reason == "listing_closed" {
+		return errLinkedInClosed
+	}
 	if !r.IdentityVerified {
 		return fmt.Errorf("%w: expected %s, observed %s (%s)", errLinkedInIdentity, r.ExpectedID, r.ObservedID, r.Reason)
 	}

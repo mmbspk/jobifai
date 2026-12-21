@@ -52,6 +52,7 @@ const jsLinkedInResolve = `(expectedID, click = false, expandDescription = false
  // uniquely matching job-ID-tagged description. No wrapper classes, sibling
  // positions, div counts or generic full-page text establish ownership.
  const sduiPanes = new Map();
+ let closedListing=false;
  const jobLinkID = a => {
    try {
      const u=new URL(a.href,location.href);
@@ -182,6 +183,14 @@ const jsLinkedInResolve = `(expectedID, click = false, expandDescription = false
      if(owner && owner!==document.body && owner!==document.documentElement && !excluded(owner) && visible(owner)) {
        const owned=[owner,...all(owner,'[id], [data-job-id], [data-job-detail-id], [data-entity-urn], a[href]')].filter(el=>!excluded(el));
        const conflict=owned.some(el=>{const id=explicitID(el);return (id && id!==expectedID) || (el.matches('a[href]') && jobLinkID(el) && jobLinkID(el)!==expectedID);});
+     // A closed listing can lose its entire apply header. A closure notice
+     // is negative evidence only. It never authorizes a control or a click.
+     if(!conflict && !hasApplyControl && !submittedStatusCard(owner,descriptions[0])) {
+       closedListing=all(owner,'p,span,div,[role="status"]').some(el=>
+         !descriptions[0].contains(el) && !el.contains(descriptions[0]) && !excluded(el) &&
+         !nonReadingPanel(el) && visible(el) && el.childElementCount<=2 &&
+         /^(?:no longer accepting applications|applications (?:are )?closed)[.!]?$/i.test((el.innerText||'').trim()));
+     }
      // Submission removes the Apply action. A read-only status can still own
      // this listing when its explicit markers, declared metadata and one local
      // status card agree. Description text and recommendations are excluded.
@@ -290,7 +299,7 @@ const jsLinkedInResolve = `(expectedID, click = false, expandDescription = false
    const conflict=roots.some(root=>!excluded(root)&&visible(root)&&(foreignHeadingJob(root)||(ownID(root)&&ownID(root)!==expectedID)));
    const companies=all(document,'[aria-label^="Company,"]').filter(el=>!excluded(el));
    Object.assign(out.pane_diagnostics,{matching_banners:all(document,'[id^="JobDetails_ManageJobBanner_"]').filter(el=>el.id==='JobDetails_ManageJobBanner_'+expectedID&&!excluded(el)).length,displayed_companies:companies.filter(displayed).length,visible_companies:companies.filter(visible).length});
-   out.reason=scopes.length===0&&!conflict?'job_pane_structure_missing':'job_pane_not_unique';
+   out.reason=scopes.length===0&&!conflict?(closedListing?'listing_closed':'job_pane_structure_missing'):'job_pane_not_unique';
    return finish();
  }
  const root = scope;

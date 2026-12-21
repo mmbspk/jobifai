@@ -81,6 +81,7 @@ func applyUserApplicationFields(base, user domain.GeneralSettings, hasUser bool)
 	out := base
 	out.DefaultResumeMarket = user.DefaultResumeMarket
 	out.RequireReview = user.RequireReview
+	out.RequireAIApplyReview = user.RequireAIApplyReview
 	out.JobSuitabilityScore = user.JobSuitabilityScore
 	out.MaxJobsPerKeyword = user.MaxJobsPerKeyword
 	if out.MaxJobsPerKeyword == 0 {

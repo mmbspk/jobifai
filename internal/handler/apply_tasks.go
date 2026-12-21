@@ -206,6 +206,8 @@ func (h *BotHandlers) runApplyTask(ctx context.Context, userID string, t ApplyTa
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 			message = "AI Apply timed out. Check the job site's application status before retrying."
 		}
+	case res.PendingReview:
+		response["status"], response["message"] = "pending_review", "Waiting for your approval"
 	case res.ScoreWarning:
 		response["status"], response["score"], response["reasoning"] = "score_warning", res.Score, res.ScoreReason
 	default:

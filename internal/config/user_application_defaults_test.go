@@ -40,3 +40,15 @@ func TestApplyUnsetUserApplicationFields_PreservesExplicitZeroSuitabilityThresho
 	assert.Equal(t, 0, got.JobSuitabilityScore)
 	assert.Equal(t, 25, got.MaxJobsPerKeyword)
 }
+
+func TestAIReviewInheritsUntilExplicitlySet(t *testing.T) {
+	for _, bot := range []bool{true, false} {
+		s := domain.GeneralSettings{RequireReview: bot}
+		assert.Equal(t, bot, s.AIApplyReviewRequired())
+		for _, ai := range []bool{true, false} {
+			s.RequireAIApplyReview = &ai
+			assert.Equal(t, ai, s.AIApplyReviewRequired())
+			assert.Equal(t, bot, s.RequireReview)
+		}
+	}
+}

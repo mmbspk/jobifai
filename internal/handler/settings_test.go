@@ -264,3 +264,22 @@ func TestLinkedInDraft(t *testing.T) {
 	require.Equal(t, "https://www.linkedin.com/in/alex/", draft.PersonalInformation.LinkedIn)
 	require.NotContains(t, authGet(t, router, "/api/settings/resume", token).Body.String(), "extracted")
 }
+
+func TestReviewSwitchRoundTripAndLegacyUpdates(t *testing.T) {
+	svc, _ := newTestServices(t)
+	router := handler.NewRouter(svc)
+	token := registerAndLogin(t, router, "two-switches@example.com", "password123")
+	for _, want := range []bool{false, true} {
+		for _, legacy := range []bool{false, true} {
+			body := domain.GeneralSettings{JobSuitabilityScore: 7, RequireReview: !want}
+			if !legacy {
+				body.RequireAIApplyReview = &want
+			}
+			require.Equal(t, 200, authPost(t, router, "/api/settings/general", token, body).Code)
+			var got domain.GeneralSettings
+			require.NoError(t, json.NewDecoder(authGet(t, router, "/api/settings/general", token).Body).Decode(&got))
+			require.Equal(t, !want, got.RequireReview)
+			require.Equal(t, want, got.AIApplyReviewRequired())
+		}
+	}
+}

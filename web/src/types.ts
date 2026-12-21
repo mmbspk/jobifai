@@ -372,6 +372,7 @@ export interface GeneralSettings {
   human_behavior?: HumanBehaviorConfig
   default_resume_market?: string
   require_review_before_submit?: boolean
+  require_ai_apply_review_before_submit?: boolean
   job_suitability_score?: number
   max_jobs_per_keyword?: number
   halal_job_filter?: boolean

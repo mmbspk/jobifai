@@ -40,6 +40,8 @@ func listingFailureMessage(err error) (code, message string) {
 	switch {
 	case isCandidateDeferral(err):
 		return "answer_confirmation", "This application needs a supplied fact. Other eligible jobs can continue; review Application answers in Profile."
+	case onlyCause(err, errAnswerLimit):
+		return "answer_limit", errAnswerLimit.Error()
 	case isAnswerFormatHold(err):
 		return "answer_format", "A saved answer did not fit this employer's form. No new information is needed from you; other eligible jobs can continue."
 	case errors.Is(err, errLinkedInSubmissionUnknown):
