@@ -50,6 +50,15 @@ func TestForScoringJob_UnrelatedOlderRoleIsHeaderOnly(t *testing.T) {
 	assert.NotContains(t, got, "Administered medication")
 }
 
+func TestForScoringJob_ShortAcronymsMatchButShortWordsDoNot(t *testing.T) {
+	p := careerProfile()
+	p.ExperienceDetails[3].KeyResponsibilities = []string{"Prepared CPA filings", "Ran the old ward"}
+	got := scoringJSON(t, p, "Needs CPA licence")
+	assert.Contains(t, got, "Prepared CPA filings", "an upper-case short term links the older role")
+	got = scoringJSON(t, p, "Needs the old fox")
+	assert.NotContains(t, got, "Prepared CPA filings", "lower-case short words are not evidence")
+}
+
 func TestForScoringJob_TransferableSkillFromOlderRole(t *testing.T) {
 	p := careerProfile()
 	p.ExperienceDetails[3].SkillsAcquired = []string{"patient communication", "scheduling"}
