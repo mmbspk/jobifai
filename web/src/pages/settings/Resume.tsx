@@ -198,7 +198,7 @@ export function Resume() {
   // ── education ──────────────────────────────────────────────────────────────
   const edu = form.education_details ?? []
   function addEdu() {
-    setForm(f => ({ ...f, education_details: [...(f.education_details ?? []), {}] }))
+    setForm(f => ({ ...f, education_details: [...(f.education_details ?? []), { id: crypto.randomUUID() }] }))
     setEduKeys(k => [...k, crypto.randomUUID()])
   }
   function removeEdu(i: number) {
@@ -212,7 +212,7 @@ export function Resume() {
   // ── experience ────────────────────────────────────────────────────────────
   const exp = form.experience_details ?? []
   function addExp() {
-    setForm(f => ({ ...f, experience_details: [...(f.experience_details ?? []), {}] }))
+    setForm(f => ({ ...f, experience_details: [...(f.experience_details ?? []), { id: crypto.randomUUID() }] }))
     setExpKeys(k => [...k, crypto.randomUUID()])
   }
   function removeExp(i: number) {
@@ -230,7 +230,7 @@ export function Resume() {
   // ── projects ──────────────────────────────────────────────────────────────
   const projects = form.projects ?? []
   function addProject() {
-    setForm(f => ({ ...f, projects: [...(f.projects ?? []), {}] }))
+    setForm(f => ({ ...f, projects: [...(f.projects ?? []), { id: crypto.randomUUID() }] }))
     setProjectKeys(k => [...k, crypto.randomUUID()])
   }
   function removeProject(i: number) {
@@ -247,7 +247,7 @@ export function Resume() {
   // ── certifications ────────────────────────────────────────────────────────
   const certs = form.certifications ?? []
   function addCert() {
-    setForm(f => ({ ...f, certifications: [...(f.certifications ?? []), {}] }))
+    setForm(f => ({ ...f, certifications: [...(f.certifications ?? []), { id: crypto.randomUUID() }] }))
     setCertKeys(k => [...k, crypto.randomUUID()])
   }
   function removeCert(i: number) {
@@ -261,7 +261,7 @@ export function Resume() {
   // ── publications ──────────────────────────────────────────────────────────
   const pubs = form.publications ?? []
   function addPub() {
-    setForm(f => ({ ...f, publications: [...(f.publications ?? []), {}] }))
+    setForm(f => ({ ...f, publications: [...(f.publications ?? []), { id: crypto.randomUUID() }] }))
     setPubKeys(k => [...k, crypto.randomUUID()])
   }
   function removePub(i: number) {
@@ -275,7 +275,7 @@ export function Resume() {
   // ── presentations ─────────────────────────────────────────────────────────
   const pres = form.presentations ?? []
   function addPres() {
-    setForm(f => ({ ...f, presentations: [...(f.presentations ?? []), {}] }))
+    setForm(f => ({ ...f, presentations: [...(f.presentations ?? []), { id: crypto.randomUUID() }] }))
     setPresKeys(k => [...k, crypto.randomUUID()])
   }
   function removePres(i: number) {
@@ -289,7 +289,7 @@ export function Resume() {
   // ── grants ────────────────────────────────────────────────────────────────
   const grants = form.grants ?? []
   function addGrant() {
-    setForm(f => ({ ...f, grants: [...(f.grants ?? []), {}] }))
+    setForm(f => ({ ...f, grants: [...(f.grants ?? []), { id: crypto.randomUUID() }] }))
     setGrantKeys(k => [...k, crypto.randomUUID()])
   }
   function removeGrant(i: number) {
@@ -303,7 +303,7 @@ export function Resume() {
   // ── languages ────────────────────────────────────────────────────────────
   const lang = form.languages ?? []
   function addLang() {
-    setForm(f => ({ ...f, languages: [...(f.languages ?? []), { language: '', proficiency: '' }] }))
+    setForm(f => ({ ...f, languages: [...(f.languages ?? []), { id: crypto.randomUUID(), language: '', proficiency: '' }] }))
     setLangKeys(k => [...k, crypto.randomUUID()])
   }
   function removeLang(i: number) {

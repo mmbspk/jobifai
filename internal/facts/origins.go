@@ -26,6 +26,9 @@ func profileOrigins(user string, p *domain.ResumeProfile, source string) (origin
 		for _, e := range f.Evidence {
 			if e.Source == "profile" {
 				out[e.Path] = origin{e.Revision, source}
+				if e.RecordPath != "" {
+					out[e.RecordPath] = origin{e.Revision, source}
+				}
 			}
 		}
 	}
@@ -112,7 +115,11 @@ func (p *Projection) applyOrigins(o origins) {
 				continue
 			}
 			e.Origin = "candidate"
-			if v, ok := o[e.Path]; ok && v.Revision == e.Revision {
+			v, ok := o[e.RecordPath]
+			if !ok {
+				v, ok = o[e.Path]
+			}
+			if ok && v.Revision == e.Revision {
 				e.Origin = v.Source
 			}
 		}

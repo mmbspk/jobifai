@@ -31,11 +31,11 @@ func TestSettings_ApplicationDefaultsRoundTripAndInvalidSavePreservesProfile(t *
 		require.NoError(t, json.NewDecoder(response.Body).Decode(&got))
 		return got
 	}
-	require.Equal(t, profile, read())
+	require.Equal(t, profile, read().WithoutRecordIDs())
 	invalid := profile
 	invalid.ApplicationDefaults.CustomAnswers = []domain.ApplicationAnswer{{Question: "Travel?"}}
 	response = authPost(t, router, "/api/settings/resume", token, invalid)
 	require.Equal(t, http.StatusBadRequest, response.Code)
 	require.Contains(t, response.Body.String(), "both a question and an answer")
-	require.Equal(t, profile, read())
+	require.Equal(t, profile, read().WithoutRecordIDs())
 }

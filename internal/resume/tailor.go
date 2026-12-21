@@ -137,7 +137,8 @@ type promptData struct {
 // TailorProfile rewrites profile JSON targeting the given job description.
 // jobDesc may be prefixed with market instructions via the caller.
 func (t *Tailor) TailorProfile(ctx context.Context, profile *domain.ResumeProfile, jobDesc string) (*domain.ResumeProfile, error) {
-	in, err := json.Marshal(map[string]any{"profile": profile, "job_description": jobDesc})
+	trimmed := ForTailoring(profile)
+	in, err := json.Marshal(map[string]any{"profile": trimmed, "job_description": jobDesc})
 	if err != nil {
 		return nil, fmt.Errorf("tailor: marshal input: %w", err)
 	}
@@ -151,6 +152,9 @@ func (t *Tailor) TailorProfile(ctx context.Context, profile *domain.ResumeProfil
 		if err := json.Unmarshal([]byte(raw), &tailored); err != nil {
 			return "", fmt.Errorf("tailor: parse output: %w", err)
 		}
+		tailored.ApplicationDefaults = domain.ApplicationDefaults{}
+		tailored.ConfirmedAnswers = nil
+		clearRecordIDs(&tailored)
 		if err := domain.ValidateResumeContent(&tailored); err != nil {
 			return "", err
 		}

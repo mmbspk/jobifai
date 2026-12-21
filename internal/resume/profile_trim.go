@@ -34,33 +34,36 @@ func ForScoring(p *domain.ResumeProfile) domain.ResumeProfile {
 			FieldOfStudy:   e.FieldOfStudy,
 		}
 	}
-	return domain.ResumeProfile{
+	out := domain.ResumeProfile{
 		Summary:            p.Summary,
 		Skills:             p.Skills,
 		ExperienceDetails:  capExperience(p.ExperienceDetails, 3, 3),
 		EducationDetails:   edu,
 		PromptInstructions: p.PromptInstructions,
 	}
+	clearRecordIDs(&out)
+	return out
 }
 
 // ForCoverLetter returns a trimmed profile for cover letter generation.
-// Keeps: summary, skills, recent 3 roles (5 bullets each), application_defaults.
+// Keeps: contact details, summary, skills, recent 3 roles (5 bullets each).
 // Drops: certifications, presentations, grants, interests, publications, education details.
 func ForCoverLetter(p *domain.ResumeProfile) domain.ResumeProfile {
 	if p == nil {
 		return domain.ResumeProfile{}
 	}
-	return domain.ResumeProfile{
+	out := domain.ResumeProfile{
 		PersonalInformation: p.PersonalInformation,
 		Summary:             p.Summary,
 		Skills:              p.Skills,
 		ExperienceDetails:   capExperience(p.ExperienceDetails, 3, 5),
-		ApplicationDefaults: p.ApplicationDefaults,
 		PromptInstructions:  p.PromptInstructions,
 	}
+	clearRecordIDs(&out)
+	return out
 }
 
-// ForTailoring returns a profile with only interests stripped.
+// ForTailoring excludes application-only answers and internal record IDs.
 // The tailoring prompt explicitly requires publications, grants, and presentations.
 func ForTailoring(p *domain.ResumeProfile) domain.ResumeProfile {
 	if p == nil {
@@ -68,6 +71,9 @@ func ForTailoring(p *domain.ResumeProfile) domain.ResumeProfile {
 	}
 	out := *p
 	out.Interests = nil
+	out.ApplicationDefaults = domain.ApplicationDefaults{}
+	out.ConfirmedAnswers = nil
+	clearRecordIDs(&out)
 	return out
 }
 
@@ -94,7 +100,7 @@ func ForFormFilling(p *domain.ResumeProfile) domain.ResumeProfile {
 			Industry:         e.Industry,
 		}
 	}
-	return domain.ResumeProfile{
+	out := domain.ResumeProfile{
 		PersonalInformation: p.PersonalInformation,
 		ApplicationDefaults: p.ApplicationDefaults,
 		Skills:              skills,
@@ -102,4 +108,10 @@ func ForFormFilling(p *domain.ResumeProfile) domain.ResumeProfile {
 		Languages:           p.Languages,
 		EducationDetails:    p.EducationDetails,
 	}
+	clearRecordIDs(&out)
+	return out
+}
+
+func clearRecordIDs(p *domain.ResumeProfile) {
+	*p = p.WithoutRecordIDs()
 }

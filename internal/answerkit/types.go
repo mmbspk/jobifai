@@ -142,11 +142,14 @@ func (r Requirement) Key() string {
 }
 
 type Evidence struct {
-	Origin   string `json:"origin,omitempty"` // cv|linkedin|candidate for profile evidence
-	Source   string `json:"source"`           // profile|preferences|confirmation
-	Path     string `json:"path"`
-	Revision string `json:"revision"`
-	Quote    string `json:"quote,omitempty"`
+	Origin         string `json:"origin,omitempty"` // cv|linkedin|candidate for profile evidence
+	Source         string `json:"source"`           // profile|preferences|confirmation
+	Path           string `json:"path"`
+	RecordID       string `json:"record_id,omitempty"`
+	RecordRevision string `json:"record_revision,omitempty"`
+	RecordPath     string `json:"record_path,omitempty"`
+	Revision       string `json:"revision"`
+	Quote          string `json:"quote,omitempty"`
 }
 
 type Fact struct {

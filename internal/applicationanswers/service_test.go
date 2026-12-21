@@ -10,6 +10,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/user/jobifai/internal/applicationanswers"
 	"github.com/user/jobifai/internal/config"
@@ -41,6 +42,7 @@ func TestApplicationAnswerPatchPreservesLegacyFactsAndConcurrentCV(t *testing.T)
 	no := false
 	amount := 150000.0
 	initial := domain.ResumeProfile{Summary: "Original CV", ApplicationDefaults: domain.ApplicationDefaults{RequiresSponsorship: &no, WorkRights: []domain.ApplicationWorkRight{{Country: "Australia", Status: "Permanent resident", RequiresSponsorship: &no}, {Country: "Germany", Status: "Unknown"}}, SalaryRange: &domain.ApplicationSalaryRange{Minimum: &amount, Currency: "AUD", PayPeriod: "year", Basis: "base", IncludesBenefits: &no}, CustomAnswers: []domain.ApplicationAnswer{{Question: "Travel?", Answer: "Occasional", Country: "Australia"}}, FormAnswers: map[string]string{"mapping_legacy": "Saved answer"}}}
+	facts.EnsureRecordIDs("candidate", &initial)
 	require.NoError(t, cfg.Set("candidate", "resume_profile", initial))
 	view, err := svc.Get(context.Background(), "candidate")
 	require.NoError(t, err)
@@ -377,6 +379,29 @@ func TestApplicationAnswerCommonCorrectionKeepsOtherMissingFactsActionable(t *te
 	require.Equal(t, 1, page.UnresolvedCount)
 }
 
+func TestProfileContentRevisionsIgnoreRecordIDs(t *testing.T) {
+	first := domain.ResumeProfile{
+		ExperienceDetails: []domain.ExperienceDetail{{Company: "Example", Position: "Coordinator"}},
+		Certifications:    []domain.Certification{{Name: "Safety Certificate"}},
+		ApplicationDefaults: domain.ApplicationDefaults{
+			WorkRights:    []domain.ApplicationWorkRight{{Country: "Australia", Status: "Permanent resident"}},
+			CustomAnswers: []domain.ApplicationAnswer{{Question: "Travel?", Answer: "Occasional"}},
+		},
+	}
+	second := first
+	second.ExperienceDetails = append([]domain.ExperienceDetail(nil), first.ExperienceDetails...)
+	second.Certifications = append([]domain.Certification(nil), first.Certifications...)
+	second.ApplicationDefaults.WorkRights = append([]domain.ApplicationWorkRight(nil), first.ApplicationDefaults.WorkRights...)
+	second.ApplicationDefaults.CustomAnswers = append([]domain.ApplicationAnswer(nil), first.ApplicationDefaults.CustomAnswers...)
+	second.ExperienceDetails[0].ID = "32be1278-8a91-4bc4-a1d4-0b44d1ff0b21"
+	second.Certifications[0].ID = "d3cbeb51-a3ce-4b79-82a6-e9723e671623"
+	second.ApplicationDefaults.WorkRights[0].ID = "90772867-0b3f-4f3d-b8ea-5fae7ad11060"
+	second.ApplicationDefaults.CustomAnswers[0].ID = "475c34e1-d5c3-4f17-bc01-2691106d325c"
+
+	assert.Equal(t, applicationanswers.ProfileRevision(&first), applicationanswers.ProfileRevision(&second))
+	assert.Equal(t, applicationanswers.AnswersRevision(&first, domain.WorkPreferences{}), applicationanswers.AnswersRevision(&second, domain.WorkPreferences{}))
+}
+
 func TestLinkedInSourceFollowsOnlyMatchingProfileFacts(t *testing.T) {
 	svc, _, _ := setup(t)
 	ctx := context.Background()
@@ -396,6 +421,37 @@ func TestLinkedInSourceFollowsOnlyMatchingProfileFacts(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "candidate", view.Sources["notice_period"].Source)
 	require.Empty(t, view.Sources["notice_period"].Evidence)
+}
+
+func TestImportedRecordEvidenceFollowsStableIDsAfterReordering(t *testing.T) {
+	svc, _, database := setup(t)
+	ctx := context.Background()
+	profile := domain.ResumeProfile{ExperienceDetails: []domain.ExperienceDetail{
+		{Company: "Same employer", Position: "Coordinator", EmploymentPeriod: "2019-2021"},
+		{Company: "Same employer", Position: "Supervisor", EmploymentPeriod: "2021-2024"},
+	}}
+	importID, err := svc.CaptureImport(ctx, "candidate", &profile, nil, "linkedin")
+	require.NoError(t, err)
+	firstID := profile.ExperienceDetails[0].ID
+	secondID := profile.ExperienceDetails[1].ID
+	require.NoError(t, svc.SaveProfileWithImport(ctx, "candidate", &profile, "", importID))
+
+	profile.ExperienceDetails[0], profile.ExperienceDetails[1] = profile.ExperienceDetails[1], profile.ExperienceDetails[0]
+	require.NoError(t, svc.SaveProfile(ctx, "candidate", &profile, ""))
+	store := &facts.Store{DB: database}
+	projection, err := store.Refresh(ctx, "candidate")
+	require.NoError(t, err)
+
+	origins := map[string]string{}
+	for _, fact := range projection.Facts {
+		for _, evidence := range fact.Evidence {
+			if evidence.Source == "profile" && evidence.RecordID != "" {
+				origins[evidence.RecordID] = evidence.Origin
+			}
+		}
+	}
+	assert.Equal(t, "linkedin", origins[firstID])
+	assert.Equal(t, "linkedin", origins[secondID])
 }
 
 func TestImportedProfileEvidenceWithoutAnswerSuggestions(t *testing.T) {
