@@ -110,6 +110,12 @@ Do not treat wall-time as CPU utilization or as evidence that server processing 
 A future calibrated rate must be based on measured infrastructure spend; adding measurement
 does not automatically enable charges.
 
+For capacity planning, an admin may add `server_usd_per_hour=<rate>` to
+`GET /api/admin/economics/overview`. The response then includes
+`resource.server_work_scenario_cost_usd_micro` (measured wall-time × the supplied rate). This is a
+stateless what-if estimate: it is not stored, never billed, and never added to the priced
+totals. Without the parameter, no rate is assumed.
+
 ## Configuration
 
 All settings live under Admin → Defaults → Resource metering.
