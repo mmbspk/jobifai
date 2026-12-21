@@ -45,18 +45,24 @@ def run_revision(ref, *, baseline=False):
 def compare(before, after):
     if before.keys() != after.keys():
         raise ValueError("Incompatible metrics")
+    if "latency_p95_us" not in before:
+        raise ValueError("Missing latency metric")
     for row in (before, after):
         if any(type(v) is not int or v < 0 for v in row.values()):
             raise ValueError("Invalid counter")
         if (row["questions"] != 6 or row["waits"] != 2 or
                 row["timeouts"] + row["resumes"] != row["waits"] or
+                row["abstentions"] != row["candidate_prompts"] or
+                row["correct_abstentions"] > row["abstentions"] or
                 sum(row[k] for k in ("candidate_prompts", "wrong_reuse", "correct_reuse",
                                      "other_holds")) != row["questions"]):
             raise ValueError("Inconsistent fixture totals")
     delta = {key: after[key] - before[key] for key in after}
     passed = (after["wrong_reuse"] == after["other_holds"] == 0
               and after["correct_reuse"] == 4 and after["candidate_prompts"] == 2
+              and after["correct_abstentions"] == after["abstentions"] == 2
               and after["repeat_prompts"] == 0 and after["timeouts"] == 1
+              and after["latency_p95_us"] <= 2_000_000
               and all(delta[key] <= 0 for key in
                       ("repeat_prompts", "timeouts", "provider_calls", "reference_cost_micro_usd")))
     return delta, passed

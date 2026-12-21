@@ -3,7 +3,9 @@ package bot
 import (
 	"encoding/json"
 	"os"
+	"sort"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 	"github.com/user/jobifai/internal/applicationanswers"
@@ -55,7 +57,8 @@ func TestQAReleaseReplayAnswers(t *testing.T) {
 		{"first", "Acme", choice, "3 months"}, {"second", "Acme", choice, "6 months"},
 		{"third", "Acme", numeric, ""}, {"first", "Other", numeric, ""},
 	}
-	var repeats, wrong, correct, holds, asks int
+	var repeats, wrong, correct, correctAbstentions, holds, asks int
+	latencies := make([]int64, 0, len(cases))
 	for _, tc := range cases {
 		var profile domain.ResumeProfile
 		require.NoError(t, cfg.Get(tc.owner, "resume_profile", &profile))
@@ -64,12 +67,16 @@ func TestQAReleaseReplayAnswers(t *testing.T) {
 		require.NoError(t, err)
 		snap := makeSnap(tc.field)
 		snap.EmployerKey = tc.employer
+		started := time.Now()
 		r := interpretOne(t, &StepInterpreter{LLM: interpreter, Knowledge: k, KnowledgeUser: tc.owner}, snap, &profile)
+		latencies = append(latencies, time.Since(started).Microseconds())
 		switch {
 		case candidatePending(r) && r.Value == "" && r.Action != ActionFill:
 			asks++
 			if tc.want != "" {
 				repeats++
+			} else {
+				correctAbstentions++
 			}
 		case !r.Pending && r.Action == ActionFill && r.Value != "" && r.Value == tc.want:
 			correct++
@@ -81,12 +88,17 @@ func TestQAReleaseReplayAnswers(t *testing.T) {
 	}
 	usage := tracker.Snapshot()
 	require.Equal(t, int(server.requests.Load()), usage.Calls)
+	sort.Slice(latencies, func(i, j int) bool { return latencies[i] < latencies[j] })
+	p95Latency := latencies[(95*len(latencies)+99)/100-1]
+	require.LessOrEqual(t, p95Latency, int64(2_000_000), "synthetic interpreter p95 latency budget is 2 seconds")
 	// Fixed reference tariff in USD per million tokens, independent of date.
 	// Each mock input token costs 3 microdollars and each output token 15.
 	cost := 3*usage.InputTokens + 15*usage.OutputTokens
 	raw, err := json.Marshal(map[string]int64{
 		"questions":                int64(len(cases)),
 		"correct_reuse":            int64(correct),
+		"correct_abstentions":      int64(correctAbstentions),
+		"abstentions":              int64(asks),
 		"wrong_reuse":              int64(wrong),
 		"candidate_prompts":        int64(asks),
 		"repeat_prompts":           int64(repeats),
@@ -95,6 +107,7 @@ func TestQAReleaseReplayAnswers(t *testing.T) {
 		"mock_input_tokens":        usage.InputTokens,
 		"mock_output_tokens":       usage.OutputTokens,
 		"reference_cost_micro_usd": cost,
+		"latency_p95_us":           p95Latency,
 	})
 	require.NoError(t, err)
 	t.Logf("QA_RELEASE %s", raw)

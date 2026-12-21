@@ -56,6 +56,16 @@ jobs:
       CI_GO_FINGERPRINT: ${{ needs.changes.outputs.go_fingerprint }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Verify Q&A release baseline and seeded regression gate
+        run: |
+          python3 -m unittest discover -s scripts -p test_qa_release_replay.py
+          python3 scripts/qa_release_replay.py --candidate "$GITHUB_SHA"
       - name: Identify the Go runner image
         id: runtime
         run: python3 -c 'import os; print("image=" + os.environ.get("ImageVersion", "unknown"))' >> "$GITHUB_OUTPUT"
@@ -68,11 +78,6 @@ jobs:
       - name: Verify reused Go checks
         if: ${{ steps.go-cache.outputs.cache-hit == 'true' }}
         run: python3 scripts/ci_plan.py verify-go
-      - uses: actions/setup-go@v5
-        if: ${{ steps.go-cache.outputs.cache-hit != 'true' }}
-        with:
-          go-version-file: go.mod
-          cache: true
       - uses: actions/setup-node@v4
         if: ${{ steps.go-cache.outputs.cache-hit != 'true' && needs.changes.outputs.browser == 'true' }}
         with:

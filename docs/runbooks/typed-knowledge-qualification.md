@@ -4,6 +4,47 @@ Qualification evidence for epic #242 on the shared AI Apply and Automation Bot p
 
 Record the build SHA and CI run when signing off. Evidence below is automated and offline unless marked otherwise. Nothing here claims a fully initialised universal question map.
 
+## ATS Q&A regression baseline (#262)
+
+This baseline is the pre-feature gate for epic #261. Extend the existing shared path and its fixtures; do not create a second answer store or interpreter. Owners and extension points:
+
+| Responsibility | Owner / extension point | Existing regression evidence |
+| --- | --- | --- |
+| Profile and imported evidence | `applicationanswers.Service`; [service.go](../../internal/applicationanswers/service.go), [linkedin_import.go](../../internal/handler/linkedin_import.go), [settings.go](../../internal/handler/settings.go) | `TestApplicationAnswerPatchPreservesLegacyFactsAndConcurrentCV`, `TestLinkedInSourceFollowsOnlyMatchingProfileFacts`, `TestImportedProfileEvidenceWithoutAnswerSuggestions`, `TestSettings_ResumeUpload_YAML_NoLLMConfigured` |
+| Private facts, ownership and projection refresh | [facts.Store](../../internal/facts/store.go), [projection.go](../../internal/facts/projection.go) | `TestPreEpicDatabaseUpgradesWithoutAProfileSave`, `TestOwnedProjectionIsScopedStaleAfterSavesAndRebuiltFromSources`, `TestApplicationAnswerStaleProfileAndCrossUserActions` |
+| Shared meanings and answer resolution | [knowledge package](../../internal/knowledge/knowledge.go), [bot interpreter](../../internal/bot/knowledge.go) | `TestQuestionCorpusMeasuresProviderCalls`, `TestQuestionCorpusCatalogProviderCalls`, `TestSampledHitsUseTheModelAndRejectedFactAnswersDisputeTheMeaning`, `TestQAReleaseReplayAnswers` |
+| Candidate reviews and manual answer path | [applicationanswers/reviews.go](../../internal/applicationanswers/reviews.go), [application_input.go](../../internal/handler/application_input.go), [ApplicationInputItem.tsx](../../web/src/components/applicationInput/ApplicationInputItem.tsx) | `TestApplicationInputHTTP_AnswerResumesLiveApplication`, `TestReviewSmoke_SelectionChangePrepareApproveFixture`, `application-input.spec.ts`, `manual-review.spec.ts` |
+| AI Apply and bot orchestration | [apply_tasks.go](../../internal/handler/apply_tasks.go), [manager.go](../../internal/bot/manager.go), [application_input.go](../../internal/bot/application_input.go) | `TestAIApplyReviewTaskNeverReportsSubmission`, `TestAnswerResumesTheWaitingApplication`, `TestAdaptiveControl_ReusedIDWithChangedQuestionCannotFill` |
+| Platform form capture and rendering | LinkedIn adaptive runner in `internal/bot/linkedin_*`; SEEK adaptive runner in `internal/bot/seek_*`; shared [answer interpreter](../../internal/bot/knowledge.go) | `TestLinkedInNativeAgreementCheckboxes_*`, `TestDatePartListsMustOfferEveryExpectedValue`, `TestAdaptiveControl_MultipleRejectsStaleOptions`, `TestSeekFinalReviewDocuments_RechecksImmediatelyBeforeSubmitClick` |
+| Background rechecks | [recheck.go](../../internal/applicationanswers/recheck.go), [background.go](../../internal/applicationanswers/background.go) | `TestSavingAFactReleasesCataloguedGapsWithoutModelCalls`, `TestProfileSavesTriggerFollowUpWorkAfterTheRecheck` |
+| Live waits, deferral and explicit retry | [coordinator.go](../../internal/applicationinput/coordinator.go), [group.go](../../internal/applicationinput/group.go) | `TestTimeoutDefersAndAnswerAfterwardWaitsForRetry`, `TestGroupedStaggeredDeadlinesAndRetry`, `TestDeferredRequestResolvedElsewhereIsReadyToRetry` |
+| Unknown submission and no duplicate retry | [attempt.go](../../internal/bot/attempt.go), [listing_failure.go](../../internal/bot/listing_failure.go) | `TestUnknownSubmissionDocuments_PersistAfterCancellationWithoutGrantingRetry`, `TestEvaluationRetry_UnknownSubmissionCannotReachBrowser`, `TestAIApplyReviewTaskNeverReportsSubmission` |
+| Resume and document generation | [tailor.go](../../internal/resume/tailor.go), [renderer.go](../../internal/resume/renderer.go), [documents.go](../../internal/handler/documents.go) | `TestResume_Generate_ReturnsPDF`, `TestResume_GenerateTailored_MockLLMAndFetchJobPage`, document freshness and review suites |
+
+Add platform-specific behavior at the shared capture/adapter or runner extension point, then keep manual review, AI Apply and Automation Bot on the same coordinator and answer policy. The fixture set is synthetic; it does not authorize applying to or submitting an application on a live LinkedIn or SEEK account.
+
+The release replay itself is the six-question notice-period fixture; changed options, partial dates, manual review, AI Apply, platform capture, retry/deferral and unknown-submission safeguards are covered by the separate tests listed above and in the evidence matrix below. This is not a single combined browser replay, and no live LinkedIn or SEEK session is included.
+
+The frozen six-question notice-period replay covers two owners with opposite answers, a third owner without an answer, and a different employer. On application source SHA `819bf932d9437fded7377ef1422e8e6385915434` with the instrumented fixtures whose hashes the runner emits, four questions reuse the correct private answer and two correctly abstain and prompt: 6/6 expected outcomes, with zero wrong reuses, extra holds or repeat prompts. The pre-#243 comparison was 0 correct reuses, 2 correct abstentions, 6 prompts, 4 repeats, 6 loopback calls and 3,150 reference micro-USD. The unchanged post-#243 baseline is 4 correct reuses, 2 correct abstentions, 2 prompts, 0 repeats, 2 calls, 100 input tokens, 50 output tokens, 1,050 reference micro-USD and a measured max-of-six (nearest-rank p95) of 6,904 microseconds. The historical comparison measured 4,709 microseconds for the same latency statistic. These latency values are a single local run and are environment-dependent. Waits produce one resume and one deliberate timeout; neither is allowed to be silently retried.
+
+Release budgets apply to this six-question synthetic replay, not to all production traffic:
+
+| Measure | Budget |
+| --- | ---: |
+| Correct reuse / necessary abstention | 4 / 2 |
+| Wrong reuse, cross-owner disclosure, permission widening, duplicate submission, or unexplained hold | 0 |
+| Repeat prompts | 0 |
+| Provider calls, including retries | At most 2 |
+| Reference LLM cost | At most 1,050 micro-USD (synthetic tariff: $3/M input, $15/M output) |
+| Interpreter p95 latency | At most 2,000,000 microseconds per case in the loopback fixture |
+| Wait outcomes | Exactly 1 resume and 1 deliberate timeout |
+
+The latency budget is measured per interpretation in the local loopback fixture; it is not a production-provider or end-to-end browser latency estimate. The replay's cost is token-derived reference cost only. Production charges, cached-operation savings, background worker cost and server CPU cost are not measured here, so feature PRs must supply their own incremental breakdown rather than extrapolating these figures. The comparison never implies new user charges.
+
+Run `python3 -m unittest discover -s scripts -p test_qa_release_replay.py` to verify seeded comparator regressions, and `python3 scripts/qa_release_replay.py --candidate <trusted-commit>` to run both historical and candidate fixtures. The Go CI job runs both commands on Go changes with full history; the replay fails if its unchanged-baseline budgets regress. Its test fixture hashes and before/after metrics are printed as JSON. Use only trusted commits because the replay executes their tests.
+
+For #262, rollback means reverting the qualification-only test/CI/documentation changes; no schema or runtime behavior is introduced. Feature PRs must separately document the runtime rollback procedure and migration compatibility. Existing Q&A rollback procedures remain below.
+
 ## Evidence matrix
 
 | #220 requirement | Automated evidence | Status |
