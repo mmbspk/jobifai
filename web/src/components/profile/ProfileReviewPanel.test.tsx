@@ -32,6 +32,19 @@ describe('ProfileReviewPanel', () => {
     expect(respond).toHaveBeenCalledWith('pr_1', { status: 'answered', answer_kind: 'qualitative', text: 'Cut errors by a third' })
   })
 
+  it('offers a previously confirmed statement as an optional starting point', async () => {
+    vi.spyOn(settingsApi.resume, 'review').mockResolvedValue({
+      prompts: [{ ...item, confirmed_statements: ['I led the ward audits'] }], resolved: [],
+    })
+    const respond = vi.spyOn(settingsApi.resume, 'respondToReview').mockResolvedValue({ status: 'answered' })
+    renderPanel()
+    expect(await screen.findByText(/already confirmed this about the same employer/i)).toBeInTheDocument()
+    expect(respond).not.toHaveBeenCalled()
+    await userEvent.click(screen.getByRole('button', { name: 'Use as my answer' }))
+    expect(screen.getByLabelText('Your answer')).toHaveValue('I led the ward audits')
+    expect(respond).not.toHaveBeenCalled()
+  })
+
   it('supports skip, and withdrawing a resolved answer', async () => {
     vi.spyOn(settingsApi.resume, 'review').mockResolvedValue({
       prompts: [{ ...item, id: 'pr_2' }],

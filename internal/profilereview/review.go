@@ -37,6 +37,8 @@ type Prompt struct {
 	Source      string   `json:"source"`
 	IntendedUse string   `json:"intended_use"`
 	AnswerKinds []string `json:"answer_kinds,omitempty"`
+	// Statements already confirmed for the same employer; context only.
+	ConfirmedStatements []string `json:"confirmed_statements,omitempty"`
 }
 
 var (

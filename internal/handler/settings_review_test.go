@@ -6,9 +6,13 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"github.com/user/jobifai/internal/applicationanswers"
 	"github.com/user/jobifai/internal/domain"
 	"github.com/user/jobifai/internal/handler"
 )
+
+// The answers service feeds confirmed statements into the review as context.
+var _ handler.ConfirmedAnswersReader = (*applicationanswers.Service)(nil)
 
 func TestSettings_ResumeReviewListsGapsWithoutChangingProfile(t *testing.T) {
 	svc, _ := newTestServices(t)

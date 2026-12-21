@@ -61,7 +61,15 @@ func (h *SettingsHandlers) reviewState(userID string) ([]profilereview.Prompt, m
 	if err := h.svc.Config.Get(userID, keyProfileReviewResponses, &responses); err != nil && !errors.Is(err, domain.ErrNotFound) {
 		return nil, nil, err
 	}
-	return profilereview.Detect(&p, time.Now()), responses, nil
+	prompts := profilereview.Detect(&p, time.Now())
+	if reader, ok := h.svc.ApplicationAnswers.(ConfirmedAnswersReader); ok {
+		confirmed, err := reader.LoadConfirmedAnswers(context.Background(), userID)
+		if err != nil {
+			return nil, nil, err
+		}
+		prompts = profilereview.AttachConfirmed(prompts, &p, confirmed, time.Now())
+	}
+	return prompts, responses, nil
 }
 
 // GET /api/settings/resume/review
