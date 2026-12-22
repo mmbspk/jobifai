@@ -621,8 +621,11 @@ const jsScanFieldsInner = `
 		return '';
 	}
 
-	// Group by shared fieldset. Skip LinkedIn's "follow company" checkbox.
-	const seenCb = new Set();
+	// Index eligible controls by their actual question owner and name. LinkedIn
+	// gives each country a unique ID but no name or fieldset ID. An option ID
+	// identifies a click target, never the question shared by its siblings.
+	const checkboxGroups = new Map();
+	const groupsInOrder = [];
 	allInDOM(container, 'input[type="checkbox"]').filter(isContainerVisible).forEach(cb => {
 		const associatedLabel=labelFor(cb.id);
 		const cbLabel = ((associatedLabel&&associatedLabel.textContent) || (cb.closest('label') && cb.closest('label').textContent) || cb.getAttribute('aria-label') || '').toLowerCase().replace(/\s+/g, ' ').trim();
@@ -631,21 +634,26 @@ const jsScanFieldsInner = `
 		if(isOptionalLinkedInTopChoiceControl(cb))return;
 		if (cb.id === 'follow-company-checkbox' || (cb.name || '').includes('follow-company')) return;
 		if (/follow/.test(cbLabel) && (/compan|hiring|recruiter|poster|posting/.test(cbLabel) || cbLabel.includes('follow '))) return;
-		const groupEl = cb.closest('fieldset, [role="group"], [data-test-form-element], .artdeco-form-element, .fb-form-element')
-		               || cb.parentElement?.parentElement;
-		const groupKey = (groupEl && (groupEl.id || groupEl.getAttribute('data-test-form-element'))) || cb.name || cb.id || '';
-		if (groupKey && seenCb.has(groupKey)) return;
-		if (groupKey) seenCb.add(groupKey);
-
-		let all;
-		if (cb.name) {
-			all = allInDOM(container, 'input[type="checkbox"]').filter(x => x.name === cb.name && isContainerVisible(x));
-		} else if (groupEl) {
-			all = allInDOM(groupEl, 'input[type="checkbox"]').filter(isContainerVisible);
-		} else {
-			all = [cb];
+		const owner = cb.closest('fieldset, [role="group"]');
+		const wrapper = cb.closest('[data-test-form-element], .artdeco-form-element, .fb-form-element');
+		const groupEl = owner || wrapper || cb.parentElement?.parentElement;
+		// Named controls can span separate per-option wrappers. Unnamed
+		// controls need an explicit question boundary to share an answer.
+		const scope = owner || (cb.name ? container : wrapper || cb);
+		if (!checkboxGroups.has(scope)) checkboxGroups.set(scope, new Map());
+		const groups = checkboxGroups.get(scope);
+		if (!groups.has(cb.name)) {
+			const group = {groupEl, all: []};
+			groups.set(cb.name, group);
+			groupsInOrder.push(group);
 		}
-		if (all.length === 0 || (!includeAllCurrentValues && all.every(x => x.checked))) return;
+		groups.get(cb.name).all.push(cb);
+	});
+
+	function emitCheckboxGroup({groupEl, all}) {
+		if (!includeAllCurrentValues && all.every(x => x.checked)) return;
+		const cb = all[0];
+		const groupKey = (groupEl && (groupEl.id || groupEl.getAttribute('data-test-form-element'))) || cb.id || '';
 
 		// A native checkbox question may be in a paragraph immediately
 		// before an unnamed fieldset, while its option has a separate caption.
@@ -674,6 +682,13 @@ const jsScanFieldsInner = `
 			}
 		}
 		if (!question && all.length > 1) question = checkboxGroupCaption(all);
+		// Without a shared caption, independently labelled unnamed boxes
+		// may be separate permissions. Never borrow another box's label.
+		if (!question && !cb.name && all.length > 1) {
+			for (const input of all) emitCheckboxGroup({groupEl: null, all: [input]});
+			return;
+		}
+		if (!question && all.length === 1 && !cb.name) question = checkboxOptionCaption(cb);
 		if (!question && groupEl) {
 			const fb = groupEl.querySelector('legend, span[class*="label"], div[class*="label"], label:not(:has(input))');
 			question = fb ? fb.textContent.trim() : (cb.name || cb.id || '');
@@ -693,10 +708,12 @@ const jsScanFieldsInner = `
 		fields.push({ type: 'checkbox', name: cb.name || groupKey, question, options, group: sectionGroupFor(cb), helpText: helpTextFor(cb), validationErr: sectionError,
 		              required: all.some(x => x.required || x.getAttribute('aria-required') === 'true') || groupEl?.getAttribute('aria-required') === 'true' || /\*\s*$/.test(sectionQuestion) || !!sectionError,
 		              a11yName: accessibleName(namedOwner), a11yRole: namedOwner ? (namedOwner.getAttribute('role') || '') : '' });
-	});
+	}
+	groupsInOrder.forEach(emitCheckboxGroup);
 
 	// Seek review step: custom checkbox widgets (role=checkbox) without native inputs.
 	if (isSeekApply) {
+		const seenCb = new Set();
 		const applyRoot = container.closest("[data-testid='quick-apply-form'], [data-automation='apply-form']") || container;
 		allInDOM(applyRoot, '[role="checkbox"]').filter(el => {
 			return isContainerVisible(el) && el.getAttribute('aria-checked') !== 'true' && !isSeekDefaultResumeControl(el);
