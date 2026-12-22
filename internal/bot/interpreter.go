@@ -275,6 +275,10 @@ func (si *StepInterpreter) InterpretStep(ctx context.Context, snap StepSnapshot,
 			result.Fields = append(result.Fields, FieldResolution{Ref: f.Ref, Source: SourceReview, Action: ActionSkip, Pending: true, Reason: PendingDuplicateControl})
 			continue
 		}
+		if historyFor(f) != nil {
+			result.Fields = append(result.Fields, si.historyResolution(ctx, snap, f, profile))
+			continue
+		}
 		if !f.Filled || f.ValidationErr != "" {
 			if r, handled := standingPermission(profile, snap, f); handled {
 				result.Fields = append(result.Fields, r)

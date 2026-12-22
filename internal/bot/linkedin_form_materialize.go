@@ -101,6 +101,9 @@ func (b *Bot) prepareLinkedInScannedFields(ctx context.Context, page *rod.Page, 
 	if profile == nil {
 		return nil
 	}
+	if err := b.bindHistory(ctx, page, fields, profile); err != nil {
+		return err
+	}
 	raw, err := page.Context(ctx).Timeout(3 * time.Second).Eval(jsLinkedInEducationRecord)
 	if err != nil {
 		return err
@@ -113,9 +116,25 @@ func (b *Bot) prepareLinkedInScannedFields(ctx context.Context, page *rod.Page, 
 		if row.Ambiguous {
 			return fmt.Errorf("%w: education row contains ambiguous degree or subject controls", errAdaptiveQuestionReview)
 		}
+		// A matched, live field can disambiguate repeated schools. Existing
+		// attendance and institution checks still have to agree.
+		path := ""
+		for _, f := range fields {
+			if f.history == nil || f.history.Row.School == "" || f.ProfileRecordPath == "" {
+				continue
+			}
+			for _, id := range row.IDs {
+				if f.ID == id {
+					if path != "" && path != f.ProfileRecordPath {
+						return errAdaptiveQuestionReview
+					}
+					path = f.ProfileRecordPath
+				}
+			}
+		}
 		index := -1
 		for i, record := range profile.EducationDetails {
-			if educationRowMatches(row, record) {
+			if (path == "" || path == fmt.Sprintf("/education_details/%d", i)) && educationRowMatches(row, record) {
 				if index != -1 {
 					return fmt.Errorf("%w: education institution matches multiple profile records", errAdaptiveQuestionReview)
 				}
@@ -255,6 +274,9 @@ func educationEvidenceCompatible(field SnapField, evidence []ProfileEvidence) bo
 }
 
 func verifyEducationBinding(ctx context.Context, page *rod.Page, field SnapField, profile *domain.ResumeProfile) error {
+	if historyFor(field) != nil {
+		return nil
+	} // verified against all anchors in fillAdaptiveControl
 	if field.ProfileRecordPath == "" {
 		return nil
 	}

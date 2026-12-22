@@ -67,6 +67,7 @@ type formFieldOption struct {
 }
 
 type formField struct {
+	history           *historyBinding       // ephemeral only, never serialized or learned
 	rejectedValue     string                // execution-only feedback; never serialized or learned
 	ValidationErr     string                `json:"validationErr,omitempty"`
 	Recovered         *recoveredFormBinding `json:"-"`
