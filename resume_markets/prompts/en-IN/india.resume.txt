@@ -5,5 +5,5 @@ India CV conventions:
 - Two pages common; reverse-chronological; city and phone with country code in structured fields.
 - Education: degree, institution, board/university, year; include GPA/percentage only if strong and present in source.
 - Experience bullets with metrics (cost, scale, team size, revenue impact) when factual.
-- Skills grouped by domain; certifications (PMP, cloud, domain licences) in Certifications.
+- Skills grouped by domain; professional, domain and licence credentials in Certifications.
 - Languages in languages array with proficiency.

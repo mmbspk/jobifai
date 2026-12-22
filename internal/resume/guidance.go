@@ -110,6 +110,24 @@ func isCareerChange(p *domain.ResumeProfile, jobDesc string) bool {
 	return overlap(job, other) > 0
 }
 
+// SectionPriority orders resume sections by what the reader needs first. The
+// order is deterministic, so the same candidate and posting always get the same
+// emphasis; sections the profile lacks are skipped by the writer.
+func (g Guidance) SectionPriority() []string {
+	switch {
+	case g.Focus == FocusAcademic:
+		return []string{"education", "publications", "grants", "presentations", "experience", "skills", "certifications"}
+	case g.Focus == FocusRegulated || g.Focus == FocusTrades:
+		return []string{"summary", "certifications", "experience", "skills", "education"}
+	case g.CareerChange:
+		return []string{"summary", "skills", "certifications", "education", "experience"}
+	case g.Stage == StageEarly:
+		return []string{"summary", "education", "projects", "experience", "skills", "certifications"}
+	default:
+		return []string{"summary", "experience", "skills", "certifications", "education", "projects"}
+	}
+}
+
 // Text renders the advisory lines. kind is "resume" or "cover".
 func (g Guidance) Text(kind string) string {
 	var lines []string
@@ -133,6 +151,9 @@ func (g Guidance) Text(kind string) string {
 	}
 	if g.CareerChange {
 		lines = append(lines, "- Career change: open with transferable skills and qualifications that relate to the posting. Keep earlier roles factual and do not rename titles.")
+	}
+	if kind == "resume" {
+		lines = append(lines, "- Section priority (omit sections the profile does not supply; never invent content for one): "+strings.Join(g.SectionPriority(), ", ")+".")
 	}
 	if len(lines) == 0 && kind != "resume" {
 		return ""

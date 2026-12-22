@@ -67,6 +67,19 @@ func TestGuidanceForProfessionPersonas(t *testing.T) {
 	}
 }
 
+func TestSectionPriorityIsDeterministicAndFollowsProfile(t *testing.T) {
+	first := func(g Guidance) string { return g.SectionPriority()[1] }
+	assert.Equal(t, "publications", first(Guidance{Focus: FocusAcademic, Stage: StageSenior}))
+	assert.Equal(t, "certifications", first(Guidance{Focus: FocusTrades, Stage: StageEarly}))
+	assert.Equal(t, "skills", first(Guidance{Focus: FocusGeneral, CareerChange: true}))
+	assert.Equal(t, "education", first(Guidance{Focus: FocusGeneral, Stage: StageEarly}))
+	assert.Equal(t, "experience", first(Guidance{Focus: FocusGeneral, Stage: StageSenior}))
+	g := Guidance{Focus: FocusRegulated, Stage: StageSenior}
+	assert.Equal(t, g.SectionPriority(), g.SectionPriority())
+	assert.Contains(t, g.Text("resume"), "Section priority")
+	assert.NotContains(t, g.Text("cover"), "Section priority")
+}
+
 func TestGuidanceDoesNotMisreadOrdinaryWords(t *testing.T) {
 	fixedNow(t)
 	p := domain.ResumeProfile{Certifications: []domain.Certification{{Name: "First aid", Issuer: "Training Centre"}}}
