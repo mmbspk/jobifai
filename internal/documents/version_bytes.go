@@ -51,6 +51,9 @@ func (s *Service) UploadPayloadForVersion(ctx context.Context, userID, versionID
 		if err != nil {
 			return VersionUploadPayload{}, err
 		}
+		if err := s.checkUploadPDF(ctx, userID, versionID, pdf); err != nil {
+			return VersionUploadPayload{}, err
+		}
 		base, ext := "resume", ".pdf"
 		if p.ContentKind == ContentCoverText {
 			base = "cover_letter"
