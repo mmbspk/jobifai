@@ -21,7 +21,7 @@ MARKET-SPECIFIC INSTRUCTIONS (apply only when consistent with preserving origina
 {{end}}
 HUMAN WRITING RULES, apply to all text fields (summary, bullets):
 - No em dashes (—) anywhere. Use a comma, full stop, or colon instead.
-- Bullet points start with a strong past-tense action verb: Built, Designed, Led, Owned, Shipped, Reduced, Scaled, Migrated, Mentored
+- Bullet points start with a strong past-tense action verb: Led, Built, Managed, Delivered, Trained, Reduced, Improved, Mentored
 - Each bullet is one clear thought, no compound sentences joined by semicolons
 - No vague qualifiers like "...to drive better outcomes" or "...for improved performance"
 - No filler phrases: "results-driven", "proven track record", "passionate about", "unique blend of"
@@ -43,6 +43,10 @@ Rules:
 var tailorUserTempl = template.Must(template.New("tailor-user").Parse(`{{- if .PromptInstructions}}
 ADDITIONAL INSTRUCTIONS FROM CANDIDATE (follow these):
 {{.PromptInstructions}}
+{{end}}
+{{if .DocumentGuidance}}
+DOCUMENT GUIDANCE (advisory; candidate instructions and supplied facts always take priority):
+{{.DocumentGuidance}}
 {{end}}
 Candidate profile:
 {{.Profile}}
@@ -70,12 +74,12 @@ HUMAN WRITING RULES, NON-NEGOTIABLE:
    "leveraging my expertise to drive impact", "I would be a great fit", "I look forward to the opportunity",
    "Please find attached", "Thank you for your time and consideration", "As a [job title],"
 3. No hollow openers. Never start with generic enthusiasm or restating the job title.
-   Wrong: "I am writing to express my interest in the Senior Engineer role."
+   Wrong: "I am writing to express my interest in the Senior Coordinator role."
    Right: Start with something real and specific about the candidate's experience.
 4. Write in the candidate's actual voice, first person, contractions where natural (I've, I'm, it's).
 5. Be specific. Every claim must reference something real from the profile.
-   Wrong: "I have experience with cloud infrastructure at scale."
-   Right: "I've run Go microservices across four AWS regions simultaneously."
+   Wrong: "I have experience managing large teams."
+   Right: "I ran a six-person ward team across two shifts." (only when the profile supplies those details)
 6. Vary sentence lengths. Short sentences land harder. Avoid perfectly balanced parallel structures.
 7. No sign-off padding. End on something genuine, a real statement of interest or intent.
    Wrong closing: "I would welcome the opportunity to discuss. Thank you for considering my application."
@@ -84,12 +88,16 @@ HUMAN WRITING RULES, NON-NEGOTIABLE:
 9. Do NOT include headers, date lines, address blocks, or subject lines, body paragraphs only.
 10. Before writing, check: zero em dashes, no banned phrases, no generic opener, all claims are specific.
 11. TENURE: When stating how long the candidate worked somewhere, use the pre-computed values from FACTUAL CONTEXT above, never calculate years from date strings yourself.
-12. INTERNAL NAMES: Never name specific internal systems, proprietary tools, project codenames, clients, or team-specific terminology from the profile. Keep all such references generic: "a platform", "our systems", "the product", "internal tooling", "client projects", "key accounts", whatever fits the field.
-13. COUNTS: Never state an exact number of systems, projects, clients, products, or similar countable items. If the count is fewer than 10, say "multiple". If 10 or more, say "tens of".`))
+12. NAMES: Employer names, role titles and credentials are facts; use them exactly as supplied. Keep confidential internal codenames and individual client names generic ("a key account", "an internal tool") unless the candidate's instructions say otherwise.
+13. COUNTS AND ATTRIBUTION: Only state numbers that appear in the profile, and keep the supplied wording when it is approximate ("about", "over"). Keep team results attributed to the team ("we", "my team") and describe only the candidate's own part as theirs.`))
 
 var coverLetterUserTempl = template.Must(template.New("cover-user").Parse(`{{- if .PromptInstructions}}
 ADDITIONAL INSTRUCTIONS FROM CANDIDATE (follow these):
 {{.PromptInstructions}}
+{{end}}
+{{if .DocumentGuidance}}
+DOCUMENT GUIDANCE (advisory; candidate instructions and supplied facts always take priority):
+{{.DocumentGuidance}}
 {{end}}
 Candidate profile:
 {{.Profile}}
@@ -131,6 +139,7 @@ type promptData struct {
 	ExperienceContext  string
 	PromptInstructions string
 	Tone               string
+	DocumentGuidance   string
 }
 
 // TailorProfile rewrites profile JSON targeting the given job description.

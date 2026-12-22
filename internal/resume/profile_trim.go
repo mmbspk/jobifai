@@ -44,6 +44,21 @@ func ForCoverLetter(p *domain.ResumeProfile) domain.ResumeProfile {
 	return out
 }
 
+// ForCoverLetterJob selects cover-letter evidence through the same job-aware
+// path as scoring, so a relevant older role or a mandatory credential is kept
+// and unrelated roles stay as headers. Contact details are added back because
+// scoring never needs them.
+func ForCoverLetterJob(p *domain.ResumeProfile, jobDesc string) domain.ResumeProfile {
+	if p == nil {
+		return domain.ResumeProfile{}
+	}
+	out := ForScoringJob(p, jobDesc)
+	out.PersonalInformation = p.PersonalInformation
+	out.Projects, out.Publications, out.Languages = nil, nil, nil
+	clearRecordIDs(&out)
+	return out
+}
+
 // ForTailoring excludes application-only answers and internal record IDs.
 // The tailoring prompt explicitly requires publications, grants, and presentations.
 func ForTailoring(p *domain.ResumeProfile) domain.ResumeProfile {

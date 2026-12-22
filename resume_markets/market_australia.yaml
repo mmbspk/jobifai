@@ -25,10 +25,10 @@ resume_prompt: |
   - Do NOT include "References available on request" anywhere
   - Do NOT add any inline style attributes to the HTML output
 
-  SKILLS / EXPERTISE SECTION, MANDATORY FORMAT:
-  The "skills" field MUST be a list of strings, each in the exact format:
+  SKILLS / EXPERTISE SECTION FORMAT:
+  Each entry in the "skills" list is a string in the format:
     "Category Label: item1, item2, item3"
-  - Infer 5–9 category labels that naturally fit the candidate's field and experience.
+  - Use only as many category labels as the candidate's supplied skills support. A short skill list may use one or two labels or plain items; never create categories or add skills to reach a count.
     Examples: engineering → "Languages & Frameworks", "Cloud & Infrastructure"; finance → "Financial Modelling", "Regulatory Compliance"; design → "Design Tools", "UX Methods"; healthcare → "Clinical Skills", "Patient Care".
   - Put the most important or distinctive category first.
   - Do NOT use a fixed list of categories, derive them from the candidate's actual skills and background.
@@ -55,10 +55,10 @@ tailored_prompt: |
   - Do NOT include "References available on request"
   - Do NOT add any inline style attributes
 
-  SKILLS / EXPERTISE SECTION, MANDATORY FORMAT:
-  The "skills" field MUST be a list of strings, each in the exact format:
+  SKILLS / EXPERTISE SECTION FORMAT:
+  Each entry in the "skills" list is a string in the format:
     "Category Label: item1, item2, item3"
-  - Infer 5–9 category labels that naturally fit the candidate's field and experience.
+  - Use only as many category labels as the candidate's supplied skills support. A short skill list may use one or two labels or plain items; never create categories or add skills to reach a count.
     Examples: engineering → "Languages & Frameworks", "Cloud & Infrastructure"; finance → "Financial Modelling", "Regulatory Compliance"; design → "Design Tools", "UX Methods"; healthcare → "Clinical Skills", "Patient Care".
   - Reorder categories so the most job-relevant appear first.
   - Do NOT use a fixed list of categories, derive them from the candidate's actual skills and background.
