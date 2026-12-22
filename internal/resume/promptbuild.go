@@ -27,7 +27,7 @@ func BuildJobScoringPrompt(profile *domain.ResumeProfile, jobDesc string) (strin
 	}); err != nil {
 		return "", err
 	}
-	return prompt.String(), nil
+	return prompt.String() + scoringContext(trimmed, jobDesc), nil
 }
 
 // BuildHalalPrompt renders the production employment-ethics user prompt.

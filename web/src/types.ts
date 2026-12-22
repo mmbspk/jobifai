@@ -697,6 +697,7 @@ export interface ResourceEconomics {
   render_events: number
   server_work_events?: number
   server_work_duration_ms?: number
+  server_unpriced_ms?: number
   server_work_unpriced_events?: number
   server_work_categories?: Array<{
     category: string
