@@ -75,6 +75,45 @@ func multipartOriginal(t *testing.T, filename string, payload []byte) (*bytes.Bu
 	return &body, w.FormDataContentType()
 }
 
+func TestDocuments_DOCXExportAndPDFVerification(t *testing.T) {
+	t.Parallel()
+	svc, _ := newTestServices(t)
+	wireDocumentService(t, svc)
+	router := handler.NewRouter(svc)
+	token := registerAndLogin(t, router, "docx@example.com", "password123")
+	other := registerAndLogin(t, router, "docx-other@example.com", "password123")
+	authPost(t, router, "/api/settings/resume", token, map[string]any{
+		"personal_information": map[string]string{"name": "Sam Candidate", "email": "sam@example.com"},
+		"summary":              "Registered nurse",
+	})
+	w := authPost(t, router, "/api/documents/resume/from-profile", token, map[string]string{"title": "Profile resume"})
+	require.Equal(t, http.StatusCreated, w.Code, w.Body.String())
+	var created struct {
+		ContentVersionID string `json:"content_version_id"`
+	}
+	require.NoError(t, json.NewDecoder(w.Body).Decode(&created))
+	base := "/api/documents/versions/" + created.ContentVersionID
+
+	w = authGet(t, router, base+"/docx", token)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	assert.Contains(t, w.Header().Get("Content-Type"), "wordprocessingml")
+	lines, _, err := documents.ReadDOCX(w.Body.Bytes())
+	require.NoError(t, err)
+	assert.Contains(t, lines, "Registered nurse")
+
+	// The stub renderer returns a non-parseable PDF, which verification must reject rather than pass.
+	w = authGet(t, router, base+"/pdf/verify", token)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	var verify struct {
+		Rejected bool `json:"rejected"`
+	}
+	require.NoError(t, json.NewDecoder(w.Body).Decode(&verify))
+	assert.True(t, verify.Rejected)
+
+	assert.Equal(t, http.StatusNotFound, authGet(t, router, base+"/docx", other).Code, "another user's version is not exposed")
+	assert.Equal(t, http.StatusNotFound, authGet(t, router, base+"/pdf/verify", other).Code)
+}
+
 func TestDocuments_ListEmptyArray(t *testing.T) {
 	t.Parallel()
 	svc, _ := newTestServices(t)

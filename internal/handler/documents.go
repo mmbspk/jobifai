@@ -327,6 +327,39 @@ func (h *DocumentHandlers) DownloadPDF(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write(data)
 }
 
+// GET /api/documents/versions/{version_id}/docx
+func (h *DocumentHandlers) DownloadDOCX(w http.ResponseWriter, r *http.Request) {
+	userID := auth.UserIDFromCtx(r.Context())
+	data, err := h.svc.Documents.DOCXBytes(r.Context(), userID, chi.URLParam(r, "version_id"))
+	if err != nil {
+		h.exportError(w, err)
+		return
+	}
+	w.Header().Set("Content-Type", "application/vnd.openxmlformats-officedocument.wordprocessingml.document")
+	w.Header().Set("Content-Disposition", `attachment; filename="document.docx"`)
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(data)
+}
+
+// GET /api/documents/versions/{version_id}/pdf/verify
+func (h *DocumentHandlers) VerifyPDF(w http.ResponseWriter, r *http.Request) {
+	userID := auth.UserIDFromCtx(r.Context())
+	report, err := h.svc.Documents.VerifyVersionPDF(r.Context(), userID, chi.URLParam(r, "version_id"))
+	if err != nil {
+		h.exportError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"report": report, "rejected": report.Rejected()})
+}
+
+func (h *DocumentHandlers) exportError(w http.ResponseWriter, err error) {
+	if errors.Is(err, documents.ErrForbidden) || errors.Is(err, documents.ErrNotFound) {
+		notFound(w, "document not found")
+		return
+	}
+	writeJSON(w, http.StatusUnprocessableEntity, map[string]string{"message": err.Error()})
+}
+
 // POST /api/documents/originals
 func (h *DocumentHandlers) UploadOriginal(w http.ResponseWriter, r *http.Request) {
 	userID := auth.UserIDFromCtx(r.Context())

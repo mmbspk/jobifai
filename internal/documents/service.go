@@ -56,6 +56,9 @@ type Service struct {
 	WorkGuard        UserWorkGuard
 	// Biller meters new PDF renders. Nil disables billing (dev/test with no resource service).
 	Biller RenderBiller
+	// ServerWork records measured local processing (DOCX build, PDF verification)
+	// without pricing or charging it. Nil disables recording.
+	ServerWork ServerWorkRecorder
 	// Metrics accumulates reuse/reconstruction counters.  Nil disables tracking.
 	Metrics *ServiceMetrics
 	// e2eFailNextRenderUsers is a pointer so it is shared across copies made during
