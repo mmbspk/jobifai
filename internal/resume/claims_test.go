@@ -85,6 +85,22 @@ func TestNarrativeEvidence(t *testing.T) {
 	}
 }
 
+func TestCredentialAndOwnershipBoundaries(t *testing.T) {
+	p := &domain.ResumeProfile{Certifications: []domain.Certification{{Name: "First Aid"}, {Name: "RN", Date: "revoked"}}, ExperienceDetails: []domain.ExperienceDetail{{Position: "Assistant", KeyResponsibilities: []string{"Supported a team led by a physician"}}}}
+	assert.NoError(t, BlockingError(ClaimFindings(p, p, "")))
+	assert.NoError(t, BlockingError(LetterFindings(p, "I am certified in First Aid and support patients.", "")))
+	assert.Error(t, BlockingError(LetterFindings(p, "I am certified in First Aid Management.", "")))
+	assert.Error(t, BlockingError(LetterFindings(p, "I led the department.", "")))
+	for _, date := range []string{"current", ""} {
+		g := p.Clone()
+		g.Certifications[1].Date = date
+		assert.Error(t, BlockingError(ClaimFindings(p, &g, "")))
+	}
+	g := p.Clone()
+	g.ExperienceDetails[0].KeyResponsibilities = []string{"Led the department"}
+	assert.Error(t, BlockingError(ClaimFindings(p, &g, "")))
+}
+
 func TestLetterFindings(t *testing.T) {
 	src := claimSource()
 	assert.NoError(t, BlockingError(LetterFindings(src, "I reduced medication errors by 30% and led 8 staff.", "")))

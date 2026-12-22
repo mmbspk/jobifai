@@ -93,11 +93,11 @@ func ClaimFindings(source, generated *domain.ResumeProfile, jobDesc string) []Fi
 		if hasSrc {
 			src = source.ExperienceDetails[i]
 		}
-		srcLeads := hasSrc && reLeader.MatchString(strings.Join(src.KeyResponsibilities, " ")+" "+src.Position)
+		srcLeads := hasSrc && claimsLeadership(strings.Join(src.KeyResponsibilities, " ")+" "+src.Position)
 		for j, b := range r.KeyResponsibilities {
 			loc := fmt.Sprintf("/experience_details/%d/key_responsibilities/%d", i, j)
 			check(loc, b)
-			if !srcLeads && reLeader.MatchString(b) {
+			if !srcLeads && claimsLeadership(b) {
 				out = append(out, Finding{SeverityBlocking, "ownership_inflation", loc, "claims leadership or ownership that this role's profile text does not show"})
 			}
 		}
@@ -105,13 +105,21 @@ func ClaimFindings(source, generated *domain.ResumeProfile, jobDesc string) []Fi
 	for i, project := range generated.Projects {
 		check(fmt.Sprintf("/projects/%d/description", i), project.Description)
 	}
-	held := map[string]bool{}
+	// Validate a whole source record so duplicate names cannot be combined
+	// to manufacture a new issuer, date or current status.
+	type credential struct{ name, issuer, date, link string }
+	identity := func(c domain.Certification) credential {
+		return credential{normalizeName(c.Name), normalizeName(c.Issuer), normalizeName(c.Date), strings.TrimSpace(c.Link)}
+	}
+	held := map[credential]int{}
 	for _, c := range source.Certifications {
-		held[normalizeName(c.Name)] = true
+		held[identity(c)]++
 	}
 	for i, c := range generated.Certifications {
-		if !held[normalizeName(c.Name)] {
-			out = append(out, Finding{SeverityBlocking, "unsupported_credential", fmt.Sprintf("/certifications/%d", i), fmt.Sprintf("credential %q is not in your profile", c.Name)})
+		k := identity(c)
+		held[k]--
+		if held[k] < 0 {
+			out = append(out, Finding{SeverityBlocking, "unsupported_credential", fmt.Sprintf("/certifications/%d", i), fmt.Sprintf("credential %q does not match a source record including issuer, date and link", c.Name)})
 		}
 	}
 	out = append(out, editorialFindings(source, generated, jobDesc)...)
