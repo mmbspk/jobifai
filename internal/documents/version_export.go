@@ -43,7 +43,15 @@ func (s *Service) versionLines(ctx context.Context, userID, versionID string, fo
 			return nil, nil, err
 		}
 		if forPDF {
-			return ResumePDFTokens(&rc.Profile), nil, nil
+			var snap RenderSnapshot
+			if p.RenderSnapshotJSON != "" {
+				snap, err = ParseRenderSnapshot(p.RenderSnapshotJSON)
+				if err != nil {
+					return nil, nil, err
+				}
+			}
+			tokens, err := resumePDFTokensInOrder(&rc.Profile, snap.SectionOrder)
+			return tokens, nil, err
 		}
 		return ResumeLines(&rc.Profile), ResumeLinks(&rc.Profile), nil
 	case ContentCoverText:

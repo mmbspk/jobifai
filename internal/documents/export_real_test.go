@@ -1,9 +1,11 @@
 package documents_test
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"os"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -12,6 +14,57 @@ import (
 	"github.com/user/jobifai/internal/domain"
 	"github.com/user/jobifai/internal/resume"
 )
+
+func TestRealChromePrioritisedSectionsUseStoredReadingOrder(t *testing.T) {
+	if os.Getenv("ROD_BROWSER_BIN") == "" {
+		t.Skip("set ROD_BROWSER_BIN to run Chrome PDF tests")
+	}
+	for _, regulated := range []bool{false, true} {
+		t.Run(fmt.Sprintf("regulated=%t", regulated), func(t *testing.T) {
+			ctx := context.Background()
+			svc, _, _, _, userID := newRealIntegrationService(t)
+			svc.Renderer = resume.NewPDFRenderer(svc.StylesDir)
+			svc.Biller = nil
+			profile := longProfile()
+			profile.ExperienceDetails = []domain.ExperienceDetail{{
+				Position: "Placement", Company: "Local clinic",
+				KeyResponsibilities: []string{"Supported patient appointments"},
+			}}
+			if regulated {
+				profile.Certifications = []domain.Certification{{Name: "Registered Nurse", Issuer: "Nursing Board", Date: "2025"}}
+			}
+			svc.LoadProfile = func(string) (*domain.ResumeProfile, error) { return profile, nil }
+			id, err := svc.CreateResumeFromProfile(ctx, userID, "Ordered", documents.RenderContext{Language: "en"})
+			require.NoError(t, err)
+			_, _, row, err := svc.Store.GetVersionRow(ctx, userID, id)
+			require.NoError(t, err)
+			snap, err := documents.ParseRenderSnapshot(row.RenderSnapshotJSON)
+			require.NoError(t, err)
+			require.NotEmpty(t, snap.SectionOrder)
+
+			data, _, _, err := svc.PDFBytes(ctx, userID, id)
+			require.NoError(t, err)
+			text, err := resume.TextFromReader(bytes.NewReader(data), "resume.pdf")
+			require.NoError(t, err)
+			first := "City University"
+			if regulated {
+				first = "Registered Nurse"
+			}
+			require.Contains(t, text, first)
+			require.Contains(t, text, "Local clinic")
+			require.Less(t, strings.Index(text, first), strings.Index(text, "Local clinic"), "priority must affect extracted PDF order")
+			report, err := svc.VerifyVersionPDF(ctx, userID, id)
+			require.NoError(t, err)
+			require.Empty(t, report.Issues, "verification must use the stored order, not the legacy order")
+
+			profile.Certifications = nil
+			profile.EducationDetails = nil
+			report, err = svc.VerifyVersionPDF(ctx, userID, id)
+			require.NoError(t, err)
+			require.Empty(t, report.Issues, "live profile edits must not change verification of a saved version")
+		})
+	}
+}
 
 func longProfile() *domain.ResumeProfile {
 	p := &domain.ResumeProfile{
@@ -65,6 +118,8 @@ func TestRealChromePDF_VerifiesInOrderAcrossPagesAndMetersLocalWork(t *testing.T
 	assert.Equal(t, documents.ResumeLines(profile), lines[:len(documents.ResumeLines(profile))])
 
 	var n int
+	require.NoError(t, db.QueryRow(`SELECT COUNT(*) FROM resource_usage_events WHERE user_id = ? AND unit = 'server_wall_ms' AND pricing_status = 'unpriced' AND work_category = 'document_section_planning'`, userID).Scan(&n))
+	assert.Equal(t, 1, n, "section planning is measured independently of paid rendering")
 	require.NoError(t, db.QueryRow(`SELECT COUNT(*) FROM resource_usage_events WHERE user_id = ? AND unit = 'server_wall_ms' AND pricing_status = 'unpriced' AND work_category IN ('pdf_verification','docx_export')`, userID).Scan(&n))
 	assert.Equal(t, 2, n, "local work is metered even though it is never charged")
 	after, err := quotaSvc.RowForUser(userID)

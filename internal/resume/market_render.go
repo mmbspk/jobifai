@@ -61,4 +61,5 @@ func (m *MarketPrompts) LabelsOrDefault() SectionLabels {
 // RenderOptions optional PDF rendering overrides (market section headings, etc.).
 type RenderOptions struct {
 	SectionLabels SectionLabels
+	SectionOrder  []string
 }

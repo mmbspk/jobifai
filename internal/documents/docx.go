@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/user/jobifai/internal/domain"
+	"github.com/user/jobifai/internal/resume"
 )
 
 // DocxMaxBytes and docxMaxEntryBytes bound what ReadDOCX will unpack, so a
@@ -66,8 +67,17 @@ func ResumeLines(p *domain.ResumeProfile) []string {
 // lines, because the PDF lays fields out as separate elements and sections in a
 // different order.
 func ResumePDFTokens(p *domain.ResumeProfile) []string {
+	tokens, _ := resumePDFTokensInOrder(p, nil)
+	return tokens
+}
+
+func resumePDFTokensInOrder(p *domain.ResumeProfile, priority []string) ([]string, error) {
+	order, err := resume.OrderedResumeSections(priority)
+	if err != nil {
+		return nil, err
+	}
 	if p == nil {
-		return nil
+		return nil, nil
 	}
 	var out []string
 	add := func(vals ...string) {
@@ -78,19 +88,29 @@ func ResumePDFTokens(p *domain.ResumeProfile) []string {
 		}
 	}
 	pi := p.PersonalInformation
-	add(pi.Name+" "+pi.Surname, pi.Headline, pi.Email, pi.PhonePrefix+pi.Phone, p.Summary)
-	add(p.Skills...)
-	for _, r := range p.ExperienceDetails {
-		add(r.Position, r.Company, r.Location, r.EmploymentPeriod)
-		add(r.KeyResponsibilities...)
+	add(pi.Name+" "+pi.Surname, pi.Headline, pi.Email, pi.PhonePrefix+pi.Phone)
+	for _, section := range order {
+		switch section {
+		case "summary":
+			add(p.Summary)
+		case "skills":
+			add(p.Skills...)
+		case "experience":
+			for _, r := range p.ExperienceDetails {
+				add(r.Position, r.Company, r.Location, r.EmploymentPeriod)
+				add(r.KeyResponsibilities...)
+			}
+		case "certifications":
+			for _, c := range p.Certifications {
+				add(c.Name, c.Issuer, c.Date)
+			}
+		case "education":
+			for _, e := range p.EducationDetails {
+				add(e.Institution, e.YearOfCompletion)
+			}
+		}
 	}
-	for _, c := range p.Certifications {
-		add(c.Name, c.Issuer, c.Date)
-	}
-	for _, e := range p.EducationDetails {
-		add(e.Institution, e.YearOfCompletion)
-	}
-	return out
+	return out, nil
 }
 
 func nonEmpty(vals ...string) []string {

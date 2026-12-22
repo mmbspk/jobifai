@@ -16,6 +16,26 @@ func TestRenderSnapshot_SelectsStoredRendererVersion(t *testing.T) {
 	require.NoError(t, AssertSupportedRenderer(current.RendererVersion))
 	options := RenderOptsFromSnapshot(current)
 	require.Equal(t, "Saved summary", options.SectionLabels.Summary)
+	require.Empty(t, options.SectionOrder, "old snapshots retain legacy rendering order")
 	require.Error(t, AssertSupportedRenderer("unknown-renderer"))
 	require.Error(t, AssertSupportedRenderer("obsolete-renderer"))
+}
+
+func TestRenderSnapshotFreezesSectionOrder(t *testing.T) {
+	snap, err := BuildRenderSnapshot("", "")
+	require.NoError(t, err)
+	snap.SectionOrder, err = resume.OrderedResumeSections([]string{"certifications", "experience"})
+	require.NoError(t, err)
+	raw, err := snap.JSON()
+	require.NoError(t, err)
+	stored, err := ParseRenderSnapshot(raw)
+	require.NoError(t, err)
+	options := RenderOptsFromSnapshot(stored)
+	require.Equal(t, snap.SectionOrder, options.SectionOrder)
+	options.SectionOrder[0] = "summary"
+	require.Equal(t, "certifications", stored.SectionOrder[0], "rendering cannot mutate the snapshot")
+	_, err = ParseRenderSnapshot(`{"section_order":["unknown"]}`)
+	require.Error(t, err)
+	_, err = ParseRenderSnapshot(`{"section_order":["education","education"]}`)
+	require.Error(t, err)
 }

@@ -1,6 +1,7 @@
 package resume
 
 import (
+	"fmt"
 	"strings"
 
 	"github.com/user/jobifai/internal/domain"
@@ -126,6 +127,31 @@ func (g Guidance) SectionPriority() []string {
 	default:
 		return []string{"summary", "experience", "skills", "certifications", "education", "projects"}
 	}
+}
+
+// OrderedResumeSections appends unprioritised sections in the legacy render
+// order, retaining every section without changing entry order within it.
+func OrderedResumeSections(priority []string) ([]string, error) {
+	legacy := []string{"summary", "skills", "experience", "projects", "certifications", "publications", "presentations", "grants", "education", "languages"}
+	known := make(map[string]bool, len(legacy))
+	for _, section := range legacy {
+		known[section] = true
+	}
+	seen := make(map[string]bool, len(legacy))
+	order := make([]string, 0, len(legacy))
+	for _, section := range priority {
+		if !known[section] || seen[section] {
+			return nil, fmt.Errorf("invalid or duplicate resume section %q", section)
+		}
+		seen[section] = true
+		order = append(order, section)
+	}
+	for _, section := range legacy {
+		if !seen[section] {
+			order = append(order, section)
+		}
+	}
+	return order, nil
 }
 
 // Text renders the advisory lines. kind is "resume" or "cover".

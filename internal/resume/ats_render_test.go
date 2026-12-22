@@ -27,6 +27,55 @@ func TestNewResumeRendererUsesSingleReadingOrder(t *testing.T) {
 
 }
 
+func TestResumeSectionOrderPreservesHistoryAndOtherSections(t *testing.T) {
+	p := &domain.ResumeProfile{
+		Summary: "Candidate summary",
+		Skills:  []string{"Planning"},
+		ExperienceDetails: []domain.ExperienceDetail{
+			{Position: "Current role", Company: "First employer", EmploymentPeriod: "2020 - Present"},
+			{Position: "Earlier role", Company: "Second employer", EmploymentPeriod: "2015 - 2019"},
+		},
+		Certifications:   []domain.Certification{{Name: "Current licence"}},
+		EducationDetails: []domain.EducationDetail{{Institution: "Original institution"}},
+		Publications:     []domain.Publication{{Title: "Research record"}},
+		Languages:        []domain.Language{{Language: "Spanish"}},
+	}
+	cases := []struct {
+		name     string
+		guidance Guidance
+		want     []string
+	}{
+		{"early", Guidance{Stage: StageEarly}, []string{"summary", "education", "work-experience"}},
+		{"regulated", Guidance{Focus: FocusRegulated}, []string{"certifications", "work-experience", "education"}},
+		{"academic", Guidance{Focus: FocusAcademic}, []string{"education", "publications", "work-experience"}},
+		{"career-change", Guidance{CareerChange: true}, []string{"skills-technical", "education", "work-experience"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := renderResumeHTMLWithOrder(p, "", DefaultSectionLabels(), tc.guidance.SectionPriority())
+			require.NoError(t, err)
+			last := -1
+			for _, id := range tc.want {
+				at := strings.Index(got, `id="`+id+`"`)
+				require.Greater(t, at, last, id)
+				last = at
+			}
+			for _, id := range []string{"summary", "skills-technical", "work-experience", "certifications", "education", "publications", "skills-languages"} {
+				require.Equal(t, 1, strings.Count(got, `id="`+id+`"`), id)
+			}
+			require.Less(t, strings.Index(got, "First employer"), strings.Index(got, "Second employer"))
+			require.Contains(t, got, "2015 - 2019")
+		})
+	}
+	legacy, err := renderResumeHTML(p, "", DefaultSectionLabels())
+	require.NoError(t, err)
+	require.Less(t, strings.Index(legacy, `id="skills-technical"`), strings.Index(legacy, `id="work-experience"`))
+	for _, priority := range [][]string{{"unknown"}, {"education", "education"}} {
+		_, err := renderResumeHTMLWithOrder(p, "", DefaultSectionLabels(), priority)
+		require.Error(t, err)
+	}
+}
+
 func TestTailoredHistoryCannotDropLocationsOrEducation(t *testing.T) {
 	source := &domain.ResumeProfile{
 		ExperienceDetails: []domain.ExperienceDetail{{Position: "Coordinator", Company: "Harbor Co", Location: "Sydney, Australia", EmploymentPeriod: "2021 to 2024"}},
