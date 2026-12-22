@@ -71,3 +71,43 @@ func TestRealChromePDF_VerifiesInOrderAcrossPagesAndMetersLocalWork(t *testing.T
 	require.NoError(t, err)
 	assert.Equal(t, before.TrialRemainingCredits, after.TrialRemainingCredits, "local work burns no credits")
 }
+
+func TestRealChromeCoverLetterPDFVerifies(t *testing.T) {
+	if os.Getenv("ROD_BROWSER_BIN") == "" {
+		t.Skip("set ROD_BROWSER_BIN to run Chrome PDF tests")
+	}
+	ctx := context.Background()
+	svc, _, _, _, userID := newRealIntegrationService(t)
+	svc.Renderer = resume.NewPDFRenderer(svc.StylesDir)
+	body := "Dear Hiring Team,\n\nI am applying for the coordinator position.\n\nMy recent work covered scheduling and client support.\n\nKind regards,\nAna Rivera"
+	versionID, err := svc.SaveCoverLetter(ctx, userID, "Cover", body, documents.RenderContext{Language: "en"})
+	require.NoError(t, err)
+
+	rep, err := svc.VerifyVersionPDF(ctx, userID, versionID)
+	require.NoError(t, err)
+	assert.Empty(t, rep.Issues, "%+v", rep.Issues)
+	assert.True(t, rep.Extracted)
+	assert.GreaterOrEqual(t, rep.Pages, 1)
+}
+
+type brokenRenderer struct{ countingRenderer }
+
+func (*brokenRenderer) RenderResume(context.Context, *domain.ResumeProfile, string, string, *resume.RenderOptions) ([]byte, error) {
+	return []byte("%PDF-truncated"), nil
+}
+
+func TestUploadPayloadRejectsUnreadablePDF(t *testing.T) {
+	ctx := context.Background()
+	svc, _, userID := newTestService(t, &brokenRenderer{})
+	versionID, err := svc.CreateResumeFromProfile(ctx, userID, "Broken", documents.RenderContext{Language: "en"})
+	require.NoError(t, err)
+	_, err = svc.UploadPayloadForVersion(ctx, userID, versionID)
+	require.ErrorContains(t, err, "failed verification")
+
+	good, _, goodUser := newTestService(t, &countingRenderer{})
+	goodID, err := good.CreateResumeFromProfile(ctx, goodUser, "Good", documents.RenderContext{Language: "en"})
+	require.NoError(t, err)
+	payload, err := good.UploadPayloadForVersion(ctx, goodUser, goodID)
+	require.NoError(t, err)
+	assert.Equal(t, "application/pdf", payload.MediaType)
+}

@@ -107,7 +107,7 @@ func TestExportApplicationUploadFile_JobCopiesReuseVersionWithoutRenamingHistory
 	for _, path := range []string{first.ResumePath, second.ResumePath} {
 		raw, readErr := os.ReadFile(path)
 		require.NoError(t, readErr)
-		require.Equal(t, []byte("%PDF-resume"), raw)
+		require.Equal(t, validPDF("resume"), raw)
 	}
 	old, err := os.ReadFile(legacyPath)
 	require.NoError(t, err)
