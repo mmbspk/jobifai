@@ -10,6 +10,16 @@ import (
 
 var asOf = time.Date(2025, 3, 15, 0, 0, 0, 0, time.UTC)
 
+func TestReviewRevisionBindsAchievementWithoutLosingPriorResponse(t *testing.T) {
+	p := &domain.ResumeProfile{ExperienceDetails: []domain.ExperienceDetail{{ID: "one", Position: "Teacher", Location: "Perth", EmploymentPeriod: "Jan 2021 - Dec 2023", KeyResponsibilities: []string{"Taught classes"}}}}
+	before := Detect(p, asOf)
+	p.ExperienceDetails[0].KeyResponsibilities[0] = "Helped with classes"
+	after := Detect(p, asOf)
+	if len(before) != 1 || len(after) != 1 || before[0].ID != after[0].ID || before[0].SourceRevision == "" || before[0].SourceRevision == after[0].SourceRevision {
+		t.Fatal("review answer must remain editable but require a new confirmation")
+	}
+}
+
 func kinds(ps []Prompt) map[string]int {
 	m := map[string]int{}
 	for _, p := range ps {
