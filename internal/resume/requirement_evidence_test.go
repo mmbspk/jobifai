@@ -7,6 +7,20 @@ import (
 	"testing"
 )
 
+func TestUnlabelledCredentialRequirement(t *testing.T) {
+	p := domain.ResumeProfile{Skills: []string{"RN"}, Certifications: []domain.Certification{{Name: "RN", Date: "revoked"}}}
+	for _, job := range []string{"RN required", "Mandatory: RN", "Required licence: RN"} {
+		m := matchRequirements(p, job)
+		require.Len(t, m, 1)
+		require.Equal(t, "credential", m[0].Requirement.Concept)
+		require.Equal(t, "contradicted", m[0].Status)
+		require.Equal(t, []string{"/certifications/0"}, m[0].Sources)
+	}
+	require.Equal(t, "supported", matchRequirements(p, "Required skill: RN")[0].Status)
+	p.Certifications = append(p.Certifications, domain.Certification{Name: "RN"})
+	require.Equal(t, "unknown", matchRequirements(p, "RN required")[0].Status)
+}
+
 func TestRequirementEvidenceShadow(t *testing.T) {
 	t.Setenv(legacyScoringEnv, "")
 	p := domain.ResumeProfile{Certifications: make([]domain.Certification, 11), ExperienceDetails: make([]domain.ExperienceDetail, 14)}
