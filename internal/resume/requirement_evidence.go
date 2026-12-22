@@ -58,7 +58,15 @@ func matchRequirements(p domain.ResumeProfile, job string) []requirementMatch {
 		case "certification", "licence", "license":
 			concept = "credential"
 		case "":
+			// A bare requirement can name a credential. In particular, a
+			// skill keyword cannot override an explicit revocation of that credential.
 			concept = "skill"
+			for _, c := range p.Certifications {
+				if name != "" && strings.EqualFold(strings.TrimSpace(c.Name), name) {
+					concept = "credential"
+					break
+				}
+			}
 		}
 		match := requirementMatch{Requirement: answerkit.Requirement{Kind: "fact", Concept: concept, Qualifiers: map[string]string{concept: name}}, Priority: priority, Status: "unknown"}
 		yes, no := false, false
