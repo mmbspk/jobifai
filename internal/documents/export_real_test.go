@@ -111,3 +111,34 @@ func TestUploadPayloadRejectsUnreadablePDF(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "application/pdf", payload.MediaType)
 }
+
+// Strict upload verification must never reject a valid Chrome-rendered document.
+func TestRealChromeUploadPayloadAcceptsValidDocuments(t *testing.T) {
+	if os.Getenv("ROD_BROWSER_BIN") == "" {
+		t.Skip("set ROD_BROWSER_BIN to run Chrome PDF tests")
+	}
+	ctx := context.Background()
+	svc, _, _, _, userID := newRealIntegrationService(t)
+	svc.Renderer = resume.NewPDFRenderer(svc.StylesDir)
+	profiles := map[string]*domain.ResumeProfile{
+		"long":   longProfile(),
+		"sparse": {PersonalInformation: domain.PersonalInformation{Name: "Li", Surname: "Wei"}},
+		"unicode": {
+			PersonalInformation: domain.PersonalInformation{Name: "Zoë", Surname: "Müller-Łukasiewicz", Email: "zoe@example.com"},
+			Summary:             "日本語の説明 — registered nurse & educator <10 years>",
+			ExperienceDetails:   []domain.ExperienceDetail{{Position: "Nurse", Company: "Hôpital", KeyResponsibilities: []string{"Soins aux patients (adultes)"}}},
+		},
+	}
+	for name, p := range profiles {
+		svc.LoadProfile = func(string) (*domain.ResumeProfile, error) { return p, nil }
+		id, err := svc.CreateResumeFromProfile(ctx, userID, name, documents.RenderContext{Language: "en"})
+		require.NoError(t, err, name)
+		payload, err := svc.UploadPayloadForVersion(ctx, userID, id)
+		require.NoError(t, err, name)
+		assert.Equal(t, "application/pdf", payload.MediaType, name)
+	}
+	id, err := svc.SaveCoverLetter(ctx, userID, "Cover", "Dear team,\n\nThank you.", documents.RenderContext{Language: "en"})
+	require.NoError(t, err)
+	_, err = svc.UploadPayloadForVersion(ctx, userID, id)
+	require.NoError(t, err)
+}
