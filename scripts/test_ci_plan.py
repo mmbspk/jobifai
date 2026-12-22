@@ -184,7 +184,7 @@ class CIPlanTests(unittest.TestCase):
         packages = [module, module + '/internal/bot', module + '/internal/handler']
         with patch('sys.argv', ['ci_plan.py', 'go-lint']), patch.dict(os.environ, {'CI_GO_PACKAGES': json.dumps(packages)}), patch.object(ci_plan.subprocess, 'check_output', return_value=module.encode()), patch.object(ci_plan, 'check') as run:
             ci_plan.main()
-        run.assert_called_once_with(['golangci-lint', 'run', '.', './internal/bot', './internal/handler'], cwd=ci_plan.ROOT)
+        run.assert_called_once_with(['golangci-lint', 'run', '--timeout=10m', '.', './internal/bot', './internal/handler'], cwd=ci_plan.ROOT)
 
     def test_bot_batches_partition_every_test_seed_and_example_and_keep_race_coverage(self):
         packages = ['example.test/app/internal/bot', 'example.test/app/internal/handler']
