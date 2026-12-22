@@ -293,6 +293,7 @@ func main() {
 	docSvc.WorkGuard = retentionCoord
 	docSvc.Metrics = &documents.ServiceMetrics{}
 	docSvc.Biller = resourceSvc
+	docSvc.ServerWork = resourceSvc
 	botMgr.SetDocuments(docSvc)
 	botMgr.SetSubmitWorkGuard(retentionCoord)
 	retentionSvc := &retention.Service{

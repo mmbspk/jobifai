@@ -61,6 +61,38 @@ func ResumeLines(p *domain.ResumeProfile) []string {
 	return out
 }
 
+// ResumePDFTokens returns the individual field values in the order the PDF
+// template renders them. Verification matches these rather than the DOCX
+// lines, because the PDF lays fields out as separate elements and sections in a
+// different order.
+func ResumePDFTokens(p *domain.ResumeProfile) []string {
+	if p == nil {
+		return nil
+	}
+	var out []string
+	add := func(vals ...string) {
+		for _, v := range vals {
+			if v = strings.TrimSpace(v); v != "" {
+				out = append(out, v)
+			}
+		}
+	}
+	pi := p.PersonalInformation
+	add(pi.Name+" "+pi.Surname, pi.Headline, pi.Email, pi.PhonePrefix+pi.Phone, p.Summary)
+	add(p.Skills...)
+	for _, r := range p.ExperienceDetails {
+		add(r.Position, r.Company, r.Location, r.EmploymentPeriod)
+		add(r.KeyResponsibilities...)
+	}
+	for _, c := range p.Certifications {
+		add(c.Name, c.Issuer, c.Date)
+	}
+	for _, e := range p.EducationDetails {
+		add(e.Institution, e.YearOfCompletion)
+	}
+	return out
+}
+
 func nonEmpty(vals ...string) []string {
 	var out []string
 	for _, v := range vals {
