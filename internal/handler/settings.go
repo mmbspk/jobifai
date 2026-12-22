@@ -85,6 +85,10 @@ func (h *SettingsHandlers) ResumeReview(w http.ResponseWriter, r *http.Request) 
 	open, resolved := []reviewItem{}, []reviewItem{}
 	for _, p := range prompts {
 		if resp, ok := responses[p.ID]; ok {
+			// Earlier answers stay editable, but cannot be copied to a changed line.
+			if p.SourceRevision != resp.SourceRevision {
+				p.OriginalLine = ""
+			}
 			resolved = append(resolved, reviewItem{Prompt: p, Response: &resp})
 		} else {
 			open = append(open, reviewItem{Prompt: p})
@@ -120,6 +124,7 @@ func (h *SettingsHandlers) ResumeReviewRespond(w http.ResponseWriter, r *http.Re
 			writeJSON(w, http.StatusBadRequest, map[string]string{"message": err.Error()})
 			return
 		}
+		resp.SourceRevision = p.SourceRevision
 		resp.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
 		responses[id] = resp
 		if err := h.svc.Config.Set(userID, keyProfileReviewResponses, responses); err != nil {
