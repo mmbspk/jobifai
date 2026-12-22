@@ -2,6 +2,8 @@ import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { settingsApi, type ProfileReviewItem, type ProfileReviewResponse } from '../../api/settings'
 
+import type { ResumeProfile } from '../../types'
+
 const ANSWER_LABELS: Record<string, string> = {
   qualitative: 'Describe the result',
   exact_number: 'Exact number',
@@ -11,7 +13,39 @@ const ANSWER_LABELS: Record<string, string> = {
 }
 const KEY = ['settings-resume-review']
 
-function PromptCard({ item, onSave, onWithdraw, busy }: {
+// Only the user can promote a reviewed answer into the existing profile editor.
+// Its normal revision check and fact projection run when the profile is saved.
+export function reviewedDraft(profile: ResumeProfile, item: ProfileReviewItem): ResumeProfile | null {
+  const answer = item.response
+  if (answer?.status !== 'answered' || !answer.text?.trim() || answer.answer_kind === 'confidential') return null
+  const text = answer.text.trim()
+  const roles = profile.experience_details ?? []
+  const schools = profile.education_details ?? []
+  if (!item.record_id) return null
+  if (item.section === 'education' && item.kind === 'missing_location') {
+    const matches = schools.filter(s => s.id === item.record_id)
+    if (matches.length !== 1 || matches[0].location || matches[0].institution !== item.label) return null
+    return { ...profile, education_details: schools.map(s => s === matches[0] ? { ...s, location: text } : s) }
+  }
+  const matches = roles.filter(r => r.id === item.record_id)
+  if (item.section !== 'experience' || matches.length !== 1) return null
+  const role = matches[0]
+  if ([role.position, role.company].filter(Boolean).join(' at ') !== item.label) return null
+  let updated = { ...role }
+  if (item.kind === 'missing_location' && !role.location) updated.location = text
+  else {
+    const match = /^key_responsibilities\/(\d+)$/.exec(item.field)
+    if (item.kind !== 'vague_responsibility' || !match || !item.original_line || !answer.answer_kind || !item.answer_kinds?.includes(answer.answer_kind)) return null
+    const index = Number(match[1])
+    const lines = role.key_responsibilities ?? []
+    if (lines[index] !== item.original_line || lines.includes(text)) return null
+    updated = { ...role, key_responsibilities: lines.map((line, i) => i === index ? text : line) }
+  }
+  return { ...profile, experience_details: roles.map(r => r === role ? updated : r) }
+}
+
+function PromptCard({ item, onSave, onWithdraw, busy, onDraft }: {
+  onDraft?: () => void
   item: ProfileReviewItem
   onSave: (r: ProfileReviewResponse) => void
   onWithdraw: () => void
@@ -46,6 +80,9 @@ function PromptCard({ item, onSave, onWithdraw, busy }: {
           <span>
             {item.response!.status === 'answered' ? <>Your answer: <q>{item.response!.text}</q></> : item.response!.status === 'skipped' ? 'Skipped' : "Marked as unknown"}
           </span>
+          {onDraft && <button type="button" disabled={busy} className="min-h-11 underline" onClick={onDraft}>
+            {item.original_line ? 'Replace bullet' : 'Add location'} in CV draft for documents and Q&A (review before saving)
+          </button>}
           <button type="button" className="min-h-11 underline" onClick={() => setEditing(true)}>Edit</button>
           <button type="button" className="min-h-11 underline" disabled={busy} onClick={onWithdraw}>Withdraw</button>
         </div>
@@ -78,7 +115,7 @@ function PromptCard({ item, onSave, onWithdraw, busy }: {
 
 // Optional suggestions only: nothing here is required to apply, and answers
 // never change the profile or application permissions.
-export function ProfileReviewPanel() {
+export function ProfileReviewPanel({ profile, onDraft }: { profile?: ResumeProfile; onDraft?: (p: ResumeProfile) => void }) {
   const qc = useQueryClient()
   const { data } = useQuery({ queryKey: KEY, queryFn: settingsApi.resume.review })
   const save = useMutation({
@@ -101,10 +138,11 @@ export function ProfileReviewPanel() {
       </p>
       {(save.isError || withdraw.isError) && <p role="alert" className="mt-2 text-xs text-red-400">Could not save. Try again.</p>}
       <ul className="mt-3 space-y-2">
-        {[...open, ...resolved].map(item => (
-          <PromptCard key={item.id} item={item} busy={busy}
+        {[...open, ...resolved].map(item => {
+          const next = profile && onDraft && reviewedDraft(profile, item)
+          return <PromptCard key={item.id} item={item} busy={busy} onDraft={next && onDraft ? () => onDraft(next) : undefined}
             onSave={r => save.mutate({ id: item.id, r })} onWithdraw={() => withdraw.mutate(item.id)} />
-        ))}
+        })}
       </ul>
     </section>
   )

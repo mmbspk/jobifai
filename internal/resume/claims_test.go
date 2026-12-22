@@ -46,9 +46,9 @@ func TestClaimFindings_AcceptsSupportedAndQualitativeResults(t *testing.T) {
 	gen.ExperienceDetails[0].KeyResponsibilities = []string{"Reduced medication errors by roughly 30%", "Improved patient satisfaction on the ward"}
 	gen.ExperienceDetails[1].KeyResponsibilities = []string{"Led a team of 8 staff"}
 	assert.NoError(t, BlockingError(ClaimFindings(claimSource(), gen, "")))
-	// A figure the vacancy itself states is not an invention.
-	gen.Summary = "Ready for a 24% growth service"
-	assert.NoError(t, BlockingError(ClaimFindings(claimSource(), gen, "service targeting 24% growth")))
+	// A target in the advert is not an achievement.
+	gen.Summary = "Delivered 24% growth"
+	assert.Error(t, BlockingError(ClaimFindings(claimSource(), gen, "service targeting 24% growth")))
 }
 
 func TestClaimFindings_EditorialIsNotBlocking(t *testing.T) {
@@ -67,6 +67,22 @@ func TestClaimFindings_MandatoryTermsMayRepeat(t *testing.T) {
 	}
 	assert.NotContains(t, codes(ClaimFindings(claimSource(), gen, "delivered compliance reporting step required"), SeverityEditorial), "keyword_stuffing")
 	assert.Contains(t, codes(ClaimFindings(claimSource(), gen, ""), SeverityEditorial), "keyword_stuffing")
+}
+
+func TestNarrativeEvidence(t *testing.T) {
+	p := claimSource()
+	p.ExperienceDetails = p.ExperienceDetails[:1]
+	for _, text := range []string{"I earned a PMP certification.", "I hold a CPA.", "I led our team.", "I saved 75%."} {
+		t.Run(text, func(t *testing.T) {
+			assert.Error(t, BlockingError(LetterFindings(p, text, "PMP CPA led team saved 75%")))
+			g := *p
+			g.Summary = text
+			assert.Error(t, BlockingError(ClaimFindings(p, &g, "PMP CPA led team saved 75%")))
+		})
+	}
+	for _, text := range []string{"I hold a Nursing Registration.", "I worked with a team led by a nurse.", "I plan to obtain a CPA."} {
+		assert.NoError(t, BlockingError(LetterFindings(p, text, "")))
+	}
 }
 
 func TestLetterFindings(t *testing.T) {
