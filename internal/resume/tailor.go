@@ -179,6 +179,10 @@ func (t *Tailor) TailorProfile(ctx context.Context, profile *domain.ResumeProfil
 		return nil, fmt.Errorf("tailor: llm: %w", err)
 	}
 
+	// Mirror BuildTailorMessages, including its market-prefix boundary. A
+	// rewritten summary or omitted skills cannot change the original decision.
+	_, posting := splitMarketPrefix(jobDesc)
+	tailored.GeneratedSectionPriority = GuidanceFor(profile, posting).SectionPriority()
 	return &tailored, nil
 }
 

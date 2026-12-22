@@ -152,7 +152,11 @@ func (s *Service) saveResumeVersionLocked(ctx context.Context, userID, documentI
 		return "", err
 	}
 	planningStarted := time.Now()
-	renderSnap.SectionOrder, err = resume.OrderedResumeSections(resume.GuidanceFor(profile, "").SectionPriority())
+	priority := profile.GeneratedSectionPriority
+	if len(priority) == 0 {
+		priority = resume.GuidanceFor(profile, rc.JobContext.JobTitle).SectionPriority()
+	}
+	renderSnap.SectionOrder, err = resume.OrderedResumeSections(priority)
 	s.meterServerWork(ctx, userID, "document_section_planning", planningStarted, err == nil)
 	if err != nil {
 		return "", err

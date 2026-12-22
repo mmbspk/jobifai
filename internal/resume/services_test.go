@@ -86,6 +86,20 @@ func TestTailorProfileDoesNotSendOrReturnApplicationOnlyAnswers(t *testing.T) {
 
 // ── Scorer ────────────────────────────────────────────────────────────────────
 
+func TestTailorCarriesCareerChangePriorityWithoutPersistingVacancy(t *testing.T) {
+	srv := mockLLMServer(t, `{"summary":"Candidate","experience_details":[{"position":"Nurse"}]}`)
+	t.Cleanup(srv.Close)
+	client := newTestClient(t, srv)
+	p := &domain.ResumeProfile{Skills: []string{"Analytics"}, ExperienceDetails: []domain.ExperienceDetail{{Position: "Nurse"}}}
+	out, err := resume.NewTailor(client, client, client, client).TailorProfile(context.Background(), p, "Analytics specialist")
+	require.NoError(t, err)
+	require.Equal(t, []string{"summary", "skills", "certifications", "education", "experience"}, out.GeneratedSectionPriority)
+	raw, err := json.Marshal(out)
+	require.NoError(t, err)
+	require.NotContains(t, string(raw), "Analytics")
+	require.NotContains(t, string(raw), "GeneratedSectionPriority")
+}
+
 func TestScorer_EvaluateJob_Valid(t *testing.T) {
 	body := `{"score": 8, "reasoning": "Strong match across core skills."}`
 	srv := mockLLMServer(t, body)

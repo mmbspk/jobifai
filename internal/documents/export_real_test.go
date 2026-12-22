@@ -77,6 +77,25 @@ func TestRealChromePrioritisedSectionsUseStoredReadingOrder(t *testing.T) {
 	}
 }
 
+func TestSavedCareerChangeOrderSurvivesTailoredSkillRemoval(t *testing.T) {
+	ctx := context.Background()
+	svc, _, _, _, uid := newRealIntegrationService(t)
+	svc.Biller = nil
+	p := longProfile()
+	p.Skills = []string{"Analytics"}
+	p.ExperienceDetails = []domain.ExperienceDetail{{Position: "Nurse", Company: "Local clinic"}}
+	p.GeneratedSectionPriority = resume.GuidanceFor(p, "Analytics specialist").SectionPriority()
+	p.Skills = nil
+	id, err := svc.SaveResumeVersion(ctx, uid, "", "Career change", documents.SourceJobTailored, p, documents.RenderContext{Language: "en"})
+	require.NoError(t, err)
+	_, _, row, err := svc.Store.GetVersionRow(ctx, uid, id)
+	require.NoError(t, err)
+	snap, err := documents.ParseRenderSnapshot(row.RenderSnapshotJSON)
+	require.NoError(t, err)
+	require.GreaterOrEqual(t, len(snap.SectionOrder), 5)
+	require.Equal(t, []string{"summary", "skills", "certifications", "education", "experience"}, snap.SectionOrder[:5])
+}
+
 func longProfile() *domain.ResumeProfile {
 	p := &domain.ResumeProfile{
 		PersonalInformation: domain.PersonalInformation{Name: "Ana", Surname: "Rivera", Email: "ana@example.org"},
