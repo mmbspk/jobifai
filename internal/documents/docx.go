@@ -26,9 +26,8 @@ type DocxLink struct {
 	URL  string
 }
 
-// ResumeLines returns the approved resume content as ordered plain-text
-// lines. DOCX export and PDF verification both use it, so every destination
-// receives the same content in the same order.
+// ResumeLines retains the DOCX layout for versions saved before section order
+// was snapshotted. New versions use resumeDOCXLinesInOrder.
 func ResumeLines(p *domain.ResumeProfile) []string {
 	if p == nil {
 		return nil
@@ -60,6 +59,79 @@ func ResumeLines(p *domain.ResumeProfile) []string {
 		add(strings.Join(p.Skills, ", "))
 	}
 	return out
+}
+
+func resumeDOCXLinesInOrder(p *domain.ResumeProfile, priority []string) ([]string, error) {
+	if len(priority) == 0 {
+		return ResumeLines(p), nil
+	}
+	order, err := resume.OrderedResumeSections(priority)
+	if err != nil {
+		return nil, err
+	}
+	if p == nil {
+		return nil, nil
+	}
+	var lines []string
+	add := func(values ...string) {
+		if line := strings.Join(nonEmpty(values...), " | "); line != "" {
+			lines = append(lines, line)
+		}
+	}
+	pi := p.PersonalInformation
+	add(strings.TrimSpace(pi.Name + " " + pi.Surname))
+	add(pi.Headline)
+	add(pi.Email, pi.PhonePrefix+pi.Phone, pi.City, pi.Country)
+	for _, section := range order {
+		switch section {
+		case "summary":
+			add(p.Summary)
+		case "skills":
+			for _, skill := range p.Skills {
+				add(skill)
+			}
+		case "experience":
+			for _, role := range p.ExperienceDetails {
+				add(role.Position, role.Company, role.Location, role.EmploymentPeriod)
+				for _, bullet := range role.KeyResponsibilities {
+					add(bullet)
+				}
+			}
+		case "education":
+			for _, education := range p.EducationDetails {
+				add(education.EducationLevel, education.FieldOfStudy, education.Institution, education.Location, education.StartDate, education.YearOfCompletion)
+				add(education.Thesis)
+			}
+		case "certifications":
+			for _, credential := range p.Certifications {
+				add(credential.Name, credential.Issuer, credential.Date)
+				add(credential.Link)
+			}
+		case "projects":
+			for _, project := range p.Projects {
+				add(project.Name, strings.Join(project.Technologies, ", "))
+				add(project.Link)
+				add(project.Description)
+			}
+		case "publications":
+			for _, publication := range p.Publications {
+				add(publication.Authors, publication.Title, publication.Journal, publication.Year, publication.DOI, publication.Status)
+			}
+		case "presentations":
+			for _, presentation := range p.Presentations {
+				add(presentation.Year, presentation.Title, presentation.Conference, presentation.Role)
+			}
+		case "grants":
+			for _, grant := range p.Grants {
+				add(grant.Year, grant.Funder, grant.Project, grant.Amount)
+			}
+		case "languages":
+			for _, language := range p.Languages {
+				add(language.Language, language.Proficiency)
+			}
+		}
+	}
+	return lines, nil
 }
 
 // ResumePDFTokens returns the individual field values in the order the PDF

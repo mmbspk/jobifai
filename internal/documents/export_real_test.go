@@ -53,6 +53,14 @@ func TestRealChromePrioritisedSectionsUseStoredReadingOrder(t *testing.T) {
 			require.Contains(t, text, first)
 			require.Contains(t, text, "Local clinic")
 			require.Less(t, strings.Index(text, first), strings.Index(text, "Local clinic"), "priority must affect extracted PDF order")
+			docx, err := svc.DOCXBytes(ctx, userID, id)
+			require.NoError(t, err)
+			docxLines, _, err := documents.ReadDOCX(docx)
+			require.NoError(t, err)
+			docxText := strings.Join(docxLines, "\n")
+			require.Contains(t, docxText, first)
+			require.Contains(t, docxText, "Local clinic")
+			require.Less(t, strings.Index(docxText, first), strings.Index(docxText, "Local clinic"), "DOCX must follow the same saved priority as the PDF")
 			report, err := svc.VerifyVersionPDF(ctx, userID, id)
 			require.NoError(t, err)
 			require.Empty(t, report.Issues, "verification must use the stored order, not the legacy order")
@@ -62,6 +70,9 @@ func TestRealChromePrioritisedSectionsUseStoredReadingOrder(t *testing.T) {
 			report, err = svc.VerifyVersionPDF(ctx, userID, id)
 			require.NoError(t, err)
 			require.Empty(t, report.Issues, "live profile edits must not change verification of a saved version")
+			reopenedDOCX, err := svc.DOCXBytes(ctx, userID, id)
+			require.NoError(t, err)
+			require.Equal(t, docx, reopenedDOCX, "DOCX reopens from the saved version, not the live profile")
 		})
 	}
 }
@@ -115,7 +126,12 @@ func TestRealChromePDF_VerifiesInOrderAcrossPagesAndMetersLocalWork(t *testing.T
 	require.NoError(t, err)
 	lines, _, err := documents.ReadDOCX(docx)
 	require.NoError(t, err)
-	assert.Equal(t, documents.ResumeLines(profile), lines[:len(documents.ResumeLines(profile))])
+	docxText := strings.Join(lines, "\n")
+	require.Contains(t, docxText, "Coordinator 0 | Harbor Ltd 0 | Sydney, Australia | Jan 2000 to Dec 2000")
+	require.Contains(t, docxText, "Coordinator 13 | Harbor Ltd 13 | Sydney, Australia | Jan 2013 to Dec 2013")
+	require.Contains(t, docxText, "City University")
+	require.Contains(t, docxText, "Scheduling")
+	assert.Less(t, strings.Index(docxText, "Coordinator 13 |"), strings.Index(docxText, "Scheduling"), "saved senior-profile priority applies to DOCX too")
 
 	var n int
 	require.NoError(t, db.QueryRow(`SELECT COUNT(*) FROM resource_usage_events WHERE user_id = ? AND unit = 'server_wall_ms' AND pricing_status = 'unpriced' AND work_category = 'document_section_planning'`, userID).Scan(&n))

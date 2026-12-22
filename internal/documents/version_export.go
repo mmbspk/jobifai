@@ -42,18 +42,19 @@ func (s *Service) versionLines(ctx context.Context, userID, versionID string, fo
 		if err := json.Unmarshal([]byte(p.ContentJSON), &rc); err != nil {
 			return nil, nil, err
 		}
-		if forPDF {
-			var snap RenderSnapshot
-			if p.RenderSnapshotJSON != "" {
-				snap, err = ParseRenderSnapshot(p.RenderSnapshotJSON)
-				if err != nil {
-					return nil, nil, err
-				}
+		var snap RenderSnapshot
+		if p.RenderSnapshotJSON != "" {
+			snap, err = ParseRenderSnapshot(p.RenderSnapshotJSON)
+			if err != nil {
+				return nil, nil, err
 			}
+		}
+		if forPDF {
 			tokens, err := resumePDFTokensInOrder(&rc.Profile, snap.SectionOrder)
 			return tokens, nil, err
 		}
-		return ResumeLines(&rc.Profile), ResumeLinks(&rc.Profile), nil
+		lines, err := resumeDOCXLinesInOrder(&rc.Profile, snap.SectionOrder)
+		return lines, ResumeLinks(&rc.Profile), err
 	case ContentCoverText:
 		var cc CoverContent
 		if err := json.Unmarshal([]byte(p.ContentJSON), &cc); err != nil {

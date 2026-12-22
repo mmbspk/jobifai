@@ -30,3 +30,17 @@ A whole family (cohort) is assigned to dev or holdout by hash, so related cases 
 ## Profession-aware generation (#268)
 
 `resume.GuidanceFor` reads career stage, profession focus (regulated, trades, academic or general) and career change from the profile and posting, and adds advisory lines to the resume and cover-letter prompts. It is deterministic and adds no provider call. `BuildTailorMessages` and `BuildCoverLetterMessages` are the only prompt builders, so manual generation, Documents, target roles and bot preparation receive the same guidance. Cover-letter evidence now comes from the same job-aware path as scoring (`ForCoverLetterJob`).
+
+New resume versions freeze their PDF section priority in the render snapshot.
+DOCX export uses that same saved priority, including projects, academic records,
+credentials, languages and supplied links. Entries within each section retain
+their original order. Live profile edits do not change exports of a saved version.
+Versions without a saved section order keep their legacy DOCX layout; malformed
+orders fail explicitly rather than silently reverting to another layout.
+
+Every DOCX export, including repeat and failed attempts, records local processing
+under `docx_export` through the existing server-work meter. It does not invoke a
+provider or PDF renderer and does not burn credits. Without calibrated rates,
+the measured work remains unpriced, not free to operate. Development-only
+qualification uses `go test ./internal/benchmark -run '^TestDevBaselineHasNoRegressions$'`.
+These deterministic checks do not replace independent generation-quality evaluation.

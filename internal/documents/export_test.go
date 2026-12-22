@@ -122,3 +122,68 @@ func TestExportApplicationUploadFile_JobCopiesReuseVersionWithoutRenamingHistory
 	require.NotEqual(t, first.ResumePath, next.ResumePath)
 	require.NotEqual(t, filepath.Base(first.ResumePath), filepath.Base(next.ResumePath))
 }
+
+func TestDOCXExportUsesFrozenSnapshotAndMetersEachExport(t *testing.T) {
+	ctx := context.Background()
+	svc, quotaSvc, resourceSvc, db, userID := newRealIntegrationService(t)
+	renderer := &countingRenderer{}
+	svc.Renderer = renderer
+	svc.Biller = nil
+	svc.ServerWork = resourceSvc
+	profile := &domain.ResumeProfile{
+		PersonalInformation: domain.PersonalInformation{Name: "Alex"},
+		Summary:             "Supplied clinical experience",
+		Certifications:      []domain.Certification{{Name: "Registered Nurse", Issuer: "Supplied board"}},
+		ExperienceDetails:   []domain.ExperienceDetail{{Position: "Nurse", Company: "Local clinic"}},
+		EducationDetails:    []domain.EducationDetail{{Institution: "Original university"}},
+	}
+	savedProfile := profile.Clone()
+	svc.LoadProfile = func(string) (*domain.ResumeProfile, error) { return profile, nil }
+	id, err := svc.CreateResumeFromProfile(ctx, userID, "Ordered", documents.RenderContext{Language: "en"})
+	require.NoError(t, err)
+	before, err := quotaSvc.RowForUser(userID)
+	require.NoError(t, err)
+	data, err := svc.DOCXBytes(ctx, userID, id)
+	require.NoError(t, err)
+	lines, _, err := documents.ReadDOCX(data)
+	require.NoError(t, err)
+	text := strings.Join(lines, "\n")
+	require.Contains(t, text, "Registered Nurse")
+	require.Contains(t, text, "Local clinic")
+	require.Less(t, strings.Index(text, "Registered Nurse"), strings.Index(text, "Local clinic"))
+	profile.Certifications = nil
+	profile.EducationDetails = nil
+	reopened, err := svc.DOCXBytes(ctx, userID, id)
+	require.NoError(t, err)
+	require.Equal(t, data, reopened, "repeated exports ignore live-profile edits")
+	require.Equal(t, int32(1), renderer.calls.Load(), "DOCX export must not invoke the renderer again")
+
+	var events int
+	require.NoError(t, db.QueryRow(`SELECT COUNT(*) FROM resource_usage_events
+		WHERE user_id = ? AND work_category = 'docx_export' AND unit = 'server_wall_ms'
+		AND pricing_status = 'unpriced' AND success = 1`, userID).Scan(&events))
+	require.Equal(t, 2, events, "each local export is measured even though there is no provider charge")
+	after, err := quotaSvc.RowForUser(userID)
+	require.NoError(t, err)
+	require.Equal(t, before.TrialRemainingCredits, after.TrialRemainingCredits)
+
+	_, _, row, err := svc.Store.GetVersionRow(ctx, userID, id)
+	require.NoError(t, err)
+	row.RenderSnapshotJSON = ""
+	legacyID, _, err := svc.Store.InsertVersion(ctx, row)
+	require.NoError(t, err)
+	legacy, err := svc.DOCXBytes(ctx, userID, legacyID)
+	require.NoError(t, err)
+	legacyLines, _, err := documents.ReadDOCX(legacy)
+	require.NoError(t, err)
+	require.Equal(t, documents.ResumeLines(&savedProfile), legacyLines)
+
+	row.RenderSnapshotJSON = `{"section_order":["education","education"]}`
+	invalidID, _, err := svc.Store.InsertVersion(ctx, row)
+	require.NoError(t, err)
+	_, err = svc.DOCXBytes(ctx, userID, invalidID)
+	require.ErrorContains(t, err, "duplicate resume section")
+	require.NoError(t, db.QueryRow(`SELECT COUNT(*) FROM resource_usage_events
+		WHERE user_id = ? AND work_category = 'docx_export' AND success = 0`, userID).Scan(&events))
+	require.Equal(t, 1, events, "failed exports are also metered rather than silently falling back")
+}
