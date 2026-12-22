@@ -2,7 +2,8 @@ import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { ProfileReviewPanel, reviewedDraft } from './ProfileReviewPanel'
+import { ProfileReviewPanel } from './ProfileReviewPanel'
+import { reviewedDraft } from './reviewedDraft'
 import { settingsApi, type ProfileReviewItem } from '../../api/settings'
 
 const item: ProfileReviewItem = {
