@@ -3,6 +3,7 @@ import { apiGet, apiPost, apiPostForm, apiPostPdfForm, type ApiRequestOpts } fro
 import type { HalalVerdict, QuestionAnswer } from '../types'
 
 export interface TailoredOptions {
+  onVersion?: (versionId: string) => void
   documentTitle?: string
   style?: string
   jobTitle?: string
@@ -51,6 +52,12 @@ function formOpts(signal?: AbortSignal, idempotencyKey?: string): ApiRequestOpts
   return { signal, idempotencyKey }
 }
 
+async function generatedPDF(path: string, form: FormData, opts: TailoredOptions) {
+  const result = await apiPostPdfForm(path, form, formOpts(opts.signal, opts.idempotencyKey))
+  opts.onVersion?.(result.versionId)
+  return result.blob
+}
+
 export const resumeApi = {
   generateDocument: (kind: 'resume' | 'cover_letter', opts: TailoredOptions) =>
     apiPostPdfForm(kind === 'resume' ? '/resume/generate-tailored' : '/resume/generate-cover-letter', buildTailoredForm(opts), formOpts(opts.signal, opts.idempotencyKey)),
@@ -63,20 +70,20 @@ export const resumeApi = {
     if (recoverVersionId) form.set('recover_version_id', recoverVersionId)
     return apiPostPdfForm('/resume/generate-role', form, formOpts(opts.signal, opts.idempotencyKey))
   },
-  generate: (resumeFile?: File, promptHint?: string, linkedinUrl?: string, githubUrl?: string, market?: string, signal?: AbortSignal, idempotencyKey?: string) => {
+  generate: (resumeFile?: File, promptHint?: string, linkedinUrl?: string, githubUrl?: string, market?: string, signal?: AbortSignal, idempotencyKey?: string, onVersion?: TailoredOptions['onVersion']) => {
     const form = new FormData()
     if (resumeFile) form.set('resume_file', resumeFile)
     if (promptHint) form.set('prompt_hint', promptHint)
     if (linkedinUrl) form.set('linkedin_url', linkedinUrl)
     if (githubUrl) form.set('github_url', githubUrl)
     if (market) form.set('market', market)
-    return apiPostForm<Blob>('/resume/generate', form, formOpts(signal, idempotencyKey))
+    return generatedPDF('/resume/generate', form, { signal, idempotencyKey, onVersion })
   },
   generateTailored: (opts: TailoredOptions) =>
-    apiPostForm<Blob>('/resume/generate-tailored', buildTailoredForm(opts), formOpts(opts.signal, opts.idempotencyKey)),
+    generatedPDF('/resume/generate-tailored', buildTailoredForm(opts), opts),
 
   generateCoverLetter: (opts: TailoredOptions) =>
-    apiPostForm<Blob>('/resume/generate-cover-letter', buildTailoredForm(opts), formOpts(opts.signal, opts.idempotencyKey)),
+    generatedPDF('/resume/generate-cover-letter', buildTailoredForm(opts), opts),
 
   evaluate: (opts: TailoredOptions) =>
     apiPostForm<{ score: number; reasoning: string }>('/resume/evaluate', buildTailoredForm(opts), formOpts(opts.signal, opts.idempotencyKey)),

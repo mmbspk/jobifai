@@ -35,8 +35,8 @@ export type GenerationState = {
   form: FormState
   inFlight: Partial<Record<GenTab, InFlight>>
   outputs: {
-    resume?: { pdfUrl: string }
-    cover?: { pdfUrl: string }
+    resume?: { pdfUrl: string; versionId?: string }
+    cover?: { pdfUrl: string; versionId?: string }
     evaluate?: { scoreResult: { score: number; reasoning: string }; halalResult: HalalVerdict | null }
     questions?: { answers: QuestionAnswer[] }
     salary?: SalarySuggestion
@@ -201,7 +201,9 @@ export const generationStore = {
       }
     })
 
+    let versionId: string | undefined
     const opts: TailoredOptions = {
+      onVersion: id => { versionId = id },
       jobUrl: f.jobUrl || undefined,
       jobDescription: f.jobDesc || undefined,
       skipUrlFetch,
@@ -228,12 +230,13 @@ export const generationStore = {
             f.market || undefined,
             signal,
             idempotencyKey,
+            opts.onVersion,
           )
-        state.outputs = { ...state.outputs, resume: { pdfUrl: URL.createObjectURL(blob) } }
+        state.outputs = { ...state.outputs, resume: { pdfUrl: URL.createObjectURL(blob), versionId } }
         succeeded = true
       } else if (tab === 'cover') {
         const blob = await resumeApi.generateCoverLetter(opts)
-        state.outputs = { ...state.outputs, cover: { pdfUrl: URL.createObjectURL(blob) } }
+        state.outputs = { ...state.outputs, cover: { pdfUrl: URL.createObjectURL(blob), versionId } }
         succeeded = true
       } else if (tab === 'questions') {
         const nonEmpty = f.questions.filter(q => q.value.trim()).map(q => q.value.trim())

@@ -1,3 +1,4 @@
+import { Readiness } from '../components/documents/Readiness'
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useRef, useState } from 'react'
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom'
@@ -405,6 +406,7 @@ function DocumentCard({
               {doc.kind === 'cover_letter' && v.content_kind === 'cover_text' && (
                 <Button size="sm" variant="ghost" onClick={() => onEditCover(doc.id, v.id)}>Edit → new version</Button>
               )}
+              {v.content_kind !== 'original_file_ref' && (v.has_pdf || v.reconstructible) && <Readiness version={v.id} />}
               {defaultKind && !isDefault && (
                 <Button size="sm" variant="ghost" disabled={settingDefault} onClick={() => onSetDefault(defaultKind, v.id)}>
                   Set as default

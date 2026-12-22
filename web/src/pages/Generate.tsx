@@ -1,3 +1,4 @@
+import { Readiness } from '../components/documents/Readiness'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState, useRef, useEffect, useLayoutEffect } from 'react'
 import { Navigate, Link, useSearchParams } from 'react-router-dom'
@@ -632,6 +633,7 @@ function GenerateTools() {
               <Download size={13} /> Download
             </button>
           </div>
+          <Readiness version={roleRequested ? roleState.versionId : tab === 'cover' ? state.outputs.cover?.versionId : state.outputs.resume?.versionId} />
           <iframe src={pdfUrl} className="w-full rounded-xl border border-[var(--color-border)] bg-white"
             style={{ height: '60vh' }} title="PDF Preview" />
         </div>

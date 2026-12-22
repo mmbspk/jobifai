@@ -16,6 +16,29 @@ test.describe('Documents page', () => {
     await expect(page.getByText('Saved resume and cover letter versions')).toBeVisible()
   })
 
+  test('checks a saved version on mobile and links to its exact missing role location', async ({ page, request }) => {
+    const token = await page.evaluate(() => localStorage.getItem('access_token'))
+    const headers = { Authorization: 'Bearer ' + token }
+    const profile = await request.post('/api/settings/resume', { headers, data: {
+      summary: 'Teacher', experience_details: [{ company: 'North School', position: 'Teacher', employment_period: '2021 - 2023' }],
+    } })
+    expect(profile.ok()).toBeTruthy()
+    const created = await request.post('/api/documents/resume/from-profile', { headers, data: { title: 'Readiness fixture' } })
+    expect(created.ok()).toBeTruthy()
+    await page.setViewportSize({ width: 375, height: 780 })
+    await page.emulateMedia({ colorScheme: 'dark' })
+    await page.reload()
+    const check = page.getByRole('button', { name: /Check readiness/ })
+    await check.focus()
+    await page.keyboard.press('Enter')
+    const panel = page.getByRole('region', { name: 'Saved document checks' })
+    await expect(panel.getByText(/Add work location/)).toBeVisible()
+    await expect(panel.getByText(/Employer autofill is unverified/)).toBeVisible()
+    expect(await panel.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true)
+    await panel.getByRole('link', { name: 'Review entry' }).click()
+    await expect(page.locator('[id^="experience-"]').first()).toBeFocused()
+  })
+
   test('opens the authenticated PDF in a separate tab and leaves Documents in place', async ({ page, request }) => {
     const token = await page.evaluate(() => localStorage.getItem('access_token'))
     const headers = { Authorization: 'Bearer ' + token }

@@ -341,6 +341,16 @@ func (h *DocumentHandlers) DownloadDOCX(w http.ResponseWriter, r *http.Request) 
 	_, _ = w.Write(data)
 }
 
+func (h *DocumentHandlers) Readiness(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "private, no-store")
+	report, err := h.svc.Documents.Readiness(r.Context(), auth.UserIDFromCtx(r.Context()), chi.URLParam(r, "version_id"))
+	if err != nil {
+		h.exportError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, report)
+}
+
 // GET /api/documents/versions/{version_id}/pdf/verify
 func (h *DocumentHandlers) VerifyPDF(w http.ResponseWriter, r *http.Request) {
 	userID := auth.UserIDFromCtx(r.Context())
