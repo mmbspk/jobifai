@@ -1835,7 +1835,7 @@ func (m *Manager) ApplyFromURL(ctx context.Context, userID, jobURL, market strin
 	if threshold == 0 {
 		threshold = 7
 	}
-	if score < threshold && (!force || !isEasyApply) {
+	if skipAtThreshold(score, threshold, force, isEasyApply) {
 		if platform == domain.PlatformSeek {
 			b.recordSeekSkipped(seekJob{ID: jobID, URL: jobURL, Title: role, Company: company, Location: location}, fmt.Sprintf("score %d < %d", score, threshold), score, scoreReason, nil)
 		} else {

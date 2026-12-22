@@ -80,6 +80,11 @@ func ForScoringJob(p *domain.ResumeProfile, jobDesc string) domain.ResumeProfile
 		return forScoringLegacy(p)
 	}
 	job := terms(jobDesc)
+	for _, m := range matchRequirements(domain.ResumeProfile{}, jobDesc) {
+		if name := m.Requirement.Qualifiers["skill"]; name != "" {
+			job["skill:"+name] = true
+		}
+	}
 
 	edu := make([]domain.EducationDetail, len(p.EducationDetails))
 	for i, e := range p.EducationDetails {
@@ -92,7 +97,12 @@ func ForScoringJob(p *domain.ResumeProfile, jobDesc string) domain.ResumeProfile
 		EducationDetails:   edu,
 		PromptInstructions: p.PromptInstructions,
 	}
-	for i, c := range p.Certifications {
+	credentials := p.Certifications
+	if len(credentials) > scoringMaxCredentials {
+		credentials = append([]domain.Certification(nil), credentials...)
+		sort.SliceStable(credentials, func(i, j int) bool { return overlap(job, credentials[i].Name) > overlap(job, credentials[j].Name) })
+	}
+	for i, c := range credentials {
 		if i >= scoringMaxCredentials {
 			break
 		}
@@ -117,14 +127,40 @@ func ForScoringJob(p *domain.ResumeProfile, jobDesc string) domain.ResumeProfile
 	return out
 }
 
+func roleScore(r domain.ExperienceDetail, job map[string]bool) int {
+	score := overlap(job, r.Position+" "+r.Industry+" "+strings.Join(r.KeyResponsibilities, " ")+" "+strings.Join(r.SkillsAcquired, " "))
+	for _, s := range r.SkillsAcquired {
+		if job["skill:"+strings.ToLower(strings.TrimSpace(s))] {
+			score++
+		}
+	}
+	return score
+}
+
 func selectRoles(roles []domain.ExperienceDetail, job map[string]bool) []domain.ExperienceDetail {
 	if len(roles) > scoringMaxRoles {
-		roles = roles[:scoringMaxRoles]
+		// Preserve recent entries, then select older evidence before truncating.
+		indexes := make([]int, len(roles)-scoringRecentRoles)
+		scores := make([]int, len(roles))
+		for i := range indexes {
+			j := i + scoringRecentRoles
+			indexes[i] = j
+			r := roles[j]
+			scores[j] = roleScore(r, job)
+		}
+		sort.SliceStable(indexes, func(i, j int) bool { return scores[indexes[i]] > scores[indexes[j]] })
+		indexes = indexes[:scoringMaxRoles-scoringRecentRoles]
+		sort.Ints(indexes)
+		selected := append([]domain.ExperienceDetail(nil), roles[:scoringRecentRoles]...)
+		for _, i := range indexes {
+			selected = append(selected, roles[i])
+		}
+		roles = selected
 	}
 	type pick struct{ idx, score int }
 	order := make([]pick, len(roles))
 	for i, r := range roles {
-		order[i] = pick{i, overlap(job, r.Position+" "+r.Industry+" "+strings.Join(r.KeyResponsibilities, " ")+" "+strings.Join(r.SkillsAcquired, " "))}
+		order[i] = pick{i, roleScore(r, job)}
 	}
 	// Recent roles claim the bullet budget first, then others by relevance.
 	sort.SliceStable(order, func(a, b int) bool {
@@ -185,7 +221,7 @@ func topBullets(bullets []string, job map[string]bool, n int) []string {
 func relevantSkills(skills []string, job map[string]bool) []string {
 	var out []string
 	for _, s := range skills {
-		if overlap(job, s) > 0 {
+		if job["skill:"+strings.ToLower(strings.TrimSpace(s))] || overlap(job, s) > 0 {
 			out = append(out, s)
 		}
 	}
