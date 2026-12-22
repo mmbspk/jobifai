@@ -76,7 +76,7 @@ func ClaimFindings(source, generated *domain.ResumeProfile, jobDesc string) []Fi
 		return nil
 	}
 	var out []Finding
-	allowed := metricsIn(profileText(source) + "\n" + jobDesc)
+	allowed := metricsIn(profileText(source))
 
 	check := func(loc, text string) {
 		for m := range metricsIn(text) {
@@ -86,13 +86,14 @@ func ClaimFindings(source, generated *domain.ResumeProfile, jobDesc string) []Fi
 		}
 	}
 	check("/summary", generated.Summary)
+	out = append(out, narrativeFindings(source, generated.Summary, "/summary")...)
 	for i, r := range generated.ExperienceDetails {
 		var src domain.ExperienceDetail
 		hasSrc := i < len(source.ExperienceDetails)
 		if hasSrc {
 			src = source.ExperienceDetails[i]
 		}
-		srcLeads := !hasSrc || reLeader.MatchString(strings.Join(src.KeyResponsibilities, " ")+" "+src.Position) || reLeader.MatchString(source.Summary)
+		srcLeads := hasSrc && reLeader.MatchString(strings.Join(src.KeyResponsibilities, " ")+" "+src.Position)
 		for j, b := range r.KeyResponsibilities {
 			loc := fmt.Sprintf("/experience_details/%d/key_responsibilities/%d", i, j)
 			check(loc, b)
@@ -100,6 +101,9 @@ func ClaimFindings(source, generated *domain.ResumeProfile, jobDesc string) []Fi
 				out = append(out, Finding{SeverityBlocking, "ownership_inflation", loc, "claims leadership or ownership that this role's profile text does not show"})
 			}
 		}
+	}
+	for i, project := range generated.Projects {
+		check(fmt.Sprintf("/projects/%d/description", i), project.Description)
 	}
 	held := map[string]bool{}
 	for _, c := range source.Certifications {
@@ -181,14 +185,13 @@ func sortFindings(f []Finding) {
 }
 
 // LetterFindings applies the same unsupported-claim rules to a cover letter.
-// Figures that appear in the profile, the job or the pre-computed tenure
-// summary are supported.
-func LetterFindings(source *domain.ResumeProfile, letter, jobDesc string) []Finding {
+// Vacancy figures are requirements, never evidence for a candidate claim.
+func LetterFindings(source *domain.ResumeProfile, letter, _ string) []Finding {
 	if source == nil {
 		return nil
 	}
-	allowed := metricsIn(profileText(source) + "\n" + jobDesc + "\n" + computeExperienceContext(source))
-	var out []Finding
+	allowed := metricsIn(profileText(source) + "\n" + computeExperienceContext(source))
+	out := narrativeFindings(source, letter, "/cover_letter")
 	for m := range metricsIn(letter) {
 		if !allowed[m] {
 			out = append(out, Finding{SeverityBlocking, "invented_metric", "/cover_letter", fmt.Sprintf("the figure %q is not in your profile", m)})

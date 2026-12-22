@@ -51,6 +51,7 @@ type resourceEconomics struct {
 	BrowserDurationMS        int64                `json:"browser_duration_ms"`
 	BrowserEvents            int64                `json:"browser_events"`
 	RenderEvents             int64                `json:"render_events"`
+	ServerUnpricedMS         int64                `json:"server_unpriced_ms"`
 	ServerWorkEvents         int64                `json:"server_work_events"`
 	ServerWorkDurationMS     int64                `json:"server_work_duration_ms"`
 	ServerWorkUnpricedEvents int64                `json:"server_work_unpriced_events"`
@@ -140,6 +141,7 @@ func (h *AdminHandlers) EconomicsOverview(w http.ResponseWriter, r *http.Request
 			COALESCE(SUM(raw_cost_usd_micro),0),
 			COALESCE(SUM(loaded_cost_usd_micro),0),
 			COALESCE(SUM(duration_ms),0),
+ COALESCE(SUM(CASE WHEN pricing_status='unpriced' AND unit='server_wall_ms' THEN duration_ms ELSE 0 END),0),
 			COALESCE(SUM(CASE WHEN pricing_status='unpriced' THEN 1 ELSE 0 END),0)
 		FROM resource_usage_events
 		WHERE `+economicsTimeWhere(allTime)+`
@@ -156,25 +158,27 @@ func (h *AdminHandlers) EconomicsOverview(w http.ResponseWriter, r *http.Request
 	for resRows.Next() {
 		var rt string
 		var workCategory string
-		var events, credits, raw, loaded, durationMS, unpriced int64
-		if err := resRows.Scan(&rt, &workCategory, &events, &credits, &raw, &loaded, &durationMS, &unpriced); err != nil {
-			continue
+		var events, credits, raw, loaded, durationMS, unpricedMS, unpriced int64
+		if err := resRows.Scan(&rt, &workCategory, &events, &credits, &raw, &loaded, &durationMS, &unpricedMS, &unpriced); err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"message": "resource aggregation failed"})
+			return
 		}
 		res.CreditsBurned += credits
 		res.RawCostUSDMicro += raw
 		res.LoadedCostUSDMicro += loaded
 		switch rt {
 		case "browser_automation":
-			res.BrowserEvents = events
-			res.BrowserDurationMS = durationMS
-			res.BrowserRawCostUSDMicro = raw
+			res.BrowserEvents += events
+			res.BrowserDurationMS += durationMS
+			res.BrowserRawCostUSDMicro += raw
 		case "document_render":
-			res.RenderEvents = events
-			res.RenderRawCostUSDMicro = raw
+			res.RenderEvents += events
+			res.RenderRawCostUSDMicro += raw
 		case "server_compute":
-			res.ServerWorkEvents = events
-			res.ServerWorkDurationMS = durationMS
-			res.ServerWorkUnpricedEvents = unpriced
+			res.ServerWorkEvents += events
+			res.ServerWorkDurationMS += durationMS
+			res.ServerWorkUnpricedEvents += unpriced
+			res.ServerUnpricedMS += unpricedMS
 			res.ServerWorkCategories = append(res.ServerWorkCategories, serverWorkCategory{
 				Category: workCategory, Events: events, DurationMS: durationMS, UnpricedEvents: unpriced,
 			})
@@ -185,7 +189,12 @@ func (h *AdminHandlers) EconomicsOverview(w http.ResponseWriter, r *http.Request
 		return
 	}
 	if rate, ok := serverScenarioRate(r); ok {
-		cost := int64(math.Round(float64(res.ServerWorkDurationMS) / 3_600_000 * rate * 1_000_000))
+		estimate := math.Round(float64(res.ServerUnpricedMS) * rate / 3.6)
+		if estimate >= math.MaxInt64 {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"message": "server estimate out of range"})
+			return
+		}
+		cost := int64(estimate)
 		res.ServerWorkScenarioUSDPerHour = &rate
 		res.ServerWorkScenarioCostMicro = &cost
 	}

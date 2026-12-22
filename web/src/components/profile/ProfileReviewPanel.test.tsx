@@ -2,7 +2,7 @@ import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { ProfileReviewPanel } from './ProfileReviewPanel'
+import { ProfileReviewPanel, reviewedDraft } from './ProfileReviewPanel'
 import { settingsApi, type ProfileReviewItem } from '../../api/settings'
 
 const item: ProfileReviewItem = {
@@ -19,6 +19,19 @@ function renderPanel() {
 afterEach(() => vi.restoreAllMocks())
 
 describe('ProfileReviewPanel', () => {
+  it('promotes only explicit non-confidential answers on the original role and line', () => {
+    const role = { id: 'r1', position: 'Nurse', company: 'Clinic', key_responsibilities: ['Helped with care'] }
+    const profile = { experience_details: [{ ...role, id: 'r2' }, role] }
+    const answer: ProfileReviewItem = { ...item, original_line: 'Helped with care', response: { status: 'answered', text: 'Our team improved handovers', answer_kind: 'team_attribution' }, answer_kinds: ['team_attribution'] }
+    const draft = reviewedDraft(profile, answer)
+    expect(draft?.experience_details?.[1].key_responsibilities).toEqual(['Our team improved handovers'])
+    expect(draft?.experience_details?.[0]).toEqual(profile.experience_details[0])
+    expect(role.key_responsibilities).toEqual(['Helped with care'])
+    expect(reviewedDraft(profile, { ...answer, original_line: 'Changed' })).toBeNull()
+    expect(reviewedDraft({ experience_details: [role, role] }, answer)).toBeNull()
+    expect(reviewedDraft(profile, { ...answer, response: { ...answer.response!, answer_kind: 'confidential' } })).toBeNull()
+    expect(reviewedDraft(profile, { ...answer, response: undefined })).toBeNull()
+  })
   it('previews and saves an answer, and states it is optional', async () => {
     vi.spyOn(settingsApi.resume, 'review').mockResolvedValue({ prompts: [item], resolved: [] })
     const respond = vi.spyOn(settingsApi.resume, 'respondToReview').mockResolvedValue({ status: 'answered' })

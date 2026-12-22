@@ -415,19 +415,27 @@ func TestEconomicsOverview_UnitEconomicsAndUnpricedServerWork(t *testing.T) {
 	assert.EqualValues(t, 500, resp.UnitEconomics.DocumentRenderRawCostUSDMicro)
 	assert.InDelta(t, 0.0005, resp.UnitEconomics.RawCostPerDocumentUSD, 1e-12)
 
-	// 125 ms at 36 USD/hour = 1250 micro-USD, reported separately from priced totals.
+	// Failed work in another category also counts. Already priced work must not be estimated twice.
+	seedResourceEvent(t, db, userID, "server_compute", isoFmt(now.Add(-2*time.Hour)), 0, 75, false)
+	seedResourceEvent(t, db, userID, "server_compute", isoFmt(now.Add(-3*time.Hour)), 0, 400, true)
+	_, err = db.Exec(`UPDATE resource_usage_events SET work_category='validation',unit='server_wall_ms',
+pricing_status=CASE WHEN duration_ms=75 THEN 'unpriced' ELSE 'priced' END,
+raw_cost_usd_micro=CASE WHEN duration_ms=75 THEN 0 ELSE 80 END WHERE user_id=? AND resource_type='server_compute' AND duration_ms<>125`, userID)
+	require.NoError(t, err)
 	w = authGet(t, router, "/api/admin/economics/overview?period=30d&server_usd_per_hour=36", tok)
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 	var scenario struct {
 		Resource struct {
+			Duration     int64  `json:"server_work_duration_ms"`
 			ScenarioCost *int64 `json:"server_work_scenario_cost_usd_micro"`
 		} `json:"resource"`
 		TotalRawCostUSDMicro int64 `json:"total_raw_cost_usd_micro"`
 	}
 	require.NoError(t, json.NewDecoder(w.Body).Decode(&scenario))
 	require.NotNil(t, scenario.Resource.ScenarioCost)
-	assert.EqualValues(t, 1250, *scenario.Resource.ScenarioCost)
-	assert.EqualValues(t, 1500, scenario.TotalRawCostUSDMicro, "scenario never changes priced totals")
+	assert.EqualValues(t, 600, scenario.Resource.Duration)
+	assert.EqualValues(t, 2000, *scenario.Resource.ScenarioCost)
+	assert.EqualValues(t, 1580, scenario.TotalRawCostUSDMicro, "scenario never changes priced totals")
 
 	w = authGet(t, router, "/api/admin/economics/overview?period=30d&server_usd_per_hour=-5", tok)
 	require.Equal(t, http.StatusOK, w.Code)

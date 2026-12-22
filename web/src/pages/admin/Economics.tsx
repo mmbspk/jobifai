@@ -331,6 +331,8 @@ function ScenarioCalculator({
 
   const actual = overview
   const res = actual?.resource
+  const measuredEstimate = res?.server_unpriced_ms == null || rawServerUSDPerSecond == null
+    ? null : Math.round(res.server_unpriced_ms * rawServerUSDPerSecond * 1000)
   const ai = actual?.ai
   const fmt = (value: number | null | undefined) => value == null ? '—' : usdFromMicro(Math.round(value * 1_000_000))
 
@@ -375,11 +377,15 @@ function ScenarioCalculator({
                 <tr className="border-t border-[var(--color-border-subtle)]"><td className="px-3 py-2">AI ({forecast.aiAttempts.toFixed(1)} provider attempts)</td><td className="px-3 py-2">{forecast.aiRawUSD.toFixed(6)}</td><td className="px-3 py-2">{ai ? usdFromMicro(ai.raw_cost_usd_micro) : '—'}</td></tr>
                 <tr className="border-t border-[var(--color-border-subtle)]"><td className="px-3 py-2">Browser</td><td className="px-3 py-2">{forecast.browserRawUSD.toFixed(6)}</td><td className="px-3 py-2">{res?.browser_raw_cost_usd_micro == null ? '—' : usdFromMicro(res.browser_raw_cost_usd_micro)}</td></tr>
                 <tr className="border-t border-[var(--color-border-subtle)]"><td className="px-3 py-2">Document render ({forecast.documents.toFixed(1)} documents)</td><td className="px-3 py-2">{forecast.renderRawUSD.toFixed(6)}</td><td className="px-3 py-2">{res?.render_raw_cost_usd_micro == null ? '—' : usdFromMicro(res.render_raw_cost_usd_micro)}</td></tr>
-                <tr className="border-t border-[var(--color-border-subtle)]"><td className="px-3 py-2">Server compute ({forecast.serverSeconds.toFixed(2)} wall seconds)</td><td className="px-3 py-2">{forecast.serverRawUSD == null ? 'Unpriced' : forecast.serverRawUSD.toFixed(6)}</td><td className="px-3 py-2">{res?.server_work_duration_ms == null ? '—' : `${(res.server_work_duration_ms / 1000).toFixed(2)} sec, unpriced`}</td></tr>
+                <tr className="border-t border-[var(--color-border-subtle)]"><td className="px-3 py-2">Server compute ({forecast.serverSeconds.toFixed(2)} wall seconds)</td><td className="px-3 py-2">{forecast.serverRawUSD == null ? 'Unpriced' : forecast.serverRawUSD.toFixed(6)}</td><td className="px-3 py-2">{res?.server_work_duration_ms == null ? '—' : `${(res.server_work_duration_ms / 1000).toFixed(2)} sec, ${res.server_work_unpriced_events ?? 0} unpriced`}</td></tr>
                 <tr className="border-t border-[var(--color-border-subtle)] font-semibold"><td className="px-3 py-2">Known raw total</td><td className="px-3 py-2">{forecast.knownRawUSD.toFixed(6)}</td><td className="px-3 py-2">{actual ? usdFromMicro(actual.total_raw_cost_usd_micro) : '—'}</td></tr>
               </tbody>
             </table>
           </div>
+          {actual && measuredEstimate != null && Number.isSafeInteger(measuredEstimate) && (
+            <p>Measured unpriced server work at this rate: {(measuredEstimate / 1e6).toFixed(6)} USD.
+              {' '}Known costs plus server estimate: {((actual.total_raw_cost_usd_micro + measuredEstimate) / 1e6).toFixed(6)} USD.</p>
+          )}
           <p className="text-xs text-[var(--color-text-muted)]">
             Forecast average: {forecast.rawUSDPerApplication == null ? '—' : `${forecast.rawUSDPerApplication.toFixed(6)} USD/application`};
             {' '}{forecast.rawUSDPerDocument == null ? '—' : `${forecast.rawUSDPerDocument.toFixed(6)} USD/document`}.

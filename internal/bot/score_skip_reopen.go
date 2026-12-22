@@ -6,6 +6,10 @@ import (
 	"strings"
 )
 
+func skipAtThreshold(score, threshold int, force, easy bool) bool {
+	return score < threshold && (!force || !easy)
+}
+
 var scoreBelowThresholdSkipRE = regexp.MustCompile(`^score (\d+) < (\d+)$`)
 
 // effectiveMinSuitabilityScore returns the configured minimum, defaulting to 7 when unset.
