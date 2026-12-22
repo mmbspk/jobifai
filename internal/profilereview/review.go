@@ -26,18 +26,19 @@ var AchievementAnswerKinds = []string{
 }
 
 type Prompt struct {
-	ID           string   `json:"id"`
-	Kind         string   `json:"kind"`
-	Section      string   `json:"section"`
-	RecordID     string   `json:"record_id"`
-	Field        string   `json:"field"`
-	Label        string   `json:"label"`
-	Requirement  string   `json:"requirement"`
-	Question     string   `json:"question"`
-	Source       string   `json:"source"`
-	IntendedUse  string   `json:"intended_use"`
-	OriginalLine string   `json:"original_line,omitempty"`
-	AnswerKinds  []string `json:"answer_kinds,omitempty"`
+	ID             string   `json:"id"`
+	Kind           string   `json:"kind"`
+	Section        string   `json:"section"`
+	RecordID       string   `json:"record_id"`
+	Field          string   `json:"field"`
+	Label          string   `json:"label"`
+	Requirement    string   `json:"requirement"`
+	Question       string   `json:"question"`
+	Source         string   `json:"source"`
+	IntendedUse    string   `json:"intended_use"`
+	SourceRevision string   `json:"-"`
+	OriginalLine   string   `json:"original_line,omitempty"`
+	AnswerKinds    []string `json:"answer_kinds,omitempty"`
 	// Statements already confirmed for the same employer; context only.
 	ConfirmedStatements []string `json:"confirmed_statements,omitempty"`
 }
@@ -95,7 +96,7 @@ func Detect(profile *domain.ResumeProfile, asOf time.Time) []Prompt {
 				src, "Used to write stronger, accurate resume and cover letter statements, only after you confirm them.")
 			// An index alone can point at a different achievement after an edit.
 			p.OriginalLine = line
-			p.ID = promptID(role.ID, p.Kind, fmt.Sprintf("%q:%q:%q:%q:%q", p.Field, role.Company, role.Position, role.EmploymentPeriod, line))
+			p.SourceRevision = promptID(role.ID, p.Kind, fmt.Sprintf("%q:%q:%q:%q:%q", p.Field, role.Company, role.Position, role.EmploymentPeriod, line))
 			p.AnswerKinds = AchievementAnswerKinds
 			out = append(out, p)
 		}
@@ -177,10 +178,11 @@ const MaxAnswerLength = 1000
 // Response is a candidate's reply to a prompt. It is stored apart from the
 // profile and never changes it or any application permission.
 type Response struct {
-	Status     string `json:"status"`
-	AnswerKind string `json:"answer_kind,omitempty"`
-	Text       string `json:"text,omitempty"`
-	UpdatedAt  string `json:"updated_at"`
+	SourceRevision string `json:"source_revision,omitempty"`
+	Status         string `json:"status"`
+	AnswerKind     string `json:"answer_kind,omitempty"`
+	Text           string `json:"text,omitempty"`
+	UpdatedAt      string `json:"updated_at"`
 }
 
 // Validate checks a response for the given prompt.
