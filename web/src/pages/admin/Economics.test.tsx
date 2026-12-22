@@ -53,6 +53,7 @@ const OVERVIEW_FIXTURE = {
     render_events: 15,
     server_work_events: 1,
     server_work_duration_ms: 250,
+    server_unpriced_ms: 200,
     server_work_unpriced_events: 1,
     server_work_categories: [{ category: 'profile_projection', events: 1, duration_ms: 250, unpriced_events: 1 }],
   },
@@ -170,6 +171,7 @@ describe('AdminEconomicsPage', () => {
     await user.type(screen.getByLabelText('Calibrated raw server USD / wall second (optional)'), '0.001')
     await waitFor(() => {
       expect(screen.getByText('0.020000')).toBeInTheDocument()
+      expect(screen.getByText(/Known costs plus server estimate: 0\.250200/)).toBeInTheDocument()
       expect(screen.getByText('10.270000')).toBeInTheDocument()
     })
   })
