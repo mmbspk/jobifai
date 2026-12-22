@@ -218,7 +218,7 @@ def main():
         else:
             module = subprocess.check_output(['go', 'list', '-m'], cwd=ROOT).decode().strip()
             packages = local_go_patterns(packages, module)
-            check(['golangci-lint', 'run'] + packages, cwd=ROOT)
+            check(['golangci-lint', 'run', '--timeout=10m'] + packages, cwd=ROOT)
     elif args.command == 'e2e':
         specs = json.loads(os.environ['CI_E2E_SPECS'])
         check(['npm', 'run', 'build'], cwd=ROOT / 'web')
