@@ -61,6 +61,41 @@ func profileText(p *domain.ResumeProfile) string {
 	return b.String()
 }
 
+// Check explicit employer attributions separately from unscoped career totals.
+func attributedMetrics(source *domain.ResumeProfile, text, path string) []Finding {
+	var findings []Finding
+	all := metricsIn(profileText(source))
+	for _, sentence := range attributionBreak.Split(text, -1) {
+		if len(metricsIn(sentence)) == 0 {
+			continue
+		}
+		var evidence []string
+		for _, role := range source.ExperienceDetails {
+			name := strings.TrimSpace(role.Company)
+			if name == "" {
+				continue
+			}
+			match := regexp.MustCompile(`(?i)\b(?:at|with|for)\s+` + regexp.QuoteMeta(name) + `(?:[^\pL\pN]|$)`)
+			if match.MatchString(sentence) {
+				evidence = append(evidence, role.KeyResponsibilities...)
+				evidence = append(evidence, role.Position)
+			}
+		}
+		if len(evidence) == 0 {
+			continue
+		}
+		supported := metricsIn(strings.Join(evidence, "\n"))
+		for m := range metricsIn(sentence) {
+			if all[m] && !supported[m] {
+				findings = append(findings, Finding{SeverityBlocking, "misattributed_metric", path, fmt.Sprintf("the named employer does not support %q", m)})
+			}
+		}
+	}
+	return findings
+}
+
+var attributionBreak = regexp.MustCompile(`[.!?;]\s+|[\r\n]+`)
+
 func normalizeName(s string) string {
 	return strings.Join(strings.Fields(strings.ToLower(s)), " ")
 }
@@ -78,14 +113,15 @@ func ClaimFindings(source, generated *domain.ResumeProfile, jobDesc string) []Fi
 	var out []Finding
 	allowed := metricsIn(profileText(source))
 
-	check := func(loc, text string) {
+	check := func(loc, text string, evidence map[string]bool) {
 		for m := range metricsIn(text) {
-			if !allowed[m] {
-				out = append(out, Finding{SeverityBlocking, "invented_metric", loc, fmt.Sprintf("the figure %q is not in your profile", m)})
+			if !evidence[m] {
+				out = append(out, Finding{SeverityBlocking, "invented_metric", loc, fmt.Sprintf("the figure %q is unsupported by this source record", m)})
 			}
 		}
 	}
-	check("/summary", generated.Summary)
+	check("/summary", generated.Summary, allowed)
+	out = append(out, attributedMetrics(source, generated.Summary, "/summary")...)
 	out = append(out, narrativeFindings(source, generated.Summary, "/summary")...)
 	for i, r := range generated.ExperienceDetails {
 		var src domain.ExperienceDetail
@@ -94,16 +130,29 @@ func ClaimFindings(source, generated *domain.ResumeProfile, jobDesc string) []Fi
 			src = source.ExperienceDetails[i]
 		}
 		srcLeads := hasSrc && claimsLeadership(strings.Join(src.KeyResponsibilities, " ")+" "+src.Position)
+		roleMetrics := metricsIn(strings.Join(src.KeyResponsibilities, "\n"))
 		for j, b := range r.KeyResponsibilities {
 			loc := fmt.Sprintf("/experience_details/%d/key_responsibilities/%d", i, j)
-			check(loc, b)
+			check(loc, b, roleMetrics)
 			if !srcLeads && claimsLeadership(b) {
 				out = append(out, Finding{SeverityBlocking, "ownership_inflation", loc, "claims leadership or ownership that this role's profile text does not show"})
 			}
 		}
 	}
 	for i, project := range generated.Projects {
-		check(fmt.Sprintf("/projects/%d/description", i), project.Description)
+		var evidence map[string]bool
+		for _, original := range source.Projects {
+			if normalizeName(original.Name) != normalizeName(project.Name) || original.Link != project.Link {
+				continue
+			}
+			if evidence != nil {
+				// Duplicate identities cannot establish which project supplied the figure.
+				evidence = nil
+				break
+			}
+			evidence = metricsIn(original.Description)
+		}
+		check(fmt.Sprintf("/projects/%d/description", i), project.Description, evidence)
 	}
 	// Validate a whole source record so duplicate names cannot be combined
 	// to manufacture a new issuer, date or current status.
@@ -200,6 +249,7 @@ func LetterFindings(source *domain.ResumeProfile, letter, _ string) []Finding {
 	}
 	allowed := metricsIn(profileText(source) + "\n" + computeExperienceContext(source))
 	out := narrativeFindings(source, letter, "/cover_letter")
+	out = append(out, attributedMetrics(source, letter, "/cover_letter")...)
 	for m := range metricsIn(letter) {
 		if !allowed[m] {
 			out = append(out, Finding{SeverityBlocking, "invented_metric", "/cover_letter", fmt.Sprintf("the figure %q is not in your profile", m)})

@@ -12,6 +12,35 @@ import (
 	"github.com/user/jobifai/internal/documents"
 )
 
+func TestVerifyOriginalBeforeUpload(t *testing.T) {
+	ctx := context.Background()
+	svc, _, owner := newTestService(t, &countingRenderer{})
+	doc, err := documents.BuildDOCX([]string{"Resume"}, nil)
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		name, media string
+		data        []byte
+		ok          bool
+	}{
+		{"valid.pdf", "application/pdf", validPDF("Resume"), true},
+		{"valid.docx", "application/octet-stream", doc, true},
+		{"invalid.pdf", "application/pdf", []byte("%PDF-broken"), false},
+		{"fake.docx", "application/octet-stream", validPDF("Resume"), false},
+		{"wrong.pdf", "application/msword", validPDF("Resume"), false},
+	} {
+		id, err := svc.StoreOriginalUpload(ctx, owner, tc.name, tc.media, bytes.NewReader(tc.data))
+		require.NoError(t, err)
+		payload, err := svc.UploadPayloadForVersion(ctx, owner, id)
+		if tc.ok {
+			require.NoError(t, err)
+			require.Equal(t, tc.data, payload.Data)
+		} else {
+			require.Error(t, err)
+			require.Empty(t, payload.Data)
+		}
+	}
+}
+
 func TestService_StoreOriginalUpload_ReferenceIntegrity(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
