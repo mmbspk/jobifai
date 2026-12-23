@@ -20,6 +20,30 @@ export interface CVAnswerPrefill {
   evidence: { quote: string; start: number; end: number; page?: number }[]
 }
 
+export interface ProfileReviewPrompt {
+  id: string
+  kind: string
+  section: string
+  record_id: string
+  field: string
+  label: string
+  requirement: 'optional'
+  question: string
+  source: string
+  intended_use: string
+  original_line?: string
+  answer_kinds?: string[]
+  confirmed_statements?: string[]
+}
+
+export interface ProfileReviewResponse {
+  status: 'answered' | 'skipped' | 'unknown'
+  answer_kind?: string
+  text?: string
+  updated_at?: string
+}
+export type ProfileReviewItem = ProfileReviewPrompt & { response?: ProfileReviewResponse }
+
 export type ResumeSettingsProfile = ResumeProfile & { profile_revision?: string }
 export type ResumeUploadResponse = ResumeProfile & { application_answer_prefill?: CVAnswerPrefill[]; profile_revision?: string; import_id?: string }
 
@@ -177,6 +201,9 @@ export const settingsApi = {
   },
   resume: {
     get: () => apiGet<ResumeSettingsProfile>('/settings/resume'),
+    review: () => apiGet<{ prompts: ProfileReviewItem[]; resolved: ProfileReviewItem[] }>('/settings/resume/review'),
+    respondToReview: (id: string, body: ProfileReviewResponse) => apiPut<ProfileReviewResponse>(`/settings/resume/review/${id}`, body),
+    withdrawReview: (id: string) => apiDelete<void>(`/settings/resume/review/${id}`),
     set: (body: ResumeSettingsProfile & { import_id?: string }) => apiPost<void>('/settings/resume', body),
     linkedIn: (url: string, text: string) => apiPost<ResumeUploadResponse>('/settings/resume/linkedin', { url, text }),
     upload: (file: File) => {
