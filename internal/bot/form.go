@@ -2763,7 +2763,7 @@ func (b *Bot) formUploadFile(page *rod.Page, filePath string, index int, scanned
 	if err != nil {
 		return fmt.Errorf("locate marked file input: %w", err)
 	}
-	if err := el.SetFiles([]string{filePath}); err != nil {
+	if err := setDocumentFile(el, filePath); err != nil {
 		return fmt.Errorf("set files: %w", err)
 	}
 	// Clean up marker (walk shadow DOM so it finds it even in shadow roots).
