@@ -2,6 +2,7 @@ package facts
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -80,6 +81,7 @@ func addDerivedDurations(p *Projection, byPath map[string]int, profile domain.Re
 }
 
 func appendDuration(p *Projection, concept string, qualifiers map[string]string, path string, src *durationSource, asOf time.Time) {
+	sort.Strings(src.periods)
 	minYears, maxYears, maxKnown, ongoing, ok := CompletedYears(src.periods, asOf)
 	if !ok || len(src.evidence) == 0 || !maxKnown && minYears == 0 {
 		return
@@ -108,6 +110,21 @@ func appendDuration(p *Projection, concept string, qualifiers map[string]string,
 		Evidence:     append([]answerkit.Evidence(nil), src.evidence...),
 		Dependencies: append([]string(nil), src.deps...),
 	}
+	sort.Slice(f.Evidence, func(i, j int) bool {
+		a, b := f.Evidence[i], f.Evidence[j]
+		if a.RecordID != b.RecordID {
+			return a.RecordID < b.RecordID
+		}
+		if a.RecordPath != b.RecordPath {
+			return a.RecordPath < b.RecordPath
+		}
+		if a.Source != b.Source {
+			return a.Source < b.Source
+		}
+		return a.Path < b.Path
+	})
+	sort.Strings(f.Dependencies)
+	f.Dependencies = slices.Compact(f.Dependencies)
 	if ongoing {
 		// A role at Present grows over time: this value holds for today only.
 		f.ValidUntil = asOf.UTC().Format("2006-01-02")

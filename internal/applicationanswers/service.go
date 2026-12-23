@@ -83,14 +83,21 @@ var Catalog = []domain.ApplicationAnswerTopic{
 func digest(v any) string { b, _ := json.Marshal(v); return fmt.Sprintf("%x", sha256.Sum256(b)) }
 
 // ProfileRevision covers factual profile JSON only; source metadata is external.
-func ProfileRevision(p *domain.ResumeProfile) string { return digest(p) }
+func ProfileRevision(p *domain.ResumeProfile) string {
+	if p == nil {
+		return digest(nil)
+	}
+	profile := p.WithoutRecordIDs()
+	return digest(profile)
+}
 
 func AnswersRevision(p *domain.ResumeProfile, prefs domain.WorkPreferences) string {
+	profile := p.WithoutRecordIDs()
 	return digest(struct {
 		Defaults               domain.ApplicationDefaults
 		Credentials            []domain.Certification
 		Remote, Hybrid, Onsite bool
-	}{p.ApplicationDefaults, p.Certifications, prefs.Remote, prefs.Hybrid, prefs.Onsite})
+	}{profile.ApplicationDefaults, profile.Certifications, prefs.Remote, prefs.Hybrid, prefs.Onsite})
 }
 
 func (s *Service) transaction(ctx context.Context, userID string, fn func(*sql.Tx) error) error {
@@ -134,6 +141,7 @@ func (s *Service) readFacts(ctx context.Context, tx *sql.Tx, userID string) (dom
 	if err := s.Config.GetTx(ctx, tx, userID, "resume_profile", &p); err != nil && !errors.Is(err, domain.ErrNotFound) {
 		return p, prefs, err
 	}
+	facts.EnsureRecordIDs(userID, &p)
 	if err := s.Config.GetTx(ctx, tx, userID, "work_preferences", &prefs); err != nil && !errors.Is(err, domain.ErrNotFound) {
 		return p, prefs, err
 	}
@@ -251,6 +259,7 @@ func (s *Service) Patch(ctx context.Context, userID string, patch domain.Applica
 		if err := applyTopics(&p, patch.Topics); err != nil {
 			return err
 		}
+		facts.EnsureRecordIDs(userID, &p)
 		if err := s.Config.SetTx(ctx, tx, userID, "resume_profile", &p); err != nil {
 			return err
 		}
@@ -382,6 +391,7 @@ func (s *Service) SaveProfileWithImport(ctx context.Context, userID string, p *d
 }
 
 func (s *Service) saveProfileWithImport(ctx context.Context, userID string, p *domain.ResumeProfile, expected, importID string) error {
+	facts.EnsureRecordIDs(userID, p)
 	return s.transaction(ctx, userID, func(tx *sql.Tx) error {
 		old, prefs, err := s.readFacts(ctx, tx, userID)
 		if err != nil {
@@ -499,6 +509,7 @@ func (s *Service) CaptureImport(ctx context.Context, userID string, p *domain.Re
 	if source != "linkedin" && source != "cv" {
 		return "", ErrConflict
 	}
+	facts.EnsureRecordIDs(userID, p)
 	importID := ""
 	err := s.transaction(ctx, userID, func(tx *sql.Tx) error {
 		_, prefs, err := s.readFacts(ctx, tx, userID)

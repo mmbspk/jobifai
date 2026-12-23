@@ -10,6 +10,14 @@ Phase 2 of #242 separates three identities.
 
 New confirmations snapshot the review revision before resolution and the job title alongside the original answer. Old confirmations may omit both. The canonical answer stores selected labels (CSV for a group), with the original parallel option values kept privately. A historical row without this evidence stays as it was. Neither a display label nor an opaque value identifies a future control.
 
+## ATS follow-up: stable profile fact provenance (#264)
+
+Repeated professional-profile records carry optional stable IDs. Legacy records receive deterministic, owner-scoped IDs when read or saved; valid unique IDs are preserved. Projection version 5 rebuilds through the existing owner-scoped refresh, without a new schema migration. Evidence retains its indexed source `path` for compatibility and adds a stable `record_path`, record ID and content revision. Reordering unchanged records therefore preserves fact IDs and import provenance, while editing a record changes its revision. Legacy indexed origin paths remain a fallback during upgrade.
+
+Internal IDs are metadata, not document content: profile/document revisions ignore them, and they are removed before provider requests. Resume tailoring and cover-letter generation exclude application-only defaults and confirmed answers; form-filling continues to receive application defaults, but not internal IDs. Generated tailoring output cannot reintroduce those defaults or IDs. These boundaries preserve the private application-answer path without exposing it through generated career documents.
+
+Regression coverage includes stable projection links across reorder, deterministic legacy and duplicate-ID handling, edit revisions, origin matching after reorder, document revision stability, and provider-input/output privacy. Rollback requires deploying backend and web versions together; do not run projection-v4 and projection-v5 readers concurrently because each can trigger a rebuild of the other version. No live ATS session or submission is part of this qualification.
+
 ## Conservative extraction
 
 The private projection retains the original statement. A second typed fact links to that statement by ID and confirmation revision only when the answer is canonical for its original field and the statement is either the literal answer or the unchanged question/answer template. Edits, missing context, unknown questions, help text or group qualifiers and unsupported controls can prevent extraction. Expired facts cannot render. Revocation makes the projection stale. Application-only decisions produce no reusable fact. Permissions retain their original scope and never become general facts.

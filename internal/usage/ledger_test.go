@@ -3,6 +3,7 @@ package usage_test
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"path/filepath"
 	"sync"
 	"testing"
@@ -77,6 +78,55 @@ func TestLedger_RecordSuccessfulCall(t *testing.T) {
 	require.Equal(t, 1, n)
 }
 
+func TestLedger_PricingStatusDistinguishesZeroFromUnpriced(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "test.db")
+	sqldb, err := appdb.Open(dbPath)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = sqldb.Close() })
+
+	ledger := &usage.Ledger{DB: sqldb, Catalog: pricing.DefaultCatalog()}
+	cases := []struct {
+		name       string
+		provider   string
+		model      string
+		wantStatus string
+		wantSource string
+	}{
+		{name: "catalog price", provider: "claude", model: "claude-sonnet-4-6", wantStatus: "priced", wantSource: "anthropic-list"},
+		{name: "fallback estimate", provider: "openai", model: "unlisted-model", wantStatus: "estimated", wantSource: "conservative-fallback"},
+		{name: "local zero is unpriced", provider: "ollama", model: "local-model", wantStatus: "unpriced", wantSource: "local/ollama"},
+	}
+
+	for i, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			in := usage.RecordInput{
+				Call: domain.LLMCallContext{
+					Task: domain.TaskJobScoring, UserID: "pricing-status-user",
+					OperationID: fmt.Sprintf("pricing-status-%d", i),
+				},
+				Provider: tc.provider, Requested: tc.model, Actual: tc.model,
+				Tokens:  pricing.TokenUsage{InputTokens: 10_000, OutputTokens: 100},
+				Success: true, LogicalOp: true,
+			}
+			require.NoError(t, ledger.Record(context.Background(), in))
+
+			var status, source string
+			var raw int64
+			require.NoError(t, sqldb.QueryRow(`
+				SELECT pricing_status, pricing_source, raw_cost_usd_micro
+				FROM llm_usage_events WHERE idempotency_key=?`, in.Call.OperationID,
+			).Scan(&status, &source, &raw))
+			assert.Equal(t, tc.wantStatus, status)
+			assert.Equal(t, tc.wantSource, source)
+			if tc.wantStatus == "unpriced" {
+				assert.Zero(t, raw, "local provider raw cost is zero while pricing remains unpriced")
+			} else {
+				assert.Greater(t, raw, int64(0))
+			}
+		})
+	}
+}
+
 func TestLedger_PropagatesRunAndJobIDs(t *testing.T) {
 	dbPath := filepath.Join(t.TempDir(), "test.db")
 	sqldb, err := appdb.Open(dbPath)
@@ -148,6 +198,123 @@ func TestLedger_IdempotentOperationID(t *testing.T) {
 	var n int
 	require.NoError(t, sqldb.QueryRow(`SELECT COUNT(*) FROM llm_usage_events WHERE user_id='user-1'`).Scan(&n))
 	require.Equal(t, 1, n)
+}
+
+func TestLedger_RecordsEachAttemptButBillsOperationOnce(t *testing.T) {
+	t.Parallel()
+	sqldb, err := appdb.Open(filepath.Join(t.TempDir(), "test.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = sqldb.Close() })
+
+	q := &stubQuota{}
+	ledger := &usage.Ledger{
+		DB:      sqldb,
+		Catalog: pricing.DefaultCatalog(),
+		Quota:   q,
+		Defaults: func() domain.QuotaDefaults {
+			return domain.QuotaDefaults{CreditsPerUSD: 1000, ServiceMarkup: 0.5, PerCallFeeUSD: 0.002}
+		},
+	}
+	recordAttempt := func(attemptID string) {
+		t.Helper()
+		require.NoError(t, ledger.Record(context.Background(), usage.RecordInput{
+			Call: domain.LLMCallContext{
+				Task:        domain.TaskJobScoring,
+				UserID:      "attempt-user",
+				OperationID: "logical-op",
+				AttemptID:   attemptID,
+			},
+			Provider:  "claude",
+			Requested: "claude-sonnet-4-6",
+			Actual:    "claude-sonnet-4-6",
+			Tokens:    pricing.TokenUsage{InputTokens: 5000, OutputTokens: 500},
+			Success:   true,
+			LogicalOp: true,
+		}))
+	}
+
+	recordAttempt("attempt-1")
+	chargedAfterFirst := q.credits
+	require.Positive(t, chargedAfterFirst)
+	recordAttempt("attempt-2")
+	recordAttempt("attempt-2")
+
+	var events, logicalOps int
+	var rawCost, loadedCost, creditsBurned int64
+	require.NoError(t, sqldb.QueryRow(`
+		SELECT COUNT(*), SUM(CASE WHEN logical_op=1 THEN 1 ELSE 0 END),
+			SUM(raw_cost_usd_micro), SUM(loaded_cost_usd_micro), SUM(credits_burned)
+		FROM llm_usage_events WHERE user_id='attempt-user'`,
+	).Scan(&events, &logicalOps, &rawCost, &loadedCost, &creditsBurned))
+	assert.Equal(t, 2, events, "duplicate delivery of one provider attempt is idempotent")
+	assert.Equal(t, 1, logicalOps)
+	assert.Greater(t, rawCost, int64(0))
+	assert.Equal(t, chargedAfterFirst, q.credits, "a provider retry must not burn quota twice")
+	assert.Equal(t, chargedAfterFirst, creditsBurned)
+
+	var attemptID, operationID string
+	require.NoError(t, sqldb.QueryRow(`
+		SELECT operation_id, attempt_id FROM llm_usage_events
+		WHERE user_id='attempt-user' AND attempt_id='attempt-2'`,
+	).Scan(&operationID, &attemptID))
+	assert.Equal(t, "logical-op", operationID)
+	assert.Equal(t, "attempt-2", attemptID)
+	assert.Greater(t, loadedCost, rawCost, "markup is retained on every provider attempt")
+}
+
+func TestLedger_ConcurrentAttemptsForOperationChargeOnce(t *testing.T) {
+	t.Parallel()
+	sqldb, err := appdb.Open(filepath.Join(t.TempDir(), "test.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = sqldb.Close() })
+
+	q := &stubQuota{}
+	ledger := &usage.Ledger{
+		DB:      sqldb,
+		Catalog: pricing.DefaultCatalog(),
+		Quota:   q,
+		Defaults: func() domain.QuotaDefaults {
+			return domain.QuotaDefaults{CreditsPerUSD: 1000, ServiceMarkup: 0.5, PerCallFeeUSD: 0.002}
+		},
+	}
+	const attempts = 3
+	errs := make([]error, attempts)
+	var wg sync.WaitGroup
+	for i := range attempts {
+		wg.Add(1)
+		go func(idx int) {
+			defer wg.Done()
+			errs[idx] = ledger.Record(context.Background(), usage.RecordInput{
+				Call: domain.LLMCallContext{
+					Task:        domain.TaskJobScoring,
+					UserID:      "concurrent-attempt-user",
+					OperationID: "concurrent-logical-op",
+					AttemptID:   fmt.Sprintf("attempt-%d", idx),
+				},
+				Provider:  "claude",
+				Requested: "claude-sonnet-4-6",
+				Actual:    "claude-sonnet-4-6",
+				Tokens:    pricing.TokenUsage{InputTokens: 5000, OutputTokens: 500},
+				Success:   true,
+				LogicalOp: true,
+			})
+		}(i)
+	}
+	wg.Wait()
+	for i, recordErr := range errs {
+		require.NoError(t, recordErr, "attempt %d should be recorded", i)
+	}
+
+	var eventCount, logicalCount int
+	var burned int64
+	require.NoError(t, sqldb.QueryRow(`
+		SELECT COUNT(*), SUM(CASE WHEN logical_op=1 THEN 1 ELSE 0 END), SUM(credits_burned)
+		FROM llm_usage_events WHERE user_id='concurrent-attempt-user'`,
+	).Scan(&eventCount, &logicalCount, &burned))
+	assert.Equal(t, attempts, eventCount)
+	assert.Equal(t, 1, logicalCount)
+	assert.Positive(t, burned)
+	assert.Equal(t, burned, q.credits)
 }
 
 // TestLedger_ConcurrentSameOperationID_NoDuplicate verifies that when multiple goroutines
@@ -288,4 +455,3 @@ func TestLedger_EngineDimensions_DefaultEmpty(t *testing.T) {
 	assert.Equal(t, "", attemptID)
 	assert.Equal(t, "", platform)
 }
-

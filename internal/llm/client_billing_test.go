@@ -42,6 +42,32 @@ func TestWithUserID_AttributionWithoutQuota(t *testing.T) {
 	assert.Equal(t, "__default__", uid)
 }
 
+func TestChatWithImage_RecordsAttemptAttribution(t *testing.T) {
+	t.Parallel()
+	srv := claudeOKServer(t, "image understood", 3, 2)
+	t.Cleanup(srv.Close)
+
+	sqldb, err := appdb.Open(filepath.Join(t.TempDir(), "test.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = sqldb.Close() })
+
+	ledger := &usage.Ledger{DB: sqldb, Catalog: pricing.DefaultCatalog()}
+	client := newClaudeClient(t, srv).
+		WithUserID("image-user").
+		WithBilling(llm.BillingHooks{Ledger: ledger})
+	_, err = client.ChatWithImageSystem(context.Background(), []byte("fixture image"), "trusted instructions", "describe this")
+	require.NoError(t, err)
+
+	var operationID, attemptID string
+	var attempt int
+	require.NoError(t, sqldb.QueryRow(`
+		SELECT operation_id, attempt_id, attempt FROM llm_usage_events WHERE user_id='image-user'`,
+	).Scan(&operationID, &attemptID, &attempt))
+	assert.NotEmpty(t, operationID)
+	assert.NotEmpty(t, attemptID)
+	assert.Equal(t, 1, attempt)
+}
+
 func TestChat_BillingPersistFailureSurfaces(t *testing.T) {
 	t.Parallel()
 	srv := claudeOKServer(t, "ok", 1, 1)

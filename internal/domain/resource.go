@@ -8,6 +8,7 @@ type ResourceType string
 const (
 	ResourceTypeBrowserAutomation ResourceType = "browser_automation"
 	ResourceTypeDocumentRender    ResourceType = "document_render"
+	ResourceTypeServerCompute     ResourceType = "server_compute"
 )
 
 // ResourceUsageEvent is one billable (or diagnostic zero-cost) resource consumption record.
@@ -29,6 +30,8 @@ type ResourceUsageEvent struct {
 	CreditsBurned      int64
 	Success            bool
 	ErrorCode          string
+	PricingStatus      string
+	WorkCategory       string
 	MetadataJSON       string
 	CreatedAt          time.Time
 }

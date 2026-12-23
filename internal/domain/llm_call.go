@@ -9,6 +9,7 @@ type LLMCallContext struct {
 	AutomationRunID  string
 	CorrelationID    string
 	OperationID      string // stable idempotency key for one logical LLM operation
+	AttemptID        string // unique idempotency key for one provider attempt
 	Attempt          int
 	// BypassReuse skips generation cache lookup (explicit fresh provider call).
 	BypassReuse bool

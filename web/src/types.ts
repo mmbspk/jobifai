@@ -166,6 +166,7 @@ export interface PersonalInformation {
 }
 
 export interface EducationDetail {
+  id?: string
   education_level?: string
   institution?: string
   location?: string
@@ -177,6 +178,7 @@ export interface EducationDetail {
 }
 
 export interface ExperienceDetail {
+  id?: string
   position?: string
   company?: string
   employment_period?: string
@@ -187,6 +189,7 @@ export interface ExperienceDetail {
 }
 
 export interface Project {
+  id?: string
   name?: string
   description?: string
   link?: string
@@ -194,6 +197,7 @@ export interface Project {
 }
 
 export interface Certification {
+  id?: string
   name?: string
   issuer?: string
   date?: string
@@ -201,6 +205,7 @@ export interface Certification {
 }
 
 export interface Publication {
+  id?: string
   authors?: string
   title?: string
   journal?: string
@@ -210,6 +215,7 @@ export interface Publication {
 }
 
 export interface Presentation {
+  id?: string
   year?: string
   conference?: string
   title?: string
@@ -217,6 +223,7 @@ export interface Presentation {
 }
 
 export interface Grant {
+  id?: string
   year?: string
   funder?: string
   project?: string
@@ -224,6 +231,7 @@ export interface Grant {
 }
 
 export interface Language {
+  id?: string
   language: string
   proficiency: string
 }
@@ -247,6 +255,7 @@ export interface ApplicationDefaults {
 }
 
 export interface ApplicationSalaryRange {
+  id?: string
   minimum?: number | null
   maximum?: number | null
   currency?: string
@@ -258,6 +267,7 @@ export interface ApplicationSalaryRange {
 }
 
 export interface ApplicationWorkRight {
+  id?: string
   country?: string
   status?: string
   requires_sponsorship?: boolean | null
@@ -275,6 +285,7 @@ export interface ApplicationRelocation {
 }
 
 export interface ApplicationAnswer {
+  id?: string
   question?: string
   answer?: string
   country?: string
@@ -619,6 +630,7 @@ export interface ResourceTypeSummary {
   credits_burned: number
   raw_cost_usd_micro: number
   loaded_cost_usd_micro: number
+  unpriced_events?: number
 }
 
 export interface ResourceUsageSummaryResponse {
@@ -626,6 +638,7 @@ export interface ResourceUsageSummaryResponse {
   period_start: string
   browser_automation?: ResourceTypeSummary
   document_render?: ResourceTypeSummary
+  server_compute?: ResourceTypeSummary
   total_credits_burned: number
   total_raw_cost_usd_micro: number
   total_loaded_cost_usd_micro: number
@@ -642,6 +655,8 @@ export interface ResourceUsageEvent {
   credits_burned: number
   raw_cost_usd_micro: number
   loaded_cost_usd_micro: number
+  pricing_status?: string
+  work_category?: string
   success: boolean
   error_code: string
   automation_run_id: string
@@ -662,15 +677,46 @@ export interface AIEconomics {
   credits_burned: number
   raw_cost_usd_micro: number
   loaded_cost_usd_micro: number
+  pricing_coverage: {
+    priced_calls: number
+    estimated_calls: number
+    unpriced_calls: number
+    priced_raw_cost_usd_micro: number
+    estimated_raw_cost_usd_micro: number
+  }
 }
 
 export interface ResourceEconomics {
   credits_burned: number
   raw_cost_usd_micro: number
   loaded_cost_usd_micro: number
+  browser_raw_cost_usd_micro?: number
+  render_raw_cost_usd_micro?: number
   browser_duration_ms: number
   browser_events: number
   render_events: number
+  server_work_events?: number
+  server_work_duration_ms?: number
+  server_unpriced_ms?: number
+  server_work_unpriced_events?: number
+  server_work_categories?: Array<{
+    category: string
+    events: number
+    duration_ms: number
+    unpriced_events: number
+  }>
+}
+
+export interface UnitEconomics {
+  attributed_applications: number
+  attributed_raw_cost_usd_micro: number
+  unpriced_attributed_events: number
+  raw_cost_per_application_usd: number
+  successful_documents: number
+  priced_documents: number
+  unpriced_documents: number
+  document_render_raw_cost_usd_micro: number
+  raw_cost_per_document_usd: number
 }
 
 export interface EconomicsOverview {
@@ -683,6 +729,7 @@ export interface EconomicsOverview {
   avg_raw_cost_per_call_usd: number
   ai?: AIEconomics
   resource?: ResourceEconomics
+  unit_economics?: UnitEconomics
   total_credits_burned: number
   total_raw_cost_usd_micro: number
   total_loaded_cost_usd_micro: number

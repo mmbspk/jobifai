@@ -21,6 +21,7 @@ type TaskRow = {
 
 export function AdminEconomicsPage() {
   const [period, setPeriod] = useState<AdminPeriod>('30d')
+  const [scenario, setScenario] = useState<ScenarioInputs>(emptyScenario)
 
   const overviewQ = useQuery({
     queryKey: ['admin-economics-overview', period],
@@ -48,7 +49,7 @@ export function AdminEconomicsPage() {
     <div className="space-y-6">
       <PageHeader
         title="Economics"
-        description="Billing-grade usage from the event ledger. AI and resource charges combined (no prompt or resume content)."
+        description="AI catalog rates and fallback estimates plus configured resource rates from the event ledger. These are not provider invoices or measured local-compute costs; no prompt or resume content is shown."
       />
 
       <div className="flex flex-wrap gap-2">
@@ -77,7 +78,7 @@ export function AdminEconomicsPage() {
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
           <StatCard label="Total credits burned" value={o ? (o.total_credits_burned ?? 0).toLocaleString() : '…'} accent />
           <StatCard label="Total loaded cost (USD)" value={o ? usdFromMicro(o.total_loaded_cost_usd_micro ?? 0) : '…'} />
-          <StatCard label="Total raw cost (USD)" value={o ? usdFromMicro(o.total_raw_cost_usd_micro ?? 0) : '…'} />
+          <StatCard label="Total raw (priced + estimates, USD)" value={o ? usdFromMicro(o.total_raw_cost_usd_micro ?? 0) : '…'} />
         </div>
       </section>
 
@@ -86,11 +87,16 @@ export function AdminEconomicsPage() {
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
           <StatCard label="Calls" value={o ? String(o.calls) : '…'} />
           <StatCard label="Credits" value={ai ? ai.credits_burned.toLocaleString() : (o ? String(o.credits_burned) : '…')} />
-          <StatCard label="Raw cost (USD)" value={ai ? usdFromMicro(ai.raw_cost_usd_micro) : (o ? usdFromMicro(o.raw_cost_usd_micro) : '…')} />
+          <StatCard label="Raw cost (priced + estimate, USD)" value={ai ? usdFromMicro(ai.raw_cost_usd_micro) : (o ? usdFromMicro(o.raw_cost_usd_micro) : '…')} />
           <StatCard label="Loaded cost (USD)" value={ai ? usdFromMicro(ai.loaded_cost_usd_micro) : (o ? usdFromMicro(o.loaded_cost_usd_micro) : '…')} />
-          <StatCard label="Avg raw $/call" value={o ? o.avg_raw_cost_per_call_usd.toFixed(6) : '…'} />
+          <StatCard label="Avg recorded raw $/call" value={o ? o.avg_raw_cost_per_call_usd.toFixed(6) : '…'} />
           <StatCard label="Error rate" value={errRate != null ? pct(errRate) : o ? 'No calls' : '…'} />
         </div>
+        {ai?.pricing_coverage && (
+          <p className="text-xs text-[var(--color-text-muted)]">
+            Pricing coverage: {ai.pricing_coverage.priced_calls} catalog-priced, {ai.pricing_coverage.estimated_calls} fallback-estimated ({usdFromMicro(ai.pricing_coverage.estimated_raw_cost_usd_micro)}), {ai.pricing_coverage.unpriced_calls} unpriced. Fallback values are estimates, not provider invoices; unpriced local compute is excluded.
+          </p>
+        )}
       </section>
 
       <AnswerQuality period={period} />
@@ -106,8 +112,28 @@ export function AdminEconomicsPage() {
             <StatCard label="Browser active time" value={res.browser_duration_ms > 0 ? `${(res.browser_duration_ms / 60_000).toFixed(1)} min` : '0'} />
             <StatCard label="Render events" value={String(res.render_events)} />
           </div>
+          {(res.server_work_events == null || res.server_work_duration_ms == null || res.server_work_unpriced_events == null) ? null : (
+            <div className="rounded-[var(--radius-md)] border border-[var(--color-border)] p-3 text-sm text-[var(--color-text-muted)]">
+              <p>
+                Server work: {res.server_work_events} events, {(res.server_work_duration_ms / 1000).toFixed(2)} wall seconds;
+                {` ${res.server_work_unpriced_events} unpriced. `}
+                Processing duration is not CPU time and is not converted into dollars or credits.
+              </p>
+            {(res.server_work_categories ?? []).length > 0 && (
+              <ul className="mt-2 space-y-1">
+                {(res.server_work_categories ?? []).map(item => (
+                  <li key={item.category}>
+                    {item.category}: {item.events} events, {(item.duration_ms / 1000).toFixed(2)} wall seconds, {item.unpriced_events} unpriced
+                  </li>
+                ))}
+              </ul>
+            )}
+            </div>
+          )}
         </section>
       )}
+
+      <ScenarioCalculator overview={o} inputs={scenario} setInputs={setScenario} />
 
       <EconomicsTable title="By task" loading={tasksQ.isLoading}>
         <thead className="bg-[var(--color-surface-2)] text-left text-[var(--color-text-muted)]">
@@ -192,6 +218,184 @@ export function AdminEconomicsPage() {
         </tbody>
       </EconomicsTable>
     </div>
+  )
+}
+
+type ScenarioInputs = {
+  applications: string
+  logicalAIOperationsPerApplication: string
+  cacheHitPercent: string
+  retriesPerMiss: string
+  rawAIUSDPerAttempt: string
+  browserMinutesPerApplication: string
+  rawBrowserUSDPerHour: string
+  documentsPerApplication: string
+  rawRenderUSDPerDocument: string
+  serverWallSecondsPerApplication: string
+  rawServerUSDPerSecond: string
+}
+
+const emptyScenario: ScenarioInputs = {
+  applications: '',
+  logicalAIOperationsPerApplication: '',
+  cacheHitPercent: '',
+  retriesPerMiss: '',
+  rawAIUSDPerAttempt: '',
+  browserMinutesPerApplication: '',
+  rawBrowserUSDPerHour: '',
+  documentsPerApplication: '',
+  rawRenderUSDPerDocument: '',
+  serverWallSecondsPerApplication: '',
+  rawServerUSDPerSecond: '',
+}
+
+function scenarioNumber(value: string): number | null {
+  if (!value.trim()) return null
+  const parsed = Number(value)
+  return Number.isFinite(parsed) && parsed >= 0 ? parsed : null
+}
+
+function ScenarioCalculator({
+  overview,
+  inputs,
+  setInputs,
+}: {
+  overview: EconomicsOverview | undefined
+  inputs: ScenarioInputs
+  setInputs: (next: ScenarioInputs) => void
+}) {
+  const applicationCount = scenarioNumber(inputs.applications)
+  const aiOpsPerApplication = scenarioNumber(inputs.logicalAIOperationsPerApplication)
+  const cacheHitPercent = scenarioNumber(inputs.cacheHitPercent)
+  const retriesPerMiss = scenarioNumber(inputs.retriesPerMiss)
+  const rawAIUSDPerAttempt = scenarioNumber(inputs.rawAIUSDPerAttempt)
+  const browserMinutesPerApplication = scenarioNumber(inputs.browserMinutesPerApplication)
+  const rawBrowserUSDPerHour = scenarioNumber(inputs.rawBrowserUSDPerHour)
+  const documentsPerApplication = scenarioNumber(inputs.documentsPerApplication)
+  const rawRenderUSDPerDocument = scenarioNumber(inputs.rawRenderUSDPerDocument)
+  const serverWallSecondsPerApplication = scenarioNumber(inputs.serverWallSecondsPerApplication)
+  const rawServerUSDPerSecond = scenarioNumber(inputs.rawServerUSDPerSecond)
+
+  const ready =
+    applicationCount !== null &&
+    aiOpsPerApplication !== null &&
+    cacheHitPercent !== null &&
+    cacheHitPercent <= 100 &&
+    retriesPerMiss !== null &&
+    rawAIUSDPerAttempt !== null &&
+    browserMinutesPerApplication !== null &&
+    rawBrowserUSDPerHour !== null &&
+    documentsPerApplication !== null &&
+    rawRenderUSDPerDocument !== null &&
+    serverWallSecondsPerApplication !== null
+
+  const forecast = ready
+    ? (() => {
+        const aiAttempts = applicationCount * aiOpsPerApplication * (1 - cacheHitPercent / 100) * (1 + retriesPerMiss)
+        const documents = applicationCount * documentsPerApplication
+        const aiRawUSD = aiAttempts * rawAIUSDPerAttempt
+        const browserRawUSD = applicationCount * browserMinutesPerApplication / 60 * rawBrowserUSDPerHour
+        const renderRawUSD = documents * rawRenderUSDPerDocument
+        const serverSeconds = applicationCount * serverWallSecondsPerApplication
+        const serverRawUSD = rawServerUSDPerSecond === null ? null : serverSeconds * rawServerUSDPerSecond
+        const knownRawUSD = aiRawUSD + browserRawUSD + renderRawUSD + (serverRawUSD ?? 0)
+        return {
+          aiAttempts,
+          documents,
+          aiRawUSD,
+          browserRawUSD,
+          renderRawUSD,
+          serverSeconds,
+          serverRawUSD,
+          knownRawUSD,
+          rawUSDPerApplication: applicationCount > 0 ? knownRawUSD / applicationCount : null,
+          rawUSDPerDocument: documents > 0 ? knownRawUSD / documents : null,
+        }
+      })()
+    : null
+
+  const update = (key: keyof ScenarioInputs, value: string) => setInputs({ ...inputs, [key]: value })
+  const fields: Array<{ key: keyof ScenarioInputs; label: string; step?: string; max?: number }> = [
+    { key: 'applications', label: 'Application volume', step: '1' },
+    { key: 'logicalAIOperationsPerApplication', label: 'Logical AI operations / application', step: 'any' },
+    { key: 'cacheHitPercent', label: 'Cache hit rate (%)', step: 'any', max: 100 },
+    { key: 'retriesPerMiss', label: 'Retry attempts / cache miss', step: 'any' },
+    { key: 'rawAIUSDPerAttempt', label: 'Raw AI USD / provider attempt', step: 'any' },
+    { key: 'browserMinutesPerApplication', label: 'Browser minutes / application', step: 'any' },
+    { key: 'rawBrowserUSDPerHour', label: 'Raw browser USD / hour', step: 'any' },
+    { key: 'documentsPerApplication', label: 'Documents / application', step: 'any' },
+    { key: 'rawRenderUSDPerDocument', label: 'Raw render USD / document', step: 'any' },
+    { key: 'serverWallSecondsPerApplication', label: 'Server wall seconds / application', step: 'any' },
+    { key: 'rawServerUSDPerSecond', label: 'Calibrated raw server USD / wall second (optional)', step: 'any' },
+  ]
+
+  const actual = overview
+  const res = actual?.resource
+  const measuredEstimate = res?.server_unpriced_ms == null || rawServerUSDPerSecond == null
+    ? null : Math.round(res.server_unpriced_ms * rawServerUSDPerSecond * 1000)
+  const ai = actual?.ai
+  const fmt = (value: number | null | undefined) => value == null ? '—' : usdFromMicro(Math.round(value * 1_000_000))
+
+  return (
+    <section className="space-y-3 rounded-[var(--radius-lg)] border border-[var(--color-border)] p-4">
+      <div>
+        <h2 className="text-sm font-semibold">Cost mix scenario</h2>
+        <p className="mt-1 text-xs text-[var(--color-text-muted)]">
+          Enter every assumption explicitly. Forecasts are raw-cost estimates only, do not change billing, and use no default rates.
+          Cache hits reduce provider attempts; retries are added per cache miss. Server wall time remains unpriced unless you enter a calibrated rate.
+        </p>
+      </div>
+      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+        {fields.map(field => (
+          <label key={field.key} className="space-y-1 text-xs text-[var(--color-text-muted)]">
+            <span>{field.label}</span>
+            <input
+              aria-label={field.label}
+              type="number"
+              min="0"
+              max={field.max}
+              step={field.step}
+              value={inputs[field.key]}
+              onChange={event => update(field.key, event.target.value)}
+              className="w-full rounded-[var(--radius-md)] border border-[var(--color-border)] bg-[var(--color-surface)] px-3 py-2 text-sm text-[var(--color-text)]"
+            />
+          </label>
+        ))}
+      </div>
+      {forecast ? (
+        <div className="space-y-2">
+          <div className="overflow-x-auto rounded-[var(--radius-md)] border border-[var(--color-border)]">
+            <table className="w-full text-sm">
+              <thead className="bg-[var(--color-surface-2)] text-left text-[var(--color-text-muted)]">
+                <tr>
+                  <th className="px-3 py-2 font-medium">Cost share</th>
+                  <th className="px-3 py-2 font-medium">Scenario forecast, raw USD</th>
+                  <th className="px-3 py-2 font-medium">Selected-period actual, raw USD</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr className="border-t border-[var(--color-border-subtle)]"><td className="px-3 py-2">AI ({forecast.aiAttempts.toFixed(1)} provider attempts)</td><td className="px-3 py-2">{forecast.aiRawUSD.toFixed(6)}</td><td className="px-3 py-2">{ai ? usdFromMicro(ai.raw_cost_usd_micro) : '—'}</td></tr>
+                <tr className="border-t border-[var(--color-border-subtle)]"><td className="px-3 py-2">Browser</td><td className="px-3 py-2">{forecast.browserRawUSD.toFixed(6)}</td><td className="px-3 py-2">{res?.browser_raw_cost_usd_micro == null ? '—' : usdFromMicro(res.browser_raw_cost_usd_micro)}</td></tr>
+                <tr className="border-t border-[var(--color-border-subtle)]"><td className="px-3 py-2">Document render ({forecast.documents.toFixed(1)} documents)</td><td className="px-3 py-2">{forecast.renderRawUSD.toFixed(6)}</td><td className="px-3 py-2">{res?.render_raw_cost_usd_micro == null ? '—' : usdFromMicro(res.render_raw_cost_usd_micro)}</td></tr>
+                <tr className="border-t border-[var(--color-border-subtle)]"><td className="px-3 py-2">Server compute ({forecast.serverSeconds.toFixed(2)} wall seconds)</td><td className="px-3 py-2">{forecast.serverRawUSD == null ? 'Unpriced' : forecast.serverRawUSD.toFixed(6)}</td><td className="px-3 py-2">{res?.server_work_duration_ms == null ? '—' : `${(res.server_work_duration_ms / 1000).toFixed(2)} sec, ${res.server_work_unpriced_events ?? 0} unpriced`}</td></tr>
+                <tr className="border-t border-[var(--color-border-subtle)] font-semibold"><td className="px-3 py-2">Known raw total</td><td className="px-3 py-2">{forecast.knownRawUSD.toFixed(6)}</td><td className="px-3 py-2">{actual ? usdFromMicro(actual.total_raw_cost_usd_micro) : '—'}</td></tr>
+              </tbody>
+            </table>
+          </div>
+          {actual && measuredEstimate != null && Number.isSafeInteger(measuredEstimate) && (
+            <p>Measured unpriced server work at this rate: {(measuredEstimate / 1e6).toFixed(6)} USD.
+              {' '}Known costs plus server estimate: {((actual.total_raw_cost_usd_micro + measuredEstimate) / 1e6).toFixed(6)} USD.</p>
+          )}
+          <p className="text-xs text-[var(--color-text-muted)]">
+            Forecast average: {forecast.rawUSDPerApplication == null ? '—' : `${forecast.rawUSDPerApplication.toFixed(6)} USD/application`};
+            {' '}{forecast.rawUSDPerDocument == null ? '—' : `${forecast.rawUSDPerDocument.toFixed(6)} USD/document`}.
+            {' '}Observed priced/estimated actual: {actual?.unit_economics ? `${fmt(actual.unit_economics.raw_cost_per_application_usd)} USD/application across ${actual.unit_economics.attributed_applications} attributed applications (${actual.unit_economics.unpriced_attributed_events} associated events unpriced); ${fmt(actual.unit_economics.raw_cost_per_document_usd)} USD/render across ${actual.unit_economics.priced_documents} priced renders (${actual.unit_economics.unpriced_documents} successful renders unpriced).` : 'unit rates unavailable'} Document cost is the render event only; it does not allocate AI or browser cost.
+          </p>
+        </div>
+      ) : (
+        <p className="text-xs text-[var(--color-text-muted)]">Enter valid scenario inputs to calculate a forecast. Blank assumptions are not treated as zero.</p>
+      )}
+    </section>
   )
 }
 

@@ -3,8 +3,10 @@ package resume_test
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -37,6 +39,49 @@ func newTestClient(t *testing.T, srv *httptest.Server) *llm.Client {
 		ProxyURL: srv.URL,
 	}
 	return llm.New(cfg, "fake-key")
+}
+
+func TestTailorProfileDoesNotSendOrReturnApplicationOnlyAnswers(t *testing.T) {
+	requestBody := make(chan string, 1)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, err := io.ReadAll(r.Body)
+		if err != nil {
+			http.Error(w, "could not read request", http.StatusBadRequest)
+			return
+		}
+		requestBody <- string(raw)
+		resp := map[string]any{
+			"content": []map[string]any{{"type": "text", "text": `{"summary":"Qualified candidate","experience_details":[{"position":"Coordinator"}],"application_defaults":{"salary_expectation":"PRIVATE_MODEL_OUTPUT"}}`}},
+			"usage":   map[string]any{"input_tokens": 10, "output_tokens": 5},
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(resp)
+	}))
+	t.Cleanup(srv.Close)
+
+	client := newTestClient(t, srv)
+	tailor := resume.NewTailor(client, client, client, client)
+	profile := &domain.ResumeProfile{
+		Summary: "Experienced professional",
+		ExperienceDetails: []domain.ExperienceDetail{{
+			ID: "32be1278-8a91-4bc4-a1d4-0b44d1ff0b21", Position: "Coordinator",
+		}},
+		ApplicationDefaults: domain.ApplicationDefaults{
+			FormAnswers:       map[string]string{"private_field": "PRIVATE_FORM_ANSWER"},
+			SalaryExpectation: "PRIVATE_SALARY_EXPECTATION",
+			WorkRights:        []domain.ApplicationWorkRight{{Details: "PRIVATE_WORK_AUTHORIZATION"}},
+			CustomAnswers:     []domain.ApplicationAnswer{{Answer: "PRIVATE_RESTRICTED_STATEMENT"}},
+		},
+	}
+	output, err := tailor.TailorProfile(context.Background(), profile, "A role with scheduling responsibilities.")
+	require.NoError(t, err)
+	request := <-requestBody
+	for _, secret := range []string{"PRIVATE_FORM_ANSWER", "PRIVATE_SALARY_EXPECTATION", "PRIVATE_WORK_AUTHORIZATION", "PRIVATE_RESTRICTED_STATEMENT", "32be1278-8a91-4bc4-a1d4-0b44d1ff0b21"} {
+		assert.NotContains(t, request, secret)
+	}
+	assert.Empty(t, output.ApplicationDefaults)
+	assert.Empty(t, output.ExperienceDetails[0].ID)
+	assert.NotContains(t, strings.Join([]string{output.Summary}, " "), "PRIVATE_MODEL_OUTPUT")
 }
 
 // ── Scorer ────────────────────────────────────────────────────────────────────

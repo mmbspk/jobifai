@@ -122,3 +122,31 @@ func TestSourceSaveRollbackAndConfirmationRevocation(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, scalar(projection, "confirmation", "/confirmed_answers/confirmation/meaning/statement").ID)
 }
+
+func TestRefreshRecordsOnlyUnpricedProjectionWork(t *testing.T) {
+	s, cfg, db := fixture(t)
+	require.NoError(t, cfg.Set("candidate", "resume_profile", domain.ResumeProfile{Summary: "Private synthetic summary"}))
+	for range 2 {
+		_, err := s.Refresh(context.Background(), "candidate")
+		require.NoError(t, err)
+	}
+
+	var count, raw, loaded, credits int64
+	var status, category, unit, metadata string
+	var quantity float64
+	require.NoError(t, db.QueryRow(`
+		SELECT COUNT(*), SUM(raw_cost_usd_micro), SUM(loaded_cost_usd_micro),
+			SUM(credits_burned), MAX(pricing_status), MAX(work_category),
+			MAX(unit), MAX(quantity), MAX(metadata_json)
+		FROM resource_usage_events WHERE resource_type='server_compute'`,
+	).Scan(&count, &raw, &loaded, &credits, &status, &category, &unit, &quantity, &metadata))
+	assert.EqualValues(t, 1, count, "repeated refresh of the same source revision is deduplicated")
+	assert.Zero(t, raw)
+	assert.Zero(t, loaded)
+	assert.Zero(t, credits)
+	assert.Equal(t, "unpriced", status)
+	assert.Equal(t, "profile_projection", category)
+	assert.Equal(t, "server_wall_ms", unit)
+	assert.GreaterOrEqual(t, quantity, 0.0)
+	assert.Equal(t, "{}", metadata, "candidate content must not enter the event")
+}

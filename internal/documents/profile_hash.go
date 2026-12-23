@@ -12,7 +12,8 @@ func ProfileSnapshotHash(p *domain.ResumeProfile) string {
 	if p == nil {
 		return ""
 	}
-	b, err := json.Marshal(p)
+	profile := p.WithoutRecordIDs()
+	b, err := json.Marshal(profile)
 	if err != nil {
 		return ""
 	}

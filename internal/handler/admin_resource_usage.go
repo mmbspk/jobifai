@@ -15,6 +15,7 @@ type resourceTypeSummary struct {
 	CreditsBurned      int64   `json:"credits_burned"`
 	RawCostUSDMicro    int64   `json:"raw_cost_usd_micro"`
 	LoadedCostUSDMicro int64   `json:"loaded_cost_usd_micro"`
+	UnpricedEvents     int64   `json:"unpriced_events"`
 }
 
 type resourceUsageSummaryResponse struct {
@@ -22,6 +23,7 @@ type resourceUsageSummaryResponse struct {
 	PeriodStart             string               `json:"period_start"`
 	BrowserAutomation       *resourceTypeSummary `json:"browser_automation,omitempty"`
 	DocumentRender          *resourceTypeSummary `json:"document_render,omitempty"`
+	ServerCompute           *resourceTypeSummary `json:"server_compute,omitempty"`
 	TotalCreditsBurned      int64                `json:"total_credits_burned"`
 	TotalRawCostUSDMicro    int64                `json:"total_raw_cost_usd_micro"`
 	TotalLoadedCostUSDMicro int64                `json:"total_loaded_cost_usd_micro"`
@@ -38,6 +40,8 @@ type resourceUsageEventRow struct {
 	CreditsBurned      int64   `json:"credits_burned"`
 	RawCostUSDMicro    int64   `json:"raw_cost_usd_micro"`
 	LoadedCostUSDMicro int64   `json:"loaded_cost_usd_micro"`
+	PricingStatus      string  `json:"pricing_status"`
+	WorkCategory       string  `json:"work_category,omitempty"`
 	Success            bool    `json:"success"`
 	ErrorCode          string  `json:"error_code"`
 	AutomationRunID    string  `json:"automation_run_id"`
@@ -59,7 +63,8 @@ func (h *AdminHandlers) ResourceUsageSummary(w http.ResponseWriter, r *http.Requ
 			COALESCE(SUM(credits_burned), 0),
 			COALESCE(SUM(duration_ms), 0),
 			COALESCE(SUM(raw_cost_usd_micro), 0),
-			COALESCE(SUM(loaded_cost_usd_micro), 0)
+			COALESCE(SUM(loaded_cost_usd_micro), 0),
+			COALESCE(SUM(CASE WHEN pricing_status='unpriced' THEN 1 ELSE 0 END), 0)
 		FROM resource_usage_events
 		WHERE `+timeWhere+`
 		GROUP BY resource_type`,
@@ -79,8 +84,8 @@ func (h *AdminHandlers) ResourceUsageSummary(w http.ResponseWriter, r *http.Requ
 
 	for rows.Next() {
 		var rt string
-		var events, credits, durationMS, raw, loaded int64
-		if err := rows.Scan(&rt, &events, &credits, &durationMS, &raw, &loaded); err != nil {
+		var events, credits, durationMS, raw, loaded, unpriced int64
+		if err := rows.Scan(&rt, &events, &credits, &durationMS, &raw, &loaded, &unpriced); err != nil {
 			continue
 		}
 		s := &resourceTypeSummary{
@@ -88,6 +93,7 @@ func (h *AdminHandlers) ResourceUsageSummary(w http.ResponseWriter, r *http.Requ
 			CreditsBurned:      credits,
 			RawCostUSDMicro:    raw,
 			LoadedCostUSDMicro: loaded,
+			UnpricedEvents:     unpriced,
 		}
 		switch rt {
 		case string(domain.ResourceTypeBrowserAutomation):
@@ -96,6 +102,9 @@ func (h *AdminHandlers) ResourceUsageSummary(w http.ResponseWriter, r *http.Requ
 			out.BrowserAutomation = s
 		case string(domain.ResourceTypeDocumentRender):
 			out.DocumentRender = s
+		case string(domain.ResourceTypeServerCompute):
+			out.ServerCompute = s
+			s.DurationMS = durationMS
 		}
 		out.TotalCreditsBurned += credits
 		out.TotalRawCostUSDMicro += raw
@@ -136,7 +145,7 @@ func (h *AdminHandlers) ResourceUsageEvents(w http.ResponseWriter, r *http.Reque
 	rows, err := h.svc.DB.QueryContext(r.Context(), `
 		SELECT id, created_at, user_id, resource_type, quantity, unit, duration_ms,
 			credits_burned, raw_cost_usd_micro, loaded_cost_usd_micro,
-			success, COALESCE(error_code,''),
+			success, COALESCE(error_code,''), pricing_status, work_category,
 			COALESCE(automation_run_id,''), COALESCE(application_id,''), COALESCE(job_id,'')
 		FROM resource_usage_events
 		WHERE `+baseWhere+`
@@ -158,7 +167,7 @@ func (h *AdminHandlers) ResourceUsageEvents(w http.ResponseWriter, r *http.Reque
 			&ev.ID, &createdAt, &ev.UserID, &ev.ResourceType,
 			&ev.Quantity, &ev.Unit, &ev.DurationMS,
 			&ev.CreditsBurned, &ev.RawCostUSDMicro, &ev.LoadedCostUSDMicro,
-			&ev.Success, &ev.ErrorCode,
+			&ev.Success, &ev.ErrorCode, &ev.PricingStatus, &ev.WorkCategory,
 			&ev.AutomationRunID, &ev.ApplicationID, &ev.JobID,
 		); err != nil {
 			continue

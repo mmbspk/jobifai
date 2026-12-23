@@ -1,6 +1,8 @@
 package resume_test
 
 import (
+	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -12,8 +14,8 @@ func makeTestProfile() *domain.ResumeProfile {
 	exp := make([]domain.ExperienceDetail, 5)
 	for i := range exp {
 		exp[i] = domain.ExperienceDetail{
-			Position: "Analyst",
-			Company:  "Corp",
+			Position:            "Analyst",
+			Company:             "Corp",
 			KeyResponsibilities: []string{"task a", "task b", "task c", "task d", "task e"},
 		}
 	}
@@ -92,4 +94,36 @@ func TestForScoring_NilProfile(t *testing.T) {
 func TestForTailoring_NilProfile(t *testing.T) {
 	out := resume.ForTailoring(nil)
 	assert.Empty(t, out.Skills)
+}
+
+func TestDocumentGenerationOmitsApplicationAnswersAndRecordIDs(t *testing.T) {
+	p := makeTestProfile()
+	p.ExperienceDetails[0].ID = "32be1278-8a91-4bc4-a1d4-0b44d1ff0b21"
+	p.ApplicationDefaults = domain.ApplicationDefaults{
+		FormAnswers:       map[string]string{"private_field": "PRIVATE_FORM_ANSWER"},
+		SalaryExpectation: "PRIVATE_SALARY_EXPECTATION",
+		WorkRights:        []domain.ApplicationWorkRight{{ID: "d3cbeb51-a3ce-4b79-82a6-e9723e671623", Details: "PRIVATE_WORK_AUTHORIZATION"}},
+		CustomAnswers:     []domain.ApplicationAnswer{{Answer: "PRIVATE_RESTRICTED_STATEMENT"}},
+	}
+
+	for _, profile := range []domain.ResumeProfile{resume.ForTailoring(p), resume.ForCoverLetter(p)} {
+		raw, err := json.Marshal(profile)
+		assert.NoError(t, err)
+		for _, secret := range []string{"PRIVATE_FORM_ANSWER", "PRIVATE_SALARY_EXPECTATION", "PRIVATE_WORK_AUTHORIZATION", "PRIVATE_RESTRICTED_STATEMENT", "32be1278-8a91-4bc4-a1d4-0b44d1ff0b21"} {
+			assert.NotContains(t, string(raw), secret)
+		}
+	}
+	assert.Equal(t, "32be1278-8a91-4bc4-a1d4-0b44d1ff0b21", p.ExperienceDetails[0].ID, "trimming must not mutate the source profile")
+
+	tailorMessages, err := resume.BuildTailorMessages(p, "A role with scheduling responsibilities.")
+	assert.NoError(t, err)
+	coverMessages, err := resume.BuildCoverLetterMessages(p, "A role with scheduling responsibilities.", "")
+	assert.NoError(t, err)
+	prompt := ""
+	for _, message := range append(tailorMessages, coverMessages...) {
+		prompt += message.Content
+	}
+	for _, secret := range []string{"PRIVATE_FORM_ANSWER", "PRIVATE_SALARY_EXPECTATION", "PRIVATE_WORK_AUTHORIZATION", "PRIVATE_RESTRICTED_STATEMENT"} {
+		assert.False(t, strings.Contains(prompt, secret), "document prompts must not disclose %s", secret)
+	}
 }

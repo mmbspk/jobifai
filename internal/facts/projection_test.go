@@ -1,6 +1,7 @@
 package facts
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -17,6 +18,11 @@ func scalar(p Projection, source, path string) answerkit.Fact {
 	for _, f := range p.Facts {
 		if f.ID == factID(source, path) {
 			return f
+		}
+		for _, evidence := range f.Evidence {
+			if evidence.Source == source && evidence.Path == path {
+				return f
+			}
 		}
 	}
 	return answerkit.Fact{}
@@ -86,4 +92,94 @@ func TestStartAndVisaExpiryDatesAreExactDates(t *testing.T) {
 	assert.Equal(t, "work_rights.visa_expiry", expiry.Concept)
 	assert.Equal(t, answerkit.Value{Kind: answerkit.Date, String: "2028-06-30"}, expiry.Value)
 	assert.Equal(t, answerkit.Text, scalar(p, "profile", "/application_defaults/work_rights/1/visa_expiry_date").Value.Kind, "wording that is not an ISO date stays text")
+}
+
+func TestProfileRecordEvidenceAndLinksStayStableAcrossReordering(t *testing.T) {
+	first := domain.ExperienceDetail{ID: "32be1278-8a91-4bc4-a1d4-0b44d1ff0b21", Company: "Same employer", Position: "Coordinator", EmploymentPeriod: "2019-2021", SkillsAcquired: []string{"Scheduling"}}
+	second := domain.ExperienceDetail{ID: "d3cbeb51-a3ce-4b79-82a6-e9723e671623", Company: "Same employer", Position: "Supervisor", EmploymentPeriod: "2021-2024", SkillsAcquired: []string{"Scheduling"}}
+	profile := domain.ResumeProfile{ExperienceDetails: []domain.ExperienceDetail{first, second}, Certifications: []domain.Certification{
+		{ID: "90772867-0b3f-4f3d-b8ea-5fae7ad11060", Name: "Safety Certificate", Issuer: "Regional Board"},
+		{ID: "475c34e1-d5c3-4f17-bc01-2691106d325c", Name: "Safety Certificate", Issuer: "Regional Board"},
+	}}
+	before, err := Build("candidate", profile, domain.WorkPreferences{}, nil, testDay)
+	require.NoError(t, err)
+	profile.ExperienceDetails = []domain.ExperienceDetail{second, first}
+	profile.Certifications[0], profile.Certifications[1] = profile.Certifications[1], profile.Certifications[0]
+	after, err := Build("candidate", profile, domain.WorkPreferences{}, nil, testDay)
+	require.NoError(t, err)
+
+	identityMap := func(p Projection) map[string]string {
+		out := map[string]string{}
+		for _, fact := range p.Facts {
+			for _, evidence := range fact.Evidence {
+				if evidence.Source == "profile" {
+					out[fact.ID] = strings.Join([]string{evidence.RecordID, evidence.RecordRevision, evidence.RecordPath, digest(fact.Value)}, "|")
+				}
+			}
+		}
+		return out
+	}
+	assert.Equal(t, identityMap(before), identityMap(after))
+	assert.ElementsMatch(t, before.Links, after.Links)
+	assert.Equal(t, first.ID, scalar(after, "profile", "/experience_details/1/position").Evidence[0].RecordID)
+}
+
+func TestLegacyAndDuplicateRecordsReceiveStableOwnerScopedIDs(t *testing.T) {
+	profile := domain.ResumeProfile{Certifications: []domain.Certification{
+		{Name: "Safety Certificate", Issuer: "Regional Board"},
+		{Name: "Safety Certificate", Issuer: "Regional Board"},
+	}}
+	EnsureRecordIDs("candidate-1", &profile)
+	first, second := profile.Certifications[0].ID, profile.Certifications[1].ID
+	require.NotEmpty(t, first)
+	require.NotEmpty(t, second)
+	require.NotEqual(t, first, second)
+	EnsureRecordIDs("candidate-1", &profile)
+	assert.Equal(t, first, profile.Certifications[0].ID)
+	assert.Equal(t, second, profile.Certifications[1].ID)
+	other := domain.ResumeProfile{Certifications: []domain.Certification{
+		{Name: "Safety Certificate", Issuer: "Regional Board"},
+		{Name: "Safety Certificate", Issuer: "Regional Board"},
+	}}
+	EnsureRecordIDs("candidate-2", &other)
+	assert.NotEqual(t, first, other.Certifications[0].ID)
+
+	duplicateID := "32be1278-8a91-4bc4-a1d4-0b44d1ff0b21"
+	corrupt := domain.ResumeProfile{Certifications: []domain.Certification{
+		{ID: duplicateID, Name: "Qualification A"},
+		{ID: duplicateID, Name: "Qualification B"},
+	}}
+	EnsureRecordIDs("candidate-1", &corrupt)
+	byName := map[string]string{
+		corrupt.Certifications[0].Name: corrupt.Certifications[0].ID,
+		corrupt.Certifications[1].Name: corrupt.Certifications[1].ID,
+	}
+	corrupt.Certifications[0], corrupt.Certifications[1] = corrupt.Certifications[1], corrupt.Certifications[0]
+	EnsureRecordIDs("candidate-1", &corrupt)
+	assert.Equal(t, byName, map[string]string{
+		corrupt.Certifications[0].Name: corrupt.Certifications[0].ID,
+		corrupt.Certifications[1].Name: corrupt.Certifications[1].ID,
+	})
+
+	legacy := domain.ResumeProfile{ExperienceDetails: []domain.ExperienceDetail{{Company: "Example"}}}
+	_, err := Build("candidate-1", legacy, domain.WorkPreferences{}, nil, testDay)
+	require.NoError(t, err)
+	assert.Empty(t, legacy.ExperienceDetails[0].ID, "projection building must not mutate source profiles")
+}
+
+func TestRecordRevisionTracksEditsWithoutChangingRecordIdentity(t *testing.T) {
+	profile := domain.ResumeProfile{ExperienceDetails: []domain.ExperienceDetail{{
+		ID: "32be1278-8a91-4bc4-a1d4-0b44d1ff0b21", Company: "Acme", Position: "Coordinator",
+	}}}
+	before, err := Build("candidate", profile, domain.WorkPreferences{}, nil, testDay)
+	require.NoError(t, err)
+	profile.ExperienceDetails[0].Position = "Supervisor"
+	after, err := Build("candidate", profile, domain.WorkPreferences{}, nil, testDay)
+	require.NoError(t, err)
+	oldPosition := scalar(before, "profile", "/experience_details/0/position")
+	newPosition := scalar(after, "profile", "/experience_details/0/position")
+	assert.Equal(t, oldPosition.ID, newPosition.ID)
+	assert.Equal(t, oldPosition.Evidence[0].RecordID, newPosition.Evidence[0].RecordID)
+	assert.NotEqual(t, oldPosition.Evidence[0].RecordRevision, newPosition.Evidence[0].RecordRevision)
+	assert.NotEqual(t, oldPosition.Evidence[0].Revision, newPosition.Evidence[0].Revision)
 }

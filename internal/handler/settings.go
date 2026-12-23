@@ -16,6 +16,7 @@ import (
 	"github.com/user/jobifai/internal/config"
 	"github.com/user/jobifai/internal/documents"
 	"github.com/user/jobifai/internal/domain"
+	"github.com/user/jobifai/internal/facts"
 	"gopkg.in/yaml.v3"
 )
 
@@ -44,6 +45,7 @@ func (h *SettingsHandlers) ResumeGet(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"message": err.Error()})
 		return
 	}
+	facts.EnsureRecordIDs(userID, &p)
 	revision := documents.ProfileSnapshotHash(&p)
 	w.Header().Set("ETag", `"`+revision+`"`)
 	writeJSON(w, http.StatusOK, struct {
@@ -65,6 +67,7 @@ func (h *SettingsHandlers) ResumeSet(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p := request.ResumeProfile
+	facts.EnsureRecordIDs(userID, &p)
 	if err := p.ApplicationDefaults.Validate(); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"message": err.Error()})
 		return
@@ -183,6 +186,7 @@ func (h *SettingsHandlers) extractProfile(w http.ResponseWriter, r *http.Request
 }
 
 func (h *SettingsHandlers) writeProfileUpload(w http.ResponseWriter, r *http.Request, userID string, profile *domain.ResumeProfile, prefill []domain.CVAnswerPrefill, source string) {
+	facts.EnsureRecordIDs(userID, profile)
 	var importID string
 	if h.svc.ApplicationAnswers != nil {
 		var err error
@@ -196,6 +200,7 @@ func (h *SettingsHandlers) writeProfileUpload(w http.ResponseWriter, r *http.Req
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"message": "could not read current profile revision"})
 		return
 	}
+	facts.EnsureRecordIDs(userID, &current)
 	if prefill == nil {
 		prefill = []domain.CVAnswerPrefill{}
 	}
@@ -218,6 +223,7 @@ func (h *SettingsHandlers) ResumeDownload(w http.ResponseWriter, r *http.Request
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"message": err.Error()})
 		return
 	}
+	facts.EnsureRecordIDs(userID, &p)
 	out, err := yaml.Marshal(p)
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"message": err.Error()})

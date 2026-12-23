@@ -304,6 +304,7 @@ type PersonalInformation struct {
 }
 
 type EducationDetail struct {
+	ID                   string `json:"id,omitempty" yaml:"id,omitempty"`
 	EducationLevel       string `json:"education_level,omitempty" yaml:"education_level,omitempty"`
 	Institution          string `json:"institution,omitempty" yaml:"institution,omitempty"`
 	Location             string `json:"location,omitempty" yaml:"location,omitempty"`
@@ -315,6 +316,7 @@ type EducationDetail struct {
 }
 
 type Publication struct {
+	ID      string `json:"id,omitempty" yaml:"id,omitempty"`
 	Authors string `json:"authors,omitempty" yaml:"authors,omitempty"`
 	Title   string `json:"title,omitempty" yaml:"title,omitempty"`
 	Journal string `json:"journal,omitempty" yaml:"journal,omitempty"`
@@ -324,6 +326,7 @@ type Publication struct {
 }
 
 type Presentation struct {
+	ID         string `json:"id,omitempty" yaml:"id,omitempty"`
 	Year       string `json:"year,omitempty" yaml:"year,omitempty"`
 	Conference string `json:"conference,omitempty" yaml:"conference,omitempty"`
 	Title      string `json:"title,omitempty" yaml:"title,omitempty"`
@@ -331,6 +334,7 @@ type Presentation struct {
 }
 
 type Grant struct {
+	ID      string `json:"id,omitempty" yaml:"id,omitempty"`
 	Year    string `json:"year,omitempty" yaml:"year,omitempty"`
 	Funder  string `json:"funder,omitempty" yaml:"funder,omitempty"`
 	Project string `json:"project,omitempty" yaml:"project,omitempty"`
@@ -338,6 +342,7 @@ type Grant struct {
 }
 
 type ExperienceDetail struct {
+	ID                  string   `json:"id,omitempty" yaml:"id,omitempty"`
 	Position            string   `json:"position,omitempty" yaml:"position,omitempty"`
 	Company             string   `json:"company,omitempty" yaml:"company,omitempty"`
 	EmploymentPeriod    string   `json:"employment_period,omitempty" yaml:"employment_period,omitempty"`
@@ -348,6 +353,7 @@ type ExperienceDetail struct {
 }
 
 type Project struct {
+	ID           string   `json:"id,omitempty" yaml:"id,omitempty"`
 	Name         string   `json:"name,omitempty" yaml:"name,omitempty"`
 	Description  string   `json:"description,omitempty" yaml:"description,omitempty"`
 	Link         string   `json:"link,omitempty" yaml:"link,omitempty"`
@@ -355,6 +361,7 @@ type Project struct {
 }
 
 type Certification struct {
+	ID     string `json:"id,omitempty" yaml:"id,omitempty"`
 	Name   string `json:"name,omitempty" yaml:"name,omitempty"`
 	Issuer string `json:"issuer,omitempty" yaml:"issuer,omitempty"`
 	Date   string `json:"date,omitempty" yaml:"date,omitempty"`
@@ -362,6 +369,7 @@ type Certification struct {
 }
 
 type Language struct {
+	ID          string `json:"id,omitempty" yaml:"id,omitempty"`
 	Language    string `json:"language,omitempty" yaml:"language,omitempty"`
 	Proficiency string `json:"proficiency,omitempty" yaml:"proficiency,omitempty"`
 }
@@ -392,6 +400,7 @@ type ApplicationDefaults struct {
 // ApplicationSalaryRange keeps pay units and benefits explicit; absent metadata
 // must not be inferred from a candidate's location or converted between periods.
 type ApplicationSalaryRange struct {
+	ID               string   `json:"id,omitempty" yaml:"id,omitempty"`
 	Minimum          *float64 `json:"minimum,omitempty" yaml:"minimum,omitempty"`
 	Maximum          *float64 `json:"maximum,omitempty" yaml:"maximum,omitempty"`
 	Currency         string   `json:"currency,omitempty" yaml:"currency,omitempty"`
@@ -405,6 +414,7 @@ type ApplicationSalaryRange struct {
 // ApplicationWorkRight belongs only to its named country. A missing sponsorship
 // answer remains unknown, independently of the legacy general sponsorship fact.
 type ApplicationWorkRight struct {
+	ID                        string `json:"id,omitempty" yaml:"id,omitempty"`
 	Country                   string `json:"country,omitempty" yaml:"country,omitempty"`
 	Status                    string `json:"status,omitempty" yaml:"status,omitempty"`
 	RequiresSponsorship       *bool  `json:"requires_sponsorship,omitempty" yaml:"requires_sponsorship,omitempty"`
@@ -423,6 +433,7 @@ type ApplicationRelocation struct {
 
 // ApplicationAnswer is a candidate-authored fact, not an approved browser mapping.
 type ApplicationAnswer struct {
+	ID       string `json:"id,omitempty" yaml:"id,omitempty"`
 	Question string `json:"question,omitempty" yaml:"question,omitempty"`
 	Answer   string `json:"answer,omitempty" yaml:"answer,omitempty"`
 	Country  string `json:"country,omitempty" yaml:"country,omitempty"`
@@ -446,6 +457,75 @@ type ResumeProfile struct {
 	Summary             string                       `json:"summary,omitempty" yaml:"summary,omitempty"`
 	ApplicationDefaults ApplicationDefaults          `json:"application_defaults,omitempty" yaml:"application_defaults,omitempty"`
 	PromptInstructions  string                       `json:"prompt_instructions,omitempty" yaml:"prompt_instructions,omitempty"`
+}
+
+// WithoutRecordIDs returns a copy without internal provenance identifiers.
+// Those identifiers are metadata and must not affect document or profile
+// content revisions.
+func (p ResumeProfile) WithoutRecordIDs() ResumeProfile {
+	p = p.Clone()
+	for i := range p.EducationDetails {
+		p.EducationDetails[i].ID = ""
+	}
+	for i := range p.ExperienceDetails {
+		p.ExperienceDetails[i].ID = ""
+	}
+	for i := range p.Projects {
+		p.Projects[i].ID = ""
+	}
+	for i := range p.Certifications {
+		p.Certifications[i].ID = ""
+	}
+	for i := range p.Publications {
+		p.Publications[i].ID = ""
+	}
+	for i := range p.Presentations {
+		p.Presentations[i].ID = ""
+	}
+	for i := range p.Grants {
+		p.Grants[i].ID = ""
+	}
+	for i := range p.Languages {
+		p.Languages[i].ID = ""
+	}
+	if p.ApplicationDefaults.SalaryRange != nil {
+		p.ApplicationDefaults.SalaryRange.ID = ""
+	}
+	for i := range p.ApplicationDefaults.WorkRights {
+		p.ApplicationDefaults.WorkRights[i].ID = ""
+	}
+	for i := range p.ApplicationDefaults.CustomAnswers {
+		p.ApplicationDefaults.CustomAnswers[i].ID = ""
+	}
+	return p
+}
+
+// Clone returns a copy of the profile's mutable collections.
+func (p ResumeProfile) Clone() ResumeProfile {
+	p.EducationDetails = slices.Clone(p.EducationDetails)
+	p.ExperienceDetails = slices.Clone(p.ExperienceDetails)
+	p.Projects = slices.Clone(p.Projects)
+	p.Certifications = slices.Clone(p.Certifications)
+	p.Publications = slices.Clone(p.Publications)
+	p.Presentations = slices.Clone(p.Presentations)
+	p.Grants = slices.Clone(p.Grants)
+	p.Languages = slices.Clone(p.Languages)
+	p.Skills = slices.Clone(p.Skills)
+	p.Interests = slices.Clone(p.Interests)
+	p.ApplicationDefaults.WorkRights = slices.Clone(p.ApplicationDefaults.WorkRights)
+	p.ApplicationDefaults.CustomAnswers = slices.Clone(p.ApplicationDefaults.CustomAnswers)
+	if p.ApplicationDefaults.FormAnswers != nil {
+		formAnswers := make(map[string]string, len(p.ApplicationDefaults.FormAnswers))
+		for key, value := range p.ApplicationDefaults.FormAnswers {
+			formAnswers[key] = value
+		}
+		p.ApplicationDefaults.FormAnswers = formAnswers
+	}
+	if p.ApplicationDefaults.SalaryRange != nil {
+		salary := *p.ApplicationDefaults.SalaryRange
+		p.ApplicationDefaults.SalaryRange = &salary
+	}
+	return p
 }
 
 // ─── Settings ──────────────────────────────────────────────────────────────

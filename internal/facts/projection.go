@@ -17,7 +17,7 @@ import (
 	"github.com/user/jobifai/internal/domain"
 )
 
-const ProjectionVersion = 4
+const ProjectionVersion = 5
 
 type Link struct {
 	From     string `json:"from"`
@@ -48,7 +48,10 @@ func Build(owner string, profile domain.ResumeProfile, prefs domain.WorkPreferen
 	if strings.TrimSpace(owner) == "" {
 		return Projection{}, fmt.Errorf("fact projection requires an owner")
 	}
+	profile = profile.Clone()
+	EnsureRecordIDs(owner, &profile)
 	profile.ConfirmedAnswers = nil
+	recordIdentities := profileRecordIdentities(owner, profile)
 	projection := Projection{Owner: owner, Facts: []answerkit.Fact{}, Links: []Link{}}
 	// GetTx decorates these fields for UI entitlement display. They are neither
 	// candidate facts nor index inputs; changing a subscription is not a CV edit.
@@ -76,6 +79,11 @@ func Build(owner string, profile domain.ResumeProfile, prefs domain.WorkPreferen
 			case map[string]any:
 				keys := make([]string, 0, len(value))
 				for k := range value {
+					if source == "profile" && k == "id" {
+						if _, isRecord := recordIdentities[path]; isRecord {
+							continue
+						}
+					}
 					keys = append(keys, k)
 				}
 				sort.Strings(keys)
@@ -88,12 +96,12 @@ func Build(owner string, profile domain.ResumeProfile, prefs domain.WorkPreferen
 				}
 			case string:
 				if strings.TrimSpace(value) != "" {
-					appendScalar(&projection, byPath, source, path, answerkit.Value{Kind: answerkit.Text, String: value})
+					appendScalar(&projection, byPath, source, path, answerkit.Value{Kind: answerkit.Text, String: value}, recordIdentities)
 				}
 			case bool:
-				appendScalar(&projection, byPath, source, path, answerkit.Value{Kind: answerkit.Boolean, Bool: &value})
+				appendScalar(&projection, byPath, source, path, answerkit.Value{Kind: answerkit.Boolean, Bool: &value}, recordIdentities)
 			case float64:
-				appendScalar(&projection, byPath, source, path, answerkit.Value{Kind: answerkit.Number, Numeric: &value})
+				appendScalar(&projection, byPath, source, path, answerkit.Value{Kind: answerkit.Number, Numeric: &value}, recordIdentities)
 			}
 		}
 		walk("", tree)
@@ -134,7 +142,8 @@ func Build(owner string, profile domain.ResumeProfile, prefs domain.WorkPreferen
 			if salary.IncludesBenefits != nil {
 				q["includes_benefits"] = strconv.FormatBool(*salary.IncludesBenefits)
 			}
-			f := answerkit.Fact{ID: factID("profile", "/application_defaults/salary_range"), Owner: owner, Concept: "salary", Kind: "fact", Status: "current", Authority: "supplied", Qualifiers: q, Value: answerkit.Value{Kind: answerkit.Range, Unit: strings.ToUpper(strings.TrimSpace(salary.Currency)), Bounds: &bounds}, Scope: answerkit.Scope{Conditions: strings.TrimSpace(salary.Details + " " + salary.BenefitsDetails)}}
+			_, _, salaryPath := identityForPath(owner, "profile", "/application_defaults/salary_range", *salary, recordIdentities)
+			f := answerkit.Fact{ID: factID("profile", salaryPath), Owner: owner, Concept: "salary", Kind: "fact", Status: "current", Authority: "supplied", Qualifiers: q, Value: answerkit.Value{Kind: answerkit.Range, Unit: strings.ToUpper(strings.TrimSpace(salary.Currency)), Bounds: &bounds}, Scope: answerkit.Scope{Conditions: strings.TrimSpace(salary.Details + " " + salary.BenefitsDetails)}}
 			for _, field := range []string{"minimum", "maximum", "currency", "pay_period", "basis", "includes_benefits", "benefits_details", "details"} {
 				if index, ok := byPath["profile/application_defaults/salary_range/"+field]; ok {
 					f.Evidence = append(f.Evidence, projection.Facts[index].Evidence...)
@@ -170,7 +179,7 @@ func Build(owner string, profile domain.ResumeProfile, prefs domain.WorkPreferen
 	}
 	for i, education := range profile.EducationDetails {
 		for field, concept := range map[string]string{"education_level": "education.level", "field_of_study": "education.subject", "institution": "education.institution"} {
-			bind("profile", fmt.Sprintf("/education_details/%d/%s", i, field), concept, map[string]string{"record": strconv.Itoa(i), "institution": education.Institution})
+			bind("profile", fmt.Sprintf("/education_details/%d/%s", i, field), concept, map[string]string{"record": education.ID, "institution": education.Institution})
 		}
 	}
 	for i, credential := range profile.Certifications {
@@ -194,11 +203,11 @@ func Build(owner string, profile domain.ResumeProfile, prefs domain.WorkPreferen
 	for i, experience := range profile.ExperienceDetails {
 		prefix := fmt.Sprintf("/experience_details/%d/", i)
 		for field, concept := range map[string]string{"company": "employment.company", "position": "employment.position", "employment_period": "employment.period"} {
-			bind("profile", prefix+field, concept, map[string]string{"record": strconv.Itoa(i)})
+			bind("profile", prefix+field, concept, map[string]string{"record": experience.ID})
 		}
 		for j, skill := range experience.SkillsAcquired {
 			path := prefix + "skills_acquired/" + strconv.Itoa(j)
-			bind("profile", path, "skill", map[string]string{"skill": skill, "record": strconv.Itoa(i)})
+			bind("profile", path, "skill", map[string]string{"skill": skill, "record": experience.ID})
 			linkContext(&projection, byPath, "profile", path, prefix+"employment_period", "context")
 			linkContext(&projection, byPath, "profile", path, prefix+"company", "used_in")
 		}
@@ -249,13 +258,17 @@ func Build(owner string, profile domain.ResumeProfile, prefs domain.WorkPreferen
 
 func escape(s string) string { return strings.ReplaceAll(strings.ReplaceAll(s, "~", "~0"), "/", "~1") }
 
-func appendScalar(p *Projection, indices map[string]int, source, path string, v answerkit.Value) {
+func appendScalar(p *Projection, indices map[string]int, source, path string, v answerkit.Value, records map[string]recordIdentity) {
 	quote := v.String
 	if v.Kind != answerkit.Text {
 		raw, _ := json.Marshal(v)
 		quote = string(raw)
 	}
-	f := answerkit.Fact{ID: factID(source, path), Owner: p.Owner, Concept: "source.statement", Value: v, Authority: "supplied", Kind: "fact", Status: "current", Evidence: []answerkit.Evidence{{Source: source, Path: path, Revision: digest(v), Quote: quote}}}
+	if source != "profile" {
+		records = nil
+	}
+	recordID, recordRevision, recordPath := identityForPath(p.Owner, source, path, v, records)
+	f := answerkit.Fact{ID: factID(source, recordPath), Owner: p.Owner, Concept: "source.statement", Value: v, Authority: "supplied", Kind: "fact", Status: "current", Evidence: []answerkit.Evidence{{Source: source, Path: path, RecordID: recordID, RecordRevision: recordRevision, RecordPath: recordPath, Revision: digest(v), Quote: quote}}}
 	indices[source+path] = len(p.Facts)
 	p.Facts = append(p.Facts, f)
 }

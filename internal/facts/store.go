@@ -8,7 +8,9 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/user/jobifai/internal/answerkit"
+	"github.com/user/jobifai/internal/db"
 	"github.com/user/jobifai/internal/domain"
 )
 
@@ -37,6 +39,7 @@ func (s *Store) Refresh(ctx context.Context, user string) (Projection, error) {
 	if user == "" {
 		return Projection{}, errors.New("fact refresh requires owner")
 	}
+	started := time.Now()
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return Projection{}, err
@@ -100,6 +103,18 @@ func (s *Store) Refresh(ctx context.Context, user string) (Projection, error) {
 		return Projection{}, err
 	}
 	projection.applyOrigins(o)
+	if err = db.RecordServerWorkTx(tx, domain.ResourceUsageEvent{
+		ID:           uuid.NewString(),
+		UserID:       user,
+		OperationID:  "profile-projection:" + projection.SourceRevision,
+		Quantity:     float64(time.Since(started)) / float64(time.Millisecond),
+		Unit:         "server_wall_ms",
+		DurationMS:   time.Since(started).Milliseconds(),
+		Success:      true,
+		WorkCategory: "profile_projection",
+	}); err != nil {
+		return Projection{}, err
+	}
 	if err = replaceTx(ctx, tx, projection, s.today()); err != nil {
 		return Projection{}, err
 	}
