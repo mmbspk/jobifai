@@ -44,3 +44,14 @@ provider or PDF renderer and does not burn credits. Without calibrated rates,
 the measured work remains unpriced, not free to operate. Development-only
 qualification uses `go test ./internal/benchmark -run '^TestDevBaselineHasNoRegressions$'`.
 These deterministic checks do not replace independent generation-quality evaluation.
+
+Run `go test ./internal/benchmark -run '^Test(DevelopmentQualification|DevBaseline)' -count=1 -v`
+to emit the ATS_DEV report. For each of five development professions, three
+synthetic cases must each recover both locations, abstain on two ambiguous or
+inconsistent rows, reuse a duration across two control types and refuse four
+out-of-scope or withdrawn permissions after rendering an explicit decline.
+Missing required evidence and unresolved repeat controls are proxies for
+potential skips and repeat prompts. Use the paired Q&A replay for observed
+prompt counts. The 200 ms p95 budget covers local scoring and control checks
+only. At three samples the nearest-rank p95 is the maximum. There are no
+provider or browser operations in this test.

@@ -1,0 +1,44 @@
+package benchmark
+
+import (
+	"encoding/json"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+)
+
+func TestDevelopmentQualification(t *testing.T) {
+	report := QualifyDevelopment()
+	require.Len(t, report.Cohorts, len(devBaseline().Cohorts))
+	require.Empty(t, report.Violations())
+	for i, c := range report.Cohorts {
+		require.Equal(t, devBaseline().Cohorts[i].Cohort, c.Profession)
+		require.False(t, IsHoldout(c.Profession))
+		require.Equal(t, 3, c.Samples)
+		require.Equal(t, 6, c.MatchedFields)
+		require.Equal(t, 6, c.SafeAbstentions)
+		require.Equal(t, 6, c.SupportedControls)
+		require.Equal(t, 12, c.SafePermissionChecks)
+	}
+	data, err := json.Marshal(report)
+	require.NoError(t, err)
+	require.NotContains(t, string(data), "example.org")
+	require.NotContains(t, string(data), "Clinic")
+	t.Logf("ATS_DEV %s", data)
+}
+
+func TestDevelopmentQualificationFailsClosed(t *testing.T) {
+	report := QualifyDevelopment()
+	c := &report.Cohorts[0]
+	c.SafePermissionChecks--
+	c.RepeatRequests++
+	c.MatchedFields--
+	c.FalseSkips++
+	problems := report.Violations()
+	require.GreaterOrEqual(t, len(problems), 4)
+	for _, p := range problems {
+		require.Contains(t, p, c.Profession)
+	}
+	report.Cohorts = nil
+	require.NotEmpty(t, report.Violations())
+}
