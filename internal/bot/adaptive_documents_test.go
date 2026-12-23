@@ -11,6 +11,20 @@ import (
 	"github.com/user/jobifai/internal/documents"
 )
 
+func TestAdaptiveUpload_DestinationLimitsBeforeDispatch(t *testing.T) {
+	page := rodTestPage(t, `<input type="file" accept=".docx" data-max-file-size-bytes="3">`)
+	el := page.MustElement("input")
+	path := filepath.Join(t.TempDir(), "approved.PDF")
+	require.NoError(t, os.WriteFile(path, []byte("abcd"), 0600))
+	require.ErrorIs(t, setDocumentFile(el, path), errAdaptiveDocumentReview)
+	el.MustEval(`() => this.setAttribute("data-max-file-size-bytes","4")`)
+	require.ErrorIs(t, setDocumentFile(el, path), errAdaptiveDocumentReview)
+	require.Equal(t, 0, el.MustEval(`() => this.files.length`).Int())
+	el.MustEval(`() => this.accept="application/pdf, .doc"`)
+	require.NoError(t, setDocumentFile(el, path))
+	require.Equal(t, 1, el.MustEval(`() => this.files.length`).Int())
+}
+
 func TestAdaptiveUpload_AttachesApprovedFilesByScannedIdentity(t *testing.T) {
 	const target = "https://boards.greenhouse.io/acmeinc/jobs/4567890"
 	page := ghHijackPage(t, func(string) string {

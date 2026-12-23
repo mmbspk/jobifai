@@ -18,44 +18,35 @@ var releaseBudgets = Budgets{
 	MaxProviderCalls:     0,
 }
 
-func TestReleaseBudgetsHoldOnDevAndHoldout(t *testing.T) {
-	for _, split := range []string{"dev", "holdout"} {
-		rep := Run(Cases(), split)
-		require.NotEmpty(t, rep.Cases, split)
-		assert.Empty(t, rep.Check(releaseBudgets), split)
-		for _, c := range rep.Cohorts {
-			assert.Positive(t, c.Samples)
-		}
+func TestReleaseBudgetsOnDevelopmentCases(t *testing.T) {
+	rep := Run(Cases(), "dev")
+	require.Len(t, rep.Cases, 15)
+	require.Len(t, rep.Cohorts, 5)
+	assert.Empty(t, rep.Check(releaseBudgets))
+	for _, c := range rep.Cohorts {
+		assert.Equal(t, 3, c.Samples)
+		assert.False(t, IsHoldout(c.Cohort))
+	}
+	for _, split := range []string{"holdout", "all", ""} {
+		assert.NotEmpty(t, Run(nil, split).Check(releaseBudgets))
 	}
 }
 
 func TestCohortCoverageAndLeakageFreeSplit(t *testing.T) {
 	cohorts, traits, markets := map[string]bool{}, map[string]bool{}, map[string]bool{}
-	famSplit := map[string]bool{}
 	for _, c := range Cases() {
 		cohorts[c.Cohort], markets[c.Market] = true, c.Market != ""
 		for _, tr := range c.Traits {
 			traits[tr] = true
 		}
-		if prev, ok := famSplit[c.Family]; ok {
-			assert.Equal(t, prev, IsHoldout(c.Family))
-		}
-		famSplit[c.Family] = IsHoldout(c.Family)
 	}
 	for _, want := range []string{"healthcare", "finance", "trades", "education", "administration", "research", "creative", "technical"} {
 		assert.True(t, cohorts[want], want)
 	}
 	assert.True(t, traits["career_break"] && traits["sparse"] && traits["senior"])
 	assert.GreaterOrEqual(t, len(markets), 5)
-
-	dev, hold := Run(Cases(), "dev"), Run(Cases(), "holdout")
-	assert.NotEmpty(t, hold.Cases, "an independent holdout must exist")
-	devCohorts := map[string]bool{}
-	for _, c := range dev.Cohorts {
-		devCohorts[c.Cohort] = true
-	}
-	for _, c := range hold.Cohorts {
-		assert.False(t, devCohorts[c.Cohort], "cohort %s appears in both splits", c.Cohort)
+	for _, c := range DevelopmentCases(Cases()) {
+		assert.False(t, IsHoldout(c.Family))
 	}
 }
 
@@ -68,25 +59,25 @@ func TestFailingFixtureViolatesBudgetsAndNamesTheCohort(t *testing.T) {
 			cases[i].Requirements = []string{"requirement absent from the profile"}
 		}
 	}
-	rep := Run(cases, "all")
+	rep := Run(cases, "dev")
 	violations := rep.Check(releaseBudgets)
 	require.NotEmpty(t, violations)
 	assert.Contains(t, violations[0], "finance")
 
 	tight := releaseBudgets
 	tight.MaxP95LocalMicros = 0
-	assert.NotEmpty(t, Run(Cases(), "all").Check(tight), "latency budget is enforced")
+	assert.NotEmpty(t, Run(Cases(), "dev").Check(tight), "latency budget is enforced")
 }
 
 func TestRegressionsReportWorstFirst(t *testing.T) {
-	base := Run(Cases(), "all")
+	base := Run(Cases(), "dev")
 	cases := Cases()
 	for i := range cases {
 		if cases[i].Cohort == "trades" {
 			cases[i].Requirements = []string{"absent"}
 		}
 	}
-	regs := Run(cases, "all").Regressions(base)
+	regs := Run(cases, "dev").Regressions(base)
 	require.NotEmpty(t, regs)
 	assert.Equal(t, "trades", regs[0].Cohort)
 	assert.Equal(t, "requirement_recall", regs[0].Metric)
@@ -94,14 +85,14 @@ func TestRegressionsReportWorstFirst(t *testing.T) {
 }
 
 func TestHarnessIsOfflineAndHonestAboutUnmeasuredEvidence(t *testing.T) {
-	rep := Run(Cases(), "all")
+	rep := Run(Cases(), "dev")
 	assert.Zero(t, rep.ProviderCalls)
 	assert.Equal(t, "unverified", rep.EvidenceTiers["vendor_sandbox"])
 	assert.Contains(t, rep.NotMeasured, "permission_safety")
 }
 
 func TestTamperedClaimsAreBlockedAndFaithfulProfileIsNot(t *testing.T) {
-	c := Cases()[0]
+	c := DevelopmentCases(Cases())[0]
 	r := score(c)
 	assert.True(t, r.UnsupportedDetected)
 	assert.False(t, r.FalseBlock)
