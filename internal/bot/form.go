@@ -3447,68 +3447,6 @@ func (b *Bot) groundedLegacyAnswer(ctx context.Context, lazy *lazyDocGen, field 
 	return "", errAdaptiveQuestionReview
 }
 
-// totalExperienceYears sums experience from the profile's ExperienceDetails.
-// EmploymentPeriod is expected in formats like "Jan 2019 - Mar 2023" or "2019 - Present".
-func totalExperienceYears(profile *domain.ResumeProfile) int {
-	if profile == nil {
-		return 0
-	}
-	currentYear := time.Now().Year()
-	total := 0
-	for _, exp := range profile.ExperienceDetails {
-		start, end := parseEmploymentYears(exp.EmploymentPeriod, currentYear)
-		if start > 0 && end >= start {
-			total += end - start
-		}
-	}
-	return total
-}
-
-// parseEmploymentYears extracts start/end years from strings like:
-// "Jan 2019 - Mar 2023", "2019 - Present", "2020 - 2022"
-func parseEmploymentYears(period string, currentYear int) (start, end int) {
-	if period == "" {
-		return 0, 0
-	}
-	// Find all 4-digit years in the string.
-	var years []int
-	for i := 0; i+4 <= len(period); i++ {
-		y := 0
-		for j := 0; j < 4; j++ {
-			c := period[i+j]
-			if c < '0' || c > '9' {
-				y = 0
-				break
-			}
-			y = y*10 + int(c-'0')
-		}
-		if y >= 1970 && y <= currentYear+1 {
-			years = append(years, y)
-			i += 3 // skip past this year
-		}
-	}
-	lower := strings.ToLower(period)
-	isPresent := strings.Contains(lower, "present") || strings.Contains(lower, "current") || strings.Contains(lower, "now")
-	switch len(years) {
-	case 0:
-		if isPresent {
-			return currentYear, currentYear
-		}
-		return 0, 0
-	case 1:
-		if isPresent {
-			return years[0], currentYear
-		}
-		return years[0], years[0]
-	default:
-		endY := years[len(years)-1]
-		if isPresent {
-			endY = currentYear
-		}
-		return years[0], endY
-	}
-}
-
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
 var rePhoneChunk = regexp.MustCompile(`\+?\d[\d\s().-]{6,}\d`)

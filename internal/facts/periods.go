@@ -172,10 +172,10 @@ func unionMonths(spans []span) int {
 	return total + months(current)
 }
 
-// CompletedYears returns the certain minimum and possible maximum completed
-// years across periods, counting overlap once. Unparseable periods lower no
+// CompletedMonths returns the certain minimum and possible maximum completed
+// months across periods, counting overlap once. Unparseable periods lower no
 // bound but make the maximum unknown (maxKnown=false).
-func CompletedYears(periods []string, asOf time.Time) (minYears int, maxYears int, maxKnown, ongoingAny bool, ok bool) {
+func CompletedMonths(periods []string, asOf time.Time) (minMonths, maxMonths int, maxKnown, ongoingAny bool, ok bool) {
 	var mins, maxs []span
 	maxKnown = true
 	for _, text := range periods {
@@ -193,7 +193,41 @@ func CompletedYears(periods []string, asOf time.Time) (minYears int, maxYears in
 	if len(maxs) == 0 {
 		return 0, 0, false, false, false
 	}
-	minYears = unionMonths(mins) / 12
-	maxYears = unionMonths(maxs) / 12
-	return minYears, maxYears, maxKnown, ongoingAny, true
+	return unionMonths(mins), unionMonths(maxs), maxKnown, ongoingAny, true
+}
+
+// CompletedYears is CompletedMonths in whole completed years.
+func CompletedYears(periods []string, asOf time.Time) (minYears int, maxYears int, maxKnown, ongoingAny bool, ok bool) {
+	lo, hi, maxKnown, ongoingAny, ok := CompletedMonths(periods, asOf)
+	return lo / 12, hi / 12, maxKnown, ongoingAny, ok
+}
+
+// FormatTenure renders a month range for prose without rounding up: exact
+// when the bounds agree, "at least" or "between" when the dates are imprecise.
+func FormatTenure(minMonths, maxMonths int, maxKnown bool) string {
+	switch {
+	case maxKnown && minMonths == maxMonths:
+		return monthsText(minMonths)
+	case maxKnown:
+		return "between " + monthsText(minMonths) + " and " + monthsText(maxMonths)
+	default:
+		return "at least " + monthsText(minMonths)
+	}
+}
+
+func monthsText(m int) string {
+	plural := func(n int, unit string) string {
+		if n == 1 {
+			return "1 " + unit
+		}
+		return strconv.Itoa(n) + " " + unit + "s"
+	}
+	y, r := m/12, m%12
+	switch {
+	case y == 0:
+		return plural(r, "month")
+	case r == 0:
+		return plural(y, "year")
+	}
+	return plural(y, "year") + " " + plural(r, "month")
 }
