@@ -124,7 +124,7 @@ func uploadAdaptiveFile(ctx context.Context, page *rod.Page, field formField, pa
 	if err != nil {
 		return fmt.Errorf("locate current upload: %w", err)
 	}
-	if err := el.SetFiles([]string{path}); err != nil {
+	if err := setDocumentFile(el, path); err != nil {
 		return err
 	}
 	loaded, err := el.Eval(`(name) => this.files && this.files.length === 1 && this.files[0].name === name && this.files[0].size > 0`, filepath.Base(path))

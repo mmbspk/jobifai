@@ -37,9 +37,9 @@ func TestTargetRoleUploadPayloadOnBothPlatforms(t *testing.T) {
 			blobs, err := documents.NewLocalBlobStore(t.TempDir())
 			require.NoError(t, err)
 			svc := &documents.Service{Store: documents.NewStore(db), Blobs: blobs}
-			resume, err := svc.StoreOriginalUpload(t.Context(), "user", "role-resume.pdf", "application/pdf", strings.NewReader("%PDF-role-resume"))
+			resume, err := svc.StoreOriginalUpload(t.Context(), "user", "role-resume.pdf", "application/pdf", strings.NewReader(string(fixturePDF("role-resume"))))
 			require.NoError(t, err)
-			cover, err := svc.StoreOriginalUploadForKind(t.Context(), "user", "role-cover.pdf", "application/pdf", documents.KindCoverLetter, strings.NewReader("%PDF-role-cover"))
+			cover, err := svc.StoreOriginalUploadForKind(t.Context(), "user", "role-cover.pdf", "application/pdf", documents.KindCoverLetter, strings.NewReader(string(fixturePDF("role-cover"))))
 			require.NoError(t, err)
 			cfg := config.NewStore(db)
 			require.NoError(t, cfg.Set("user", "work_preferences", domain.WorkPreferences{Positions: []string{"Coordinator"}}))
@@ -71,8 +71,8 @@ func TestTargetRoleUploadPayloadOnBothPlatforms(t *testing.T) {
 			require.False(t, prepared.Hold)
 			require.Equal(t, resume, prepared.ResumeVersionID)
 			require.Equal(t, cover, prepared.CoverVersionID)
-			require.Equal(t, "%PDF-role-resume", uploaded[documents.KindResume])
-			require.Equal(t, "%PDF-role-cover", uploaded[documents.KindCoverLetter])
+			require.Equal(t, string(fixturePDF("role-resume")), uploaded[documents.KindResume])
+			require.Equal(t, string(fixturePDF("role-cover")), uploaded[documents.KindCoverLetter])
 		})
 	}
 }
