@@ -54,8 +54,25 @@ type Report struct {
 	NotMeasured    map[string]string `json:"not_measured"`
 }
 
-// Run scores the cases of one split: "dev", "holdout" or "all".
+// Run only scores development families. Fail closed on old split selectors.
 func Run(cases []Case, split string) Report {
+	if split != "dev" {
+		return Report{Split: split}
+	}
+	return evaluate(DevelopmentCases(cases), split)
+}
+
+func DevelopmentCases(cases []Case) []Case {
+	var dev []Case
+	for _, c := range cases {
+		if !IsHoldout(c.Family) {
+			dev = append(dev, c)
+		}
+	}
+	return dev
+}
+
+func evaluate(cases []Case, split string) Report {
 	rep := Report{
 		Split: split,
 		EvidenceTiers: map[string]string{
@@ -72,9 +89,6 @@ func Run(cases []Case, split string) Report {
 		},
 	}
 	for _, c := range cases {
-		if split == "holdout" && !IsHoldout(c.Family) || split == "dev" && IsHoldout(c.Family) {
-			continue
-		}
 		rep.Cases = append(rep.Cases, score(c))
 	}
 	rep.Cohorts = aggregate(rep.Cases)
@@ -181,6 +195,9 @@ type Budgets struct {
 
 // Check returns every budget violation, by cohort where one applies.
 func (r Report) Check(b Budgets) []string {
+	if len(r.Cohorts) == 0 {
+		return []string{"no benchmark cohorts evaluated"}
+	}
 	var v []string
 	for _, c := range r.Cohorts {
 		if c.FactPreservation < b.MinFactPreservation {

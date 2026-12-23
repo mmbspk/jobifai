@@ -2626,7 +2626,7 @@ func (b *Bot) seekUploadResume(page *rod.Page, filePath string) error {
 	if err != nil {
 		return err
 	}
-	if err := input.SetFiles([]string{filePath}); err != nil {
+	if err := setDocumentFile(input, filePath); err != nil {
 		return fmt.Errorf("%w: resume upload dispatch: %v", errAdaptiveDocumentReview, err)
 	}
 	if err := b.seekWaitDocumentSelected(page, "resume", filePath); err != nil {
@@ -2683,7 +2683,7 @@ func (b *Bot) seekUploadCoverLetter(page *rod.Page, filePath string) error {
 	if err != nil {
 		return err
 	}
-	if err := input.SetFiles([]string{filePath}); err != nil {
+	if err := setDocumentFile(input, filePath); err != nil {
 		return fmt.Errorf("%w: cover letter upload dispatch: %v", errAdaptiveDocumentReview, err)
 	}
 	return b.seekWaitDocumentSelected(page, "cover_letter", filePath)
