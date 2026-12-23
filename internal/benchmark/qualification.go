@@ -32,10 +32,7 @@ type ControlCohort struct {
 func QualifyDevelopment() DevelopmentQualification {
 	groups := map[string]*ControlCohort{}
 	latency := map[string][]int64{}
-	for _, c := range Cases() {
-		if IsHoldout(c.Family) {
-			continue
-		}
+	for _, c := range DevelopmentCases(Cases()) {
 		key := c.Cohort
 		if groups[key] == nil {
 			groups[key] = &ControlCohort{Profession: key}

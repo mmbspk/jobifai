@@ -7,6 +7,15 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestDevelopmentFilterExcludesRelatedVariants(t *testing.T) {
+	cases := []Case{
+		{Name: "dev", Family: "finance"},
+		{Name: "excluded", Family: "research"},
+		{Name: "related", Family: "research"},
+	}
+	require.Equal(t, cases[:1], DevelopmentCases(cases))
+}
+
 func TestDevelopmentQualification(t *testing.T) {
 	report := QualifyDevelopment()
 	require.Len(t, report.Cohorts, len(devBaseline().Cohorts))
