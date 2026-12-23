@@ -41,7 +41,7 @@ Vendor parsing and live generation still require separate evidence.
 
 ## Development baseline
 
-`baseline_test.go` records the development split before #268 generation changes: all five dev cohorts score 1.0 on fact preservation, unsupported-claim recall and requirement recall, with a 0 false-block rate and no provider calls. `TestDevBaselineHasNoRegressions` fails on any drop. The holdout split is not recorded and is reserved for one independent evaluation.
+`baseline_test.go` records the development split before #268 generation changes: all five dev cohorts score 1.0 on fact preservation, unsupported-claim recall and requirement recall, with a 0 false-block rate and no provider calls. `TestDevBaselineHasNoRegressions` fails on any drop. Only the fresh reserve v2 is eligible for independent evaluation. The earlier split has already been exercised by CI.
 
 ## Profession-aware generation (#268)
 
