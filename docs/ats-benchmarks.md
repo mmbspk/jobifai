@@ -13,11 +13,27 @@ Cohorts: healthcare, finance, trades, education, administration, research, creat
 
 ## Splits
 
-A whole family (cohort) is assigned to dev or holdout by hash, so related cases never straddle the split. Tune against dev only; the holdout is for final checks.
+Earlier CI exercised the original holdout. Its fixtures and partition are
+unchanged. CI now checks metadata across all eight families and scores only
+the original five development families. Non-development selectors fail closed.
+
+The independent reserve v2 contains 24 new synthetic cases from eight
+disjoint families. It is visible in the repository for reproducibility.
+Do not tune against it. A checksum pins the fixtures. Ordinary builds omit
+the evaluator. CI refuses evaluation even with the manual build tag.
+After freezing a release revision, the release owner can run this once locally.
+
+```sh
+JOBIFAI_EVALUATE_RESERVE=v2 go test -tags ats_independent ./internal/benchmark -run '^TestIndependentReserve$' -count=1 -v
+```
+
+Record the revision and per-cohort results and retire the entire reserve after
+that run regardless of outcome. This gate measures offline extraction and scoring.
+Vendor parsing and live generation still require separate evidence.
 
 ## Budgets and regressions
 
-`releaseBudgets` in `benchmark_test.go` is enforced on both splits. A failing fixture proves a violation names its cohort, and `Report.Regressions` lists per-cohort drops against a baseline, worst first. Reports include sample sizes.
+`releaseBudgets` in `benchmark_test.go` is enforced on development cases. A failing fixture proves a violation names its cohort, and `Report.Regressions` lists per-cohort drops against a baseline, worst first. Reports include sample sizes.
 
 ## Evidence tiers
 
