@@ -28,6 +28,27 @@ func codes(fs []Finding, severity string) []string {
 	return out
 }
 
+func TestExplicitEmployerMetrics(t *testing.T) {
+	src := claimSource()
+	gen := claimSource()
+	gen.Summary = "At Clinic, reduced errors by 30%."
+	assert.Error(t, BlockingError(ClaimFindings(src, gen, "")))
+	assert.Error(t, BlockingError(LetterFindings(src, gen.Summary, "")))
+	assert.NoError(t, BlockingError(LetterFindings(src, "At City Hospital, reduced errors by 30%. At Clinic, led 8 staff.", "")))
+}
+
+func TestClaimMetricsStayWithSourceRecord(t *testing.T) {
+	src := claimSource()
+	src.ExperienceDetails[1].Company = src.ExperienceDetails[0].Company
+	src.Projects = []domain.Project{{Name: "A", Description: "Saved 40%"}, {Name: "B"}}
+	assert.NoError(t, BlockingError(ClaimFindings(src, src, "")))
+	gen := src.Clone()
+	gen.ExperienceDetails[1].KeyResponsibilities = []string{"Reduced errors by 30%"}
+	gen.Projects[1].Description = "Saved 40%"
+	got := codes(ClaimFindings(src, &gen, ""), SeverityBlocking)
+	assert.ElementsMatch(t, []string{"invented_metric", "invented_metric"}, got)
+}
+
 func TestClaimFindings_Blocking(t *testing.T) {
 	gen := claimSource()
 	gen.ExperienceDetails[0].KeyResponsibilities = []string{"Led the ward and cut errors by 45%", "Cared for ward patients"}

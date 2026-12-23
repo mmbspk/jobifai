@@ -1239,7 +1239,7 @@ document.getElementById('next-2').addEventListener('click', function() {
 				blobs, err := documents.NewLocalBlobStore(t.TempDir())
 				require.NoError(t, err)
 				b.cfg.Documents = &documents.Service{Store: documents.NewStore(db), Blobs: blobs}
-				fakePDF := []byte("%PDF-1.4\n%materialization\n")
+				fakePDF := fixturePDF("materialization")
 				versionID, err := b.cfg.Documents.StoreOriginalUpload(
 					ctx, b.cfg.UserID, "my_tailored_resume.pdf", "application/pdf", bytes.NewReader(fakePDF),
 				)
@@ -1262,7 +1262,7 @@ document.getElementById('next-2').addEventListener('click', function() {
 				store := documents.NewStore(db)
 				b.cfg.Documents = &documents.Service{Store: store, Blobs: blobs}
 				b.cfg.Settings.DocumentPolicies.ResumeMode = domain.ResumeDocumentModeDefault
-				fakePDF := []byte("%PDF-1.4\n%default\n")
+				fakePDF := fixturePDF("default")
 				versionID, err := b.cfg.Documents.StoreOriginalUpload(
 					ctx, b.cfg.UserID, "default_resume.pdf", "application/pdf", bytes.NewReader(fakePDF),
 				)
@@ -1326,7 +1326,7 @@ document.getElementById('next-2').addEventListener('click', function() {
 				require.NoError(t, err)
 				b.cfg.Documents = &documents.Service{Store: documents.NewStore(db), Blobs: blobs}
 				b.cfg.Settings.DocumentPolicies.CoverMode = domain.CoverDocumentModeWhenRequired
-				fakePDF := []byte("%PDF-1.4\n%cover-test\n")
+				fakePDF := fixturePDF("cover-test")
 				versionID, err := b.cfg.Documents.StoreOriginalUpload(
 					ctx, b.cfg.UserID, "my_tailored_resume.pdf", "application/pdf", bytes.NewReader(fakePDF),
 				)

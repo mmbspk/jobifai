@@ -8,8 +8,7 @@ import (
 )
 
 // devBaseline records the development-split results measured before #268
-// generation work. The holdout split is deliberately never recorded here so it
-// stays available for one independent evaluation.
+// generation work. Keep this baseline limited to the original five dev cohorts.
 func devBaseline() Report {
 	cohorts := []string{"administration", "education", "finance", "healthcare", "trades"}
 	rep := Report{Split: "dev"}
