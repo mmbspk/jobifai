@@ -45,7 +45,12 @@ func (r PDFReport) Rejected() bool {
 // readable text, and that the expected lines appear in order. maxBytes <= 0
 // disables the size check. Extraction failure is a warning, not a rejection,
 // because the destination may still accept the file.
-func VerifyPDF(data []byte, expected []string, maxBytes int) PDFReport {
+func VerifyPDF(data []byte, expected []string, maxBytes int) (result PDFReport) {
+	defer func() {
+		if recover() != nil {
+			result = PDFReport{Bytes: len(data), Issues: []PDFIssue{{PDFReject, "unreadable", "invalid PDF structure"}}}
+		}
+	}()
 	rep := PDFReport{Bytes: len(data)}
 	add := func(sev, code, msg string) { rep.Issues = append(rep.Issues, PDFIssue{sev, code, msg}) }
 	if len(data) == 0 {
@@ -58,6 +63,7 @@ func VerifyPDF(data []byte, expected []string, maxBytes int) PDFReport {
 	}
 	if maxBytes > 0 && len(data) > maxBytes {
 		add(PDFReject, "too_large", fmt.Sprintf("the file is %d bytes; the limit is %d", len(data), maxBytes))
+		return rep
 	}
 	pr, err := pdf.NewReader(bytes.NewReader(data), int64(len(data)))
 	if err != nil {
@@ -65,6 +71,10 @@ func VerifyPDF(data []byte, expected []string, maxBytes int) PDFReport {
 		return rep
 	}
 	rep.Pages = pr.NumPage()
+	if rep.Pages <= 0 || rep.Pages > 500 {
+		add(PDFReject, "page_count", "PDF outside supported page range")
+		return rep
+	}
 	var text strings.Builder
 	for i := 1; i <= rep.Pages; i++ {
 		page := pr.Page(i)
