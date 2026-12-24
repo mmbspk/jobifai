@@ -14,7 +14,7 @@ import (
 
 // BuildJobScoringPrompt renders the production job-scoring user prompt.
 func BuildJobScoringPrompt(profile *domain.ResumeProfile, jobDesc string) (string, error) {
-	trimmed := ForScoring(profile)
+	trimmed := ForScoringJob(profile, jobDesc)
 	profileJSON, err := json.Marshal(trimmed)
 	if err != nil {
 		return "", fmt.Errorf("scoring prompt: marshal: %w", err)
@@ -27,7 +27,7 @@ func BuildJobScoringPrompt(profile *domain.ResumeProfile, jobDesc string) (strin
 	}); err != nil {
 		return "", err
 	}
-	return prompt.String(), nil
+	return prompt.String() + scoringContext(trimmed, jobDesc), nil
 }
 
 // BuildHalalPrompt renders the production employment-ethics user prompt.

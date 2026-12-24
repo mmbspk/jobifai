@@ -1,0 +1,262 @@
+package resume
+
+import (
+	"os"
+	"sort"
+	"strings"
+	"unicode"
+
+	"github.com/user/jobifai/internal/domain"
+)
+
+// Limits keep scoring input bounded however long the profile is. Selection is
+// deterministic keyword overlap: it adds no provider call and no retrieval
+// beyond a single pass over the profile.
+const (
+	scoringRecentRoles      = 3
+	scoringBulletsPerRole   = 3
+	scoringMaxRoles         = 12
+	scoringBulletCharBudget = 4000
+	scoringMaxCredentials   = 10
+	scoringMaxLanguages     = 8
+	scoringMaxProjects      = 5
+	scoringMaxPublications  = 3
+)
+
+// legacyScoringEnv set to "legacy" restores the fixed recent-role cutoff.
+const legacyScoringEnv = "JOBIFAI_SCORING_EVIDENCE"
+
+var stopwords = map[string]bool{
+	"with": true, "that": true, "this": true, "from": true, "have": true, "will": true, "your": true,
+	"their": true, "about": true, "which": true, "work": true, "role": true, "team": true, "must": true,
+	"able": true, "strong": true, "experience": true, "skills": true, "ability": true, "years": true,
+}
+
+func terms(text string) map[string]bool {
+	out := map[string]bool{}
+	for _, w := range strings.FieldsFunc(text, func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) }) {
+		lw := strings.ToLower(w)
+		if (len(lw) >= 4 || isShortAcronym(w)) && !stopwords[lw] {
+			out[lw] = true
+		}
+	}
+	return out
+}
+
+// isShortAcronym keeps 2-3 character professional terms such as AWS, CPA, SQL
+// or RN. Only upper-case spellings count, so ordinary short words are ignored.
+func isShortAcronym(w string) bool {
+	if len(w) < 2 || len(w) > 3 {
+		return false
+	}
+	for _, r := range w {
+		if !unicode.IsUpper(r) && !unicode.IsDigit(r) {
+			return false
+		}
+	}
+	return true
+}
+
+func overlap(job map[string]bool, text string) int {
+	n := 0
+	for t := range terms(text) {
+		if job[t] {
+			n++
+		}
+	}
+	return n
+}
+
+// ForScoringJob selects bounded evidence from the whole profile for one job.
+// Recent roles keep their usual bullets; older roles and other records are
+// included when they relate to the job, so a relevant older role, credential,
+// language or project is not lost to a fixed recent-role cutoff. Roles with no
+// relation to the job stay as one-line headers so tenure remains visible.
+func ForScoringJob(p *domain.ResumeProfile, jobDesc string) domain.ResumeProfile {
+	if p == nil {
+		return domain.ResumeProfile{}
+	}
+	if os.Getenv(legacyScoringEnv) == "legacy" {
+		return forScoringLegacy(p)
+	}
+	job := terms(jobDesc)
+	for _, m := range matchRequirements(domain.ResumeProfile{}, jobDesc) {
+		if name := m.Requirement.Qualifiers["skill"]; name != "" {
+			job["skill:"+name] = true
+		}
+	}
+
+	edu := make([]domain.EducationDetail, len(p.EducationDetails))
+	for i, e := range p.EducationDetails {
+		edu[i] = domain.EducationDetail{EducationLevel: e.EducationLevel, FieldOfStudy: e.FieldOfStudy, YearOfCompletion: e.YearOfCompletion}
+	}
+	out := domain.ResumeProfile{
+		Summary:            p.Summary,
+		Skills:             p.Skills,
+		ExperienceDetails:  selectRoles(p.ExperienceDetails, job),
+		EducationDetails:   edu,
+		PromptInstructions: p.PromptInstructions,
+	}
+	credentials := p.Certifications
+	if len(credentials) > scoringMaxCredentials {
+		credentials = append([]domain.Certification(nil), credentials...)
+		sort.SliceStable(credentials, func(i, j int) bool { return overlap(job, credentials[i].Name) > overlap(job, credentials[j].Name) })
+	}
+	for i, c := range credentials {
+		if i >= scoringMaxCredentials {
+			break
+		}
+		out.Certifications = append(out.Certifications, domain.Certification{Name: c.Name, Issuer: c.Issuer, Date: c.Date})
+	}
+	for i, l := range p.Languages {
+		if i >= scoringMaxLanguages {
+			break
+		}
+		out.Languages = append(out.Languages, domain.Language{Language: l.Language, Proficiency: l.Proficiency})
+	}
+	out.Projects = selectProjects(p.Projects, job)
+	for _, pub := range p.Publications {
+		if len(out.Publications) >= scoringMaxPublications {
+			break
+		}
+		if overlap(job, pub.Title+" "+pub.Journal) > 0 {
+			out.Publications = append(out.Publications, domain.Publication{Title: pub.Title, Journal: pub.Journal, Year: pub.Year})
+		}
+	}
+	clearRecordIDs(&out)
+	return out
+}
+
+func roleScore(r domain.ExperienceDetail, job map[string]bool) int {
+	score := overlap(job, r.Position+" "+r.Industry+" "+strings.Join(r.KeyResponsibilities, " ")+" "+strings.Join(r.SkillsAcquired, " "))
+	for _, s := range r.SkillsAcquired {
+		if job["skill:"+strings.ToLower(strings.TrimSpace(s))] {
+			score++
+		}
+	}
+	return score
+}
+
+func selectRoles(roles []domain.ExperienceDetail, job map[string]bool) []domain.ExperienceDetail {
+	if len(roles) > scoringMaxRoles {
+		// Preserve recent entries, then select older evidence before truncating.
+		indexes := make([]int, len(roles)-scoringRecentRoles)
+		scores := make([]int, len(roles))
+		for i := range indexes {
+			j := i + scoringRecentRoles
+			indexes[i] = j
+			r := roles[j]
+			scores[j] = roleScore(r, job)
+		}
+		sort.SliceStable(indexes, func(i, j int) bool { return scores[indexes[i]] > scores[indexes[j]] })
+		indexes = indexes[:scoringMaxRoles-scoringRecentRoles]
+		sort.Ints(indexes)
+		selected := append([]domain.ExperienceDetail(nil), roles[:scoringRecentRoles]...)
+		for _, i := range indexes {
+			selected = append(selected, roles[i])
+		}
+		roles = selected
+	}
+	type pick struct{ idx, score int }
+	order := make([]pick, len(roles))
+	for i, r := range roles {
+		order[i] = pick{i, roleScore(r, job)}
+	}
+	// Recent roles claim the bullet budget first, then others by relevance.
+	sort.SliceStable(order, func(a, b int) bool {
+		ra, rb := order[a].idx < scoringRecentRoles, order[b].idx < scoringRecentRoles
+		if ra != rb {
+			return ra
+		}
+		return order[a].score > order[b].score
+	})
+	out := make([]domain.ExperienceDetail, len(roles))
+	for i, r := range roles {
+		out[i] = domain.ExperienceDetail{Position: r.Position, Company: r.Company, EmploymentPeriod: r.EmploymentPeriod, Industry: r.Industry}
+		if i < scoringRecentRoles {
+			out[i] = r
+			out[i].KeyResponsibilities = nil
+		}
+	}
+	budget := scoringBulletCharBudget
+	for _, pk := range order {
+		older := pk.idx >= scoringRecentRoles
+		if older && pk.score == 0 {
+			continue
+		}
+		for _, b := range topBullets(roles[pk.idx].KeyResponsibilities, job, scoringBulletsPerRole) {
+			if budget < len(b) {
+				break
+			}
+			budget -= len(b)
+			out[pk.idx].KeyResponsibilities = append(out[pk.idx].KeyResponsibilities, b)
+		}
+		if older {
+			out[pk.idx].SkillsAcquired = relevantSkills(roles[pk.idx].SkillsAcquired, job)
+		}
+	}
+	return out
+}
+
+// topBullets returns up to n bullets, preferring job-related ones but keeping
+// profile order within the chosen set.
+func topBullets(bullets []string, job map[string]bool, n int) []string {
+	if len(bullets) <= n {
+		return bullets
+	}
+	idx := make([]int, len(bullets))
+	for i := range idx {
+		idx[i] = i
+	}
+	sort.SliceStable(idx, func(a, b int) bool { return overlap(job, bullets[idx[a]]) > overlap(job, bullets[idx[b]]) })
+	chosen := idx[:n]
+	sort.Ints(chosen)
+	out := make([]string, 0, n)
+	for _, i := range chosen {
+		out = append(out, bullets[i])
+	}
+	return out
+}
+
+func relevantSkills(skills []string, job map[string]bool) []string {
+	var out []string
+	for _, s := range skills {
+		if job["skill:"+strings.ToLower(strings.TrimSpace(s))] || overlap(job, s) > 0 {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+func selectProjects(projects []domain.Project, job map[string]bool) []domain.Project {
+	var out []domain.Project
+	for i, p := range projects {
+		if len(out) >= scoringMaxProjects {
+			break
+		}
+		// Without a job description, keep the first few for context.
+		if len(job) == 0 && i >= 3 {
+			break
+		}
+		if len(job) == 0 || overlap(job, p.Name+" "+p.Description+" "+strings.Join(p.Technologies, " ")) > 0 {
+			out = append(out, domain.Project{Name: p.Name, Technologies: p.Technologies})
+		}
+	}
+	return out
+}
+
+func forScoringLegacy(p *domain.ResumeProfile) domain.ResumeProfile {
+	edu := make([]domain.EducationDetail, len(p.EducationDetails))
+	for i, e := range p.EducationDetails {
+		edu[i] = domain.EducationDetail{EducationLevel: e.EducationLevel, FieldOfStudy: e.FieldOfStudy}
+	}
+	out := domain.ResumeProfile{
+		Summary:            p.Summary,
+		Skills:             p.Skills,
+		ExperienceDetails:  capExperience(p.ExperienceDetails, 3, 3),
+		EducationDetails:   edu,
+		PromptInstructions: p.PromptInstructions,
+	}
+	clearRecordIDs(&out)
+	return out
+}

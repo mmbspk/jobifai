@@ -32,9 +32,12 @@ func makeTestProfile() *domain.ResumeProfile {
 func TestForScoring_CapsExperience(t *testing.T) {
 	p := makeTestProfile()
 	out := resume.ForScoring(p)
-	assert.LessOrEqual(t, len(out.ExperienceDetails), 3, "caps to 3 roles")
-	for _, e := range out.ExperienceDetails {
+	assert.Len(t, out.ExperienceDetails, 5, "all roles stay visible")
+	for i, e := range out.ExperienceDetails {
 		assert.LessOrEqual(t, len(e.KeyResponsibilities), 3, "caps bullets to 3")
+		if i >= 3 {
+			assert.Empty(t, e.KeyResponsibilities, "unrelated older roles are headers only")
+		}
 	}
 }
 
@@ -44,7 +47,7 @@ func TestForScoring_RemovesContactInfo(t *testing.T) {
 	assert.Empty(t, out.PersonalInformation.Email, "ForScoring omits personal information")
 	assert.Empty(t, out.PersonalInformation.Name)
 	assert.Empty(t, out.Interests)
-	assert.Empty(t, out.Certifications)
+	assert.Len(t, out.Certifications, 1, "credentials are evidence")
 }
 
 func TestForScoring_KeepsSummaryAndSkills(t *testing.T) {
