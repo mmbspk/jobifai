@@ -11,8 +11,8 @@ resume_prompt: |
   - Include full contact information: name, email, phone, LinkedIn, GitHub (if relevant)
   - Professional summary or objective statement tailored to the role
   - Education: include institution, degree, field, dates; include GPA or grades only if strong and directly relevant
-  - Work experience: use strong action verbs, quantify achievements where possible
-  - Skills section: list technical and soft skills relevant to the role
+  - Work experience: use strong action verbs; prefer supported outcomes and keep qualitative impact in the candidate's own words when no figure was supplied
+  - Skills section: list the skills and tools the candidate actually has that are relevant to the role
   - Keep formatting clean and ATS-friendly, avoid tables, columns, graphics
   - Do NOT add any inline style attributes to the HTML output
 

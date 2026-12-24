@@ -13,6 +13,7 @@ var SupportedRendererVersions = []string{RendererVersion}
 type RenderSnapshot struct {
 	RendererVersion string               `json:"renderer_version"`
 	SectionLabels   resume.SectionLabels `json:"section_labels"`
+	SectionOrder    []string             `json:"section_order,omitempty"`
 }
 
 func BuildRenderSnapshot(market, marketDir string) (RenderSnapshot, error) {
@@ -43,6 +44,9 @@ func ParseRenderSnapshot(raw string) (RenderSnapshot, error) {
 	if err := json.Unmarshal([]byte(raw), &s); err != nil {
 		return RenderSnapshot{}, err
 	}
+	if _, err := resume.OrderedResumeSections(s.SectionOrder); err != nil {
+		return RenderSnapshot{}, err
+	}
 	return s, nil
 }
 
@@ -59,5 +63,5 @@ func AssertSupportedRenderer(version string) error {
 }
 
 func RenderOptsFromSnapshot(s RenderSnapshot) *resume.RenderOptions {
-	return &resume.RenderOptions{SectionLabels: s.SectionLabels}
+	return &resume.RenderOptions{SectionLabels: s.SectionLabels, SectionOrder: append([]string(nil), s.SectionOrder...)}
 }

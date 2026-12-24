@@ -36,6 +36,66 @@ func TestDOCXRoundTripPreservesTextOrderAndLinks(t *testing.T) {
 	assert.Contains(t, strings.Join(lines, "\n"), "Nurse & educator <10 years>")
 }
 
+func TestDOCXUsesSavedSectionOrderWithoutDroppingAcademicRecords(t *testing.T) {
+	p := sampleProfile()
+	p.PersonalInformation.PhonePrefix = "+61"
+	p.PersonalInformation.Phone = "123456789"
+	p.ExperienceDetails[0].Location = "Original work location"
+	p.EducationDetails[0].StartDate = "2014-09"
+	p.EducationDetails[0].Thesis = "Supplied thesis"
+	p.Skills = []string{"Clinical planning"}
+	p.Certifications = []domain.Certification{{Name: "Original credential", Issuer: "Supplied board", Date: "2019", Link: "https://example.org/licence"}}
+	p.Projects = []domain.Project{{Name: "Community project", Description: "Supported local families", Technologies: []string{"Scheduling tool"}, Link: "https://example.org/project"}}
+	p.Publications = []domain.Publication{{Authors: "Original authors", Title: "Research paper", Journal: "Supplied journal", Year: "2020", DOI: "10.1234/record", Status: "Published"}}
+	p.Presentations = []domain.Presentation{{Year: "2021", Title: "Conference talk", Conference: "Annual meeting", Role: "Speaker"}}
+	p.Grants = []domain.Grant{{Year: "2022", Funder: "Supplied funder", Project: "Funded study", Amount: "About 10000"}}
+	p.Languages = []domain.Language{{Language: "Spanish", Proficiency: "Native"}}
+
+	for _, priority := range [][]string{
+		{"education", "publications", "grants", "presentations", "experience"},
+		{"summary", "certifications", "experience", "skills", "education"},
+	} {
+		lines, err := resumeDOCXLinesInOrder(p, priority)
+		require.NoError(t, err)
+		data, err := BuildDOCX(lines, ResumeLinks(p))
+		require.NoError(t, err)
+		got, links, err := ReadDOCX(data)
+		require.NoError(t, err)
+		require.Equal(t, append(lines, "LinkedIn"), got)
+		require.Equal(t, ResumeLinks(p), links)
+		text := strings.Join(got, "\n")
+		for _, fact := range []string{
+			"+61123456789", "Original work location", "2014-09", "Supplied thesis",
+			"Original authors", "Research paper", "Supplied journal", "10.1234/record", "Published",
+			"Conference talk", "Annual meeting", "Speaker", "Supplied funder", "Funded study", "About 10000",
+			"Community project", "Supported local families", "Scheduling tool", "https://example.org/project",
+			"Original credential", "Supplied board", "https://example.org/licence", "Spanish", "Native", "日本語の説明",
+		} {
+			require.Contains(t, text, fact)
+		}
+		markers := map[string]string{
+			"summary": "Nurse & educator", "education": "University", "publications": "Research paper",
+			"grants": "Supplied funder", "presentations": "Conference talk", "experience": "Hospital",
+			"certifications": "Original credential", "skills": "Clinical planning",
+		}
+		last := -1
+		for _, section := range priority {
+			at := strings.Index(text, markers[section])
+			require.Greater(t, at, last, section)
+			last = at
+		}
+		require.Less(t, strings.Index(text, "2019 - 2021"), strings.Index(text, "2021 - Present"), "never reorder roles within a section")
+	}
+
+	legacy, err := resumeDOCXLinesInOrder(p, nil)
+	require.NoError(t, err)
+	require.Equal(t, ResumeLines(p), legacy, "old snapshots keep their historical DOCX layout")
+	for _, invalid := range [][]string{{"unknown"}, {"skills", "skills"}} {
+		_, err := resumeDOCXLinesInOrder(p, invalid)
+		require.Error(t, err, "invalid saved order must not silently fall back")
+	}
+}
+
 func TestReadDOCXRejectsMalformedAndOversizedInput(t *testing.T) {
 	_, _, err := ReadDOCX([]byte("not a zip"))
 	assert.Error(t, err)

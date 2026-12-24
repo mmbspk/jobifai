@@ -442,6 +442,10 @@ type ApplicationAnswer struct {
 }
 
 type ResumeProfile struct {
+	// GeneratedSectionPriority is an in-process rendering hint, never model input,
+	// imported profile data or a persisted fact. Only the render snapshot stores it.
+	GeneratedSectionPriority []string `json:"-" yaml:"-"`
+
 	ConfirmedAnswers    []ConfirmedApplicationAnswer `json:"-" yaml:"-"`
 	PersonalInformation PersonalInformation          `json:"personal_information,omitempty" yaml:"personal_information,omitempty"`
 	EducationDetails    []EducationDetail            `json:"education_details,omitempty" yaml:"education_details,omitempty"`
@@ -502,6 +506,7 @@ func (p ResumeProfile) WithoutRecordIDs() ResumeProfile {
 
 // Clone returns a copy of the profile's mutable collections.
 func (p ResumeProfile) Clone() ResumeProfile {
+	p.GeneratedSectionPriority = slices.Clone(p.GeneratedSectionPriority)
 	p.EducationDetails = slices.Clone(p.EducationDetails)
 	p.ExperienceDetails = slices.Clone(p.ExperienceDetails)
 	p.Projects = slices.Clone(p.Projects)

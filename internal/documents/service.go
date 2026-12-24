@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/user/jobifai/internal/domain"
@@ -147,6 +148,16 @@ func (s *Service) saveResumeVersionLocked(ctx context.Context, userID, documentI
 		return "", err
 	}
 	content, err := json.Marshal(ResumeContent{Profile: *profile})
+	if err != nil {
+		return "", err
+	}
+	planningStarted := time.Now()
+	priority := profile.GeneratedSectionPriority
+	if len(priority) == 0 {
+		priority = resume.GuidanceFor(profile, rc.JobContext.JobTitle).SectionPriority()
+	}
+	renderSnap.SectionOrder, err = resume.OrderedResumeSections(priority)
+	s.meterServerWork(ctx, userID, "document_section_planning", planningStarted, err == nil)
 	if err != nil {
 		return "", err
 	}

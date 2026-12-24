@@ -46,10 +46,12 @@ func (r *PDFRenderer) RenderResume(ctx context.Context, profile *domain.ResumePr
 		return nil, err
 	}
 	labels := DefaultSectionLabels()
+	var order []string
 	if opts != nil {
 		labels = opts.SectionLabels
+		order = opts.SectionOrder
 	}
-	html, err := renderResumeHTML(profile, css, labels)
+	html, err := renderResumeHTMLWithOrder(profile, css, labels, order)
 	if err != nil {
 		return nil, err
 	}
@@ -142,13 +144,30 @@ a.profile-link { color: inherit; text-decoration: underline; overflow-wrap: anyw
   </div>
 </header>
 <main>
+  {{range .Sections}}
+    {{if eq . "summary"}}{{template "summary" $}}{{end}}
+    {{if eq . "skills"}}{{template "skills" $}}{{end}}
+    {{if eq . "experience"}}{{template "experience" $}}{{end}}
+    {{if eq . "projects"}}{{template "projects" $}}{{end}}
+    {{if eq . "certifications"}}{{template "certifications" $}}{{end}}
+    {{if eq . "publications"}}{{template "publications" $}}{{end}}
+    {{if eq . "presentations"}}{{template "presentations" $}}{{end}}
+    {{if eq . "grants"}}{{template "grants" $}}{{end}}
+    {{if eq . "education"}}{{template "education" $}}{{end}}
+    {{if eq . "languages"}}{{template "languages" $}}{{end}}
+  {{end}}
+</main>
+</body></html>
+{{define "summary"}}
   {{if .P.Summary}}<section id="summary"><h2>{{.L.Summary}}</h2><p>{{.P.Summary}}</p></section>{{end}}
-
+{{end}}
+{{define "skills"}}
   {{if .P.Skills}}<section id="skills-technical"><h2>{{.L.Skills}}</h2>
   <div class="two-column">
     {{range .P.Skills}}<div class="skill-row">{{skillRow .}}</div>{{end}}
   </div></section>{{end}}
-
+{{end}}
+{{define "experience"}}
   {{if .P.ExperienceDetails}}<section id="work-experience"><h2>{{.L.Experience}}</h2>
   {{range .P.ExperienceDetails}}
   <div class="entry">
@@ -161,7 +180,8 @@ a.profile-link { color: inherit; text-decoration: underline; overflow-wrap: anyw
     {{if .KeyResponsibilities}}<ul class="compact-list">{{range .KeyResponsibilities}}<li>{{.}}</li>{{end}}</ul>{{end}}
   </div>
   {{end}}</section>{{end}}
-
+{{end}}
+{{define "projects"}}
   {{if .P.Projects}}<section id="side-projects"><h2>{{.L.Projects}}</h2>
   {{range .P.Projects}}
   <div class="entry">
@@ -170,27 +190,32 @@ a.profile-link { color: inherit; text-decoration: underline; overflow-wrap: anyw
     {{if .Description}}<p class="entry-desc">{{.Description}}</p>{{end}}
   </div>
   {{end}}</section>{{end}}
-
+{{end}}
+{{define "certifications"}}
   {{if .P.Certifications}}<section id="certifications"><h2>{{.L.Certifications}}</h2>
   <ul class="compact-list">
     {{range .P.Certifications}}<li><strong>{{if webLink .Link}}<a class="profile-link" href="{{webLink .Link}}">{{if .Name}}{{.Name}}{{else}}Credential{{end}}</a>{{else}}{{.Name}}{{end}}</strong>{{if .Issuer}}, {{.Issuer}}{{end}}{{if .Date}}, {{.Date}}{{end}}{{with webLink .Link}}<div class="profile-link-line">View credential: <a class="profile-link" href="{{.}}">{{.}}</a></div>{{end}}</li>{{end}}
   </ul></section>{{end}}
-
+{{end}}
+{{define "publications"}}
   {{if .P.Publications}}<section id="publications"><h2>{{.L.Publications}}</h2>
   <ul class="compact-list">
     {{range .P.Publications}}<li>{{if .Authors}}{{.Authors}}. {{end}}<strong>{{.Title}}</strong>{{if .Journal}}. <em>{{.Journal}}</em>{{end}}{{if .Year}}, {{.Year}}{{end}}{{if .DOI}}. {{if doiLink .DOI}}<a class="profile-link" href="{{doiLink .DOI}}">{{.DOI}}</a>{{else}}{{.DOI}}{{end}}{{end}}{{if .Status}} [{{.Status}}]{{end}}</li>{{end}}
   </ul></section>{{end}}
-
+{{end}}
+{{define "presentations"}}
   {{if .P.Presentations}}<section id="presentations"><h2>{{.L.Presentations}}</h2>
   <ul class="compact-list">
     {{range .P.Presentations}}<li>{{if .Year}}{{.Year}}, {{end}}<strong>{{.Title}}</strong>{{if .Conference}}, <em>{{.Conference}}</em>{{end}}{{if .Role}} ({{.Role}}){{end}}</li>{{end}}
   </ul></section>{{end}}
-
+{{end}}
+{{define "grants"}}
   {{if .P.Grants}}<section id="grants"><h2>{{.L.Grants}}</h2>
   <ul class="compact-list">
     {{range .P.Grants}}<li>{{if .Year}}{{.Year}}, {{end}}<strong>{{.Funder}}</strong>{{if .Project}}: {{.Project}}{{end}}{{if .Amount}} ({{.Amount}}){{end}}</li>{{end}}
   </ul></section>{{end}}
-
+{{end}}
+{{define "education"}}
   {{if .P.EducationDetails}}<section id="education"><h2>{{.L.Education}}</h2>
   {{range .P.EducationDetails}}
   <div class="entry">
@@ -204,21 +229,30 @@ a.profile-link { color: inherit; text-decoration: underline; overflow-wrap: anyw
     {{if .Thesis}}<p class="entry-desc"><em>Thesis: {{.Thesis}}</em></p>{{end}}
   </div>
   {{end}}</section>{{end}}
-
+{{end}}
+{{define "languages"}}
   {{if .P.Languages}}<section id="skills-languages"><h2>{{.L.Languages}}</h2>
   <p>{{range .P.Languages}}{{.Language}} ({{.Proficiency}})  {{end}}</p>
   </section>{{end}}
-</main>
-</body></html>`))
+{{end}}`))
 
 func renderResumeHTML(p *domain.ResumeProfile, css string, labels SectionLabels) (string, error) {
+	return renderResumeHTMLWithOrder(p, css, labels, nil)
+}
+
+func renderResumeHTMLWithOrder(p *domain.ResumeProfile, css string, labels SectionLabels, priority []string) (string, error) {
+	order, err := OrderedResumeSections(priority)
+	if err != nil {
+		return "", err
+	}
 	css += atsResumeCSS
 	var buf bytes.Buffer
 	data := struct {
-		P   *domain.ResumeProfile
-		L   SectionLabels
-		CSS template.CSS
-	}{P: p, L: labels, CSS: template.CSS(css)}
+		P        *domain.ResumeProfile
+		L        SectionLabels
+		CSS      template.CSS
+		Sections []string
+	}{P: p, L: labels, CSS: template.CSS(css), Sections: order}
 	if err := resumeTempl.Execute(&buf, data); err != nil {
 		return "", fmt.Errorf("render resume html: %w", err)
 	}

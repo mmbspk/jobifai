@@ -1,9 +1,11 @@
 package documents_test
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"os"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -12,6 +14,87 @@ import (
 	"github.com/user/jobifai/internal/domain"
 	"github.com/user/jobifai/internal/resume"
 )
+
+func TestRealChromePrioritisedSectionsUseStoredReadingOrder(t *testing.T) {
+	if os.Getenv("ROD_BROWSER_BIN") == "" {
+		t.Skip("set ROD_BROWSER_BIN to run Chrome PDF tests")
+	}
+	for _, regulated := range []bool{false, true} {
+		t.Run(fmt.Sprintf("regulated=%t", regulated), func(t *testing.T) {
+			ctx := context.Background()
+			svc, _, _, _, userID := newRealIntegrationService(t)
+			svc.Renderer = resume.NewPDFRenderer(svc.StylesDir)
+			svc.Biller = nil
+			profile := longProfile()
+			profile.ExperienceDetails = []domain.ExperienceDetail{{
+				Position: "Placement", Company: "Local clinic",
+				KeyResponsibilities: []string{"Supported patient appointments"},
+			}}
+			if regulated {
+				profile.Certifications = []domain.Certification{{Name: "Registered Nurse", Issuer: "Nursing Board", Date: "2025"}}
+			}
+			svc.LoadProfile = func(string) (*domain.ResumeProfile, error) { return profile, nil }
+			id, err := svc.CreateResumeFromProfile(ctx, userID, "Ordered", documents.RenderContext{Language: "en"})
+			require.NoError(t, err)
+			_, _, row, err := svc.Store.GetVersionRow(ctx, userID, id)
+			require.NoError(t, err)
+			snap, err := documents.ParseRenderSnapshot(row.RenderSnapshotJSON)
+			require.NoError(t, err)
+			require.NotEmpty(t, snap.SectionOrder)
+
+			data, _, _, err := svc.PDFBytes(ctx, userID, id)
+			require.NoError(t, err)
+			text, err := resume.TextFromReader(bytes.NewReader(data), "resume.pdf")
+			require.NoError(t, err)
+			first := "City University"
+			if regulated {
+				first = "Registered Nurse"
+			}
+			require.Contains(t, text, first)
+			require.Contains(t, text, "Local clinic")
+			require.Less(t, strings.Index(text, first), strings.Index(text, "Local clinic"), "priority must affect extracted PDF order")
+			docx, err := svc.DOCXBytes(ctx, userID, id)
+			require.NoError(t, err)
+			docxLines, _, err := documents.ReadDOCX(docx)
+			require.NoError(t, err)
+			docxText := strings.Join(docxLines, "\n")
+			require.Contains(t, docxText, first)
+			require.Contains(t, docxText, "Local clinic")
+			require.Less(t, strings.Index(docxText, first), strings.Index(docxText, "Local clinic"), "DOCX must follow the same saved priority as the PDF")
+			report, err := svc.VerifyVersionPDF(ctx, userID, id)
+			require.NoError(t, err)
+			require.Empty(t, report.Issues, "verification must use the stored order, not the legacy order")
+
+			profile.Certifications = nil
+			profile.EducationDetails = nil
+			report, err = svc.VerifyVersionPDF(ctx, userID, id)
+			require.NoError(t, err)
+			require.Empty(t, report.Issues, "live profile edits must not change verification of a saved version")
+			reopenedDOCX, err := svc.DOCXBytes(ctx, userID, id)
+			require.NoError(t, err)
+			require.Equal(t, docx, reopenedDOCX, "DOCX reopens from the saved version, not the live profile")
+		})
+	}
+}
+
+func TestSavedCareerChangeOrderSurvivesTailoredSkillRemoval(t *testing.T) {
+	ctx := context.Background()
+	svc, _, _, _, uid := newRealIntegrationService(t)
+	svc.Biller = nil
+	p := longProfile()
+	p.Skills = []string{"Analytics"}
+	p.ExperienceDetails = []domain.ExperienceDetail{{Position: "Nurse", Company: "Local clinic"}}
+	p.GeneratedSectionPriority = resume.GuidanceFor(p, "Analytics specialist").SectionPriority()
+	p.Skills = nil
+	id, err := svc.SaveResumeVersion(ctx, uid, "", "Career change", documents.SourceJobTailored, p, documents.RenderContext{Language: "en"})
+	require.NoError(t, err)
+	_, _, row, err := svc.Store.GetVersionRow(ctx, uid, id)
+	require.NoError(t, err)
+	snap, err := documents.ParseRenderSnapshot(row.RenderSnapshotJSON)
+	require.NoError(t, err)
+	require.GreaterOrEqual(t, len(snap.SectionOrder), 5)
+	require.Equal(t, []string{"summary", "skills", "certifications", "education", "experience"}, snap.SectionOrder[:5])
+}
 
 func longProfile() *domain.ResumeProfile {
 	p := &domain.ResumeProfile{
@@ -62,9 +145,16 @@ func TestRealChromePDF_VerifiesInOrderAcrossPagesAndMetersLocalWork(t *testing.T
 	require.NoError(t, err)
 	lines, _, err := documents.ReadDOCX(docx)
 	require.NoError(t, err)
-	assert.Equal(t, documents.ResumeLines(profile), lines[:len(documents.ResumeLines(profile))])
+	docxText := strings.Join(lines, "\n")
+	require.Contains(t, docxText, "Coordinator 0 | Harbor Ltd 0 | Sydney, Australia | Jan 2000 to Dec 2000")
+	require.Contains(t, docxText, "Coordinator 13 | Harbor Ltd 13 | Sydney, Australia | Jan 2013 to Dec 2013")
+	require.Contains(t, docxText, "City University")
+	require.Contains(t, docxText, "Scheduling")
+	assert.Less(t, strings.Index(docxText, "Coordinator 13 |"), strings.Index(docxText, "Scheduling"), "saved senior-profile priority applies to DOCX too")
 
 	var n int
+	require.NoError(t, db.QueryRow(`SELECT COUNT(*) FROM resource_usage_events WHERE user_id = ? AND unit = 'server_wall_ms' AND pricing_status = 'unpriced' AND work_category = 'document_section_planning'`, userID).Scan(&n))
+	assert.Equal(t, 1, n, "section planning is measured independently of paid rendering")
 	require.NoError(t, db.QueryRow(`SELECT COUNT(*) FROM resource_usage_events WHERE user_id = ? AND unit = 'server_wall_ms' AND pricing_status = 'unpriced' AND work_category IN ('pdf_verification','docx_export')`, userID).Scan(&n))
 	assert.Equal(t, 2, n, "local work is metered even though it is never charged")
 	after, err := quotaSvc.RowForUser(userID)

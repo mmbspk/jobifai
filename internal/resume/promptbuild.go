@@ -183,6 +183,7 @@ func BuildTailorMessages(profile *domain.ResumeProfile, jobDesc string) ([]llm.M
 		JobDescription:     jobDesc,
 		MarketInstructions: marketInstructions,
 		PromptInstructions: profile.PromptInstructions,
+		DocumentGuidance:   GuidanceFor(profile, jobDesc).Text("resume"),
 	}
 	var sys, user bytes.Buffer
 	if err := tailorSystemTempl.Execute(&sys, data); err != nil {
@@ -214,7 +215,7 @@ func BuildCoverLetterPrompt(profile *domain.ResumeProfile, jobDesc string) (stri
 // tone adjusts writing style; pass "" for the default style.
 func BuildCoverLetterMessages(profile *domain.ResumeProfile, jobDesc, tone string) ([]llm.Message, error) {
 	marketInstructions, jobDesc := splitMarketPrefix(jobDesc)
-	trimmed := ForCoverLetter(profile)
+	trimmed := ForCoverLetterJob(profile, jobDesc)
 	profileJSON, err := json.Marshal(trimmed)
 	if err != nil {
 		return nil, err
@@ -226,6 +227,7 @@ func BuildCoverLetterMessages(profile *domain.ResumeProfile, jobDesc, tone strin
 		ExperienceContext:  computeExperienceContext(profile),
 		PromptInstructions: profile.PromptInstructions,
 		Tone:               tone,
+		DocumentGuidance:   GuidanceFor(profile, jobDesc).Text("cover"),
 	}
 	var sys, user bytes.Buffer
 	if err := coverLetterSystemTempl.Execute(&sys, data); err != nil {
