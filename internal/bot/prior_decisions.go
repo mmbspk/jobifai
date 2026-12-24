@@ -118,7 +118,7 @@ func priorExactConfirmation(p *domain.ResumeProfile, snap StepSnapshot, f SnapFi
 		} else if (a.Scope.JobID != "" && !jobs[a.Scope.JobID]) || (f.JobContext != "" && !jobs[o.JobID]) {
 			continue
 		}
-		if normalizeLabel(o.Question) != normalizeLabel(f.Label) || normalizeLabel(o.Field.Group) != normalizeLabel(f.Group) || normalizeLabel(o.Field.HelpText) != normalizeLabel(f.HelpText) || o.Field.Type != string(f.Type) || !sameOptionSet(o.Field.Options, f.Options) {
+		if normalizeLabel(o.Question) != normalizeLabel(f.Label) || !confirmationGroupMatches(a, snap, f) || normalizeLabel(o.Field.HelpText) != normalizeLabel(f.HelpText) || o.Field.Type != string(f.Type) || !sameOptionSet(o.Field.Options, f.Options) {
 			continue
 		}
 		if a.Scope.Country != "" && !questionCountryMatches(f, a.Scope.Country) || !confirmationCurrent(a.Meaning.ValidUntil) {
@@ -137,6 +137,42 @@ func priorExactConfirmation(p *domain.ResumeProfile, snap StepSnapshot, f SnapFi
 		return FieldResolution{}, false
 	}
 	return FieldResolution{Ref: f.Ref, Source: SourceMapping, Action: ActionFill, Value: value, Provenance: ProvenanceConfirmedByReviewer, confirmedID: chosen.ID}, true
+}
+
+// Only exact factual replay can bridge a missing page title. Never relax
+// job-specific signatures, declaration matching or model evidence scope.
+func confirmationGroupMatches(a *domain.ConfirmedApplicationAnswer, snap StepSnapshot, f SnapField) bool {
+	o := a.Original
+	saved, current := normalizeLabel(o.Field.Group), normalizeLabel(f.Group)
+	title := o.Field.NativeTitle
+	if saved == current && !title {
+		return true
+	}
+	live := verifiedApplicationHeading(snap, f)
+	if saved == current {
+		return live
+	}
+	if a.Scope.Level != "question" && a.Scope.Level != "employer" && a.Scope.Level != "equivalent" {
+		return false
+	}
+	if a.Meaning.Kind != "fact" || a.Scope.Platform != "" && a.Scope.Platform != snap.Platform ||
+		f.ValidationErr != "" || !accessibleIdentityAgrees(f) || f.BrowserField == nil || f.BrowserField.Recovered != nil ||
+		normalizeLabel(f.BrowserField.Group) != current || f.ProfileRecordPath != "" || manualDeclaration(f) {
+		return false
+	}
+	if _, sensitive := requestedVerificationMethods(f); sensitive {
+		return false
+	}
+	switch f.Type {
+	case SnapTypeRadio, SnapTypeSelect:
+	case SnapTypeText, SnapTypeTextarea:
+		if o.Field.InputType != f.InputType || o.Field.Pattern != f.Pattern || o.Field.MaxChars != f.MaxChars || o.Field.MinValue != f.MinValue || o.Field.MaxValue != f.MaxValue || o.Field.StepValue != f.StepValue || f.DateFormat != "" || o.Field.DateFormat != "" {
+			return false
+		}
+	default:
+		return false
+	}
+	return (saved == "" || title && applicationTitle(o.Platform, o.Employer, saved)) && (current == "" || live)
 }
 
 // Match both the linked vacancy and the original control constraints.
