@@ -19,7 +19,6 @@ import (
 	"github.com/user/jobifai/internal/resume"
 )
 
-
 type stubPDFRenderer struct{}
 
 func (stubPDFRenderer) RenderResume(_ context.Context, _ *domain.ResumeProfile, _, _ string, _ *resume.RenderOptions) ([]byte, error) {
@@ -112,6 +111,19 @@ func TestDocuments_DOCXExportAndPDFVerification(t *testing.T) {
 
 	assert.Equal(t, http.StatusNotFound, authGet(t, router, base+"/docx", other).Code, "another user's version is not exposed")
 	assert.Equal(t, http.StatusNotFound, authGet(t, router, base+"/pdf/verify", other).Code)
+	assert.Equal(t, http.StatusNotFound, authGet(t, router, base+"/readiness", other).Code)
+	w = authGet(t, router, base+"/readiness", token)
+	require.Equal(t, http.StatusOK, w.Code)
+	var report documents.ReadinessReport
+	require.NoError(t, json.NewDecoder(w.Body).Decode(&report))
+	require.Equal(t, created.ContentVersionID, report.Version)
+	require.True(t, report.Blocked)
+	require.Equal(t, "same", report.ProfileState)
+	require.NotContains(t, w.Body.String(), "sam@example.com")
+	require.Equal(t, http.StatusOK, authPost(t, router, "/api/settings/resume", token, map[string]string{"summary": "Revised"}).Code)
+	w = authGet(t, router, base+"/readiness", token)
+	require.NoError(t, json.NewDecoder(w.Body).Decode(&report))
+	require.Equal(t, "different", report.ProfileState)
 }
 
 func TestDocuments_ListEmptyArray(t *testing.T) {

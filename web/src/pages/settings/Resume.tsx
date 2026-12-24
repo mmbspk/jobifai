@@ -83,6 +83,10 @@ export function Resume() {
   const baseline = useRef<ResumeProfile>({})
   const rebasedRevision = useRef('')
   const [searchParams, setSearchParams] = useSearchParams()
+  const entry = searchParams.get('entry') ?? ''
+  useEffect(() => {
+    if (entry && loadedProfile) document.getElementById(entry)?.focus()
+  }, [entry, loadedProfile])
   const [profileView, setProfileView] = useState(searchParams.get('view') === 'application-answers' ? 'answers' : 'cv')
   useEffect(() => { setProfileView(searchParams.get('view') === 'application-answers' ? 'answers' : 'cv') }, [searchParams])
   function changeProfileView(value: string) {
@@ -165,6 +169,7 @@ export function Resume() {
     onSuccess: (version) => {
       appliedVersion.current = version
       void qc.invalidateQueries({ queryKey: ['settings-resume-review'] })
+      void qc.invalidateQueries({ queryKey: ['document-readiness'], refetchType: 'none' })
       setImportId(undefined)
       if (draftVersion.current === version) { setImportedDraft(false); setPrefill([]) }
       qc.invalidateQueries({ queryKey: ['settings-resume'] })
@@ -512,10 +517,10 @@ export function Resume() {
       </Section>
 
       {/* Education */}
-      <Section title={`Education (${edu.length})`}>
+      <Section defaultOpen={entry.startsWith('education-')} title={`Education (${edu.length})`}>
         <div className="space-y-4 pt-3">
           {edu.map((e, i) => (
-            <div key={eduKeys[i]} className="rounded-lg border border-[var(--color-border)] p-3 space-y-3">
+            <div key={eduKeys[i]} tabIndex={-1} id={e.id ? 'education-' + e.id : undefined} className="rounded-lg border border-[var(--color-border)] p-3 space-y-3">
               <CardHeader index={i} label="Entry" onRemove={() => removeEdu(i)} />
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 <Field label="Institution"><Input value={e.institution ?? ''} onChange={v => setEdu(i, 'institution', v)} /></Field>
@@ -537,10 +542,10 @@ export function Resume() {
       </Section>
 
       {/* Experience */}
-      <Section title={`Experience (${exp.length})`}>
+      <Section defaultOpen={entry.startsWith('experience-')} title={`Experience (${exp.length})`}>
         <div className="space-y-4 pt-3">
           {exp.map((e, i) => (
-            <div key={expKeys[i]} className="rounded-lg border border-[var(--color-border)] p-3 space-y-3">
+            <div key={expKeys[i]} tabIndex={-1} id={e.id ? 'experience-' + e.id : undefined} className="rounded-lg border border-[var(--color-border)] p-3 space-y-3">
               <CardHeader index={i} label="Role" onRemove={() => removeExp(i)} />
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 <Field label="Job Title / Position"><Input value={e.position ?? ''} onChange={v => setExp(i, 'position', v)} /></Field>

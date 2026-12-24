@@ -1,3 +1,4 @@
+import { Readiness } from '../documents/Readiness'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { botApi, type ReviewDocumentsResponse } from '../../api/bot'
 import { settingsApi } from '../../api/settings'
@@ -129,6 +130,8 @@ function ReviewDocumentsForm({
 }) {
   const pf = data.preflight
   const sel = pf.selection
+  const resumeID = sel.resume_version_id || pf.resume.version_id
+  const coverID = sel.cover_version_id || pf.cover.version_id
 
   function emit(next: Partial<SelectionBody>) {
     onSave({
@@ -220,6 +223,9 @@ function ReviewDocumentsForm({
         {actionLabel(pf.cover.action)} · {creditsLine(pf.cover.credits_estimate ?? undefined, pf.cover.credit_breakdown, pf.capabilities_known)}
       </p>
 
+      {sel.resume_use_site ? <p>Employer-hosted resume · unverified</p> :
+        <Readiness label="Check resume" version={data.options.resume?.some(v => v.version_id === resumeID && v.is_original) ? undefined : resumeID} />}
+      {!sel.cover_skip && <Readiness label="Check cover letter" version={data.options.cover?.some(v => v.version_id === coverID && v.is_original) ? undefined : coverID} />}
       {(pf.blocking_reasons?.length ?? 0) > 0 && (
         <ul className="text-[11px] text-[var(--color-warn)] list-disc pl-4 space-y-0.5">
           {pf.blocking_reasons!.map((r) => (
