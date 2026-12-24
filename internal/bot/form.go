@@ -67,33 +67,34 @@ type formFieldOption struct {
 }
 
 type formField struct {
-	history           *historyBinding       // ephemeral only, never serialized or learned
-	rejectedValue     string                // execution-only feedback; never serialized or learned
-	ValidationErr     string                `json:"validationErr,omitempty"`
-	Recovered         *recoveredFormBinding `json:"-"`
-	Type              string                `json:"type"`     // file | radio | select | text
-	Index             int                   `json:"index"`    // ordinal among same type
-	Name              string                `json:"name"`     // radio group name
-	ID                string                `json:"id"`       // select / text element id
-	Question          string                `json:"question"` // visible label text
-	Group             string                `json:"group"`    // section heading (fieldset legend, h2/h3)
-	ProfileRecordPath string                `json:"profileRecordPath,omitempty"`
-	HelpText          string                `json:"helpText"`        // hint / description text visible below label
-	Options           []formFieldOption     `json:"options"`         // radio / select choices
-	HasFile           bool                  `json:"hasFile"`         // file already attached
-	DocumentKind      string                `json:"documentKind"`    // resume | cover_letter | unknown
-	Required          bool                  `json:"required"`        // file field marked required on form
-	InputType         string                `json:"inputType"`       // text | number | textarea
-	Typeahead         bool                  `json:"isTypeahead"`     // combobox requiring dropdown selection
-	UploadViaButton   bool                  `json:"uploadViaButton"` // slot has no visible input; upload via button click + HandleFileDialog
-	ResumeGroupName   string                `json:"resumeGroupName"` // radio group name inside the same section (empty if ambiguous or absent)
-	MaxChars          int                   `json:"maxChars"`        // LinkedIn SDUI character cap (maxlength or "N of M characters")
-	MinValue          string                `json:"minValue,omitempty"`
-	MaxValue          string                `json:"maxValue,omitempty"`
-	StepValue         string                `json:"stepValue,omitempty"`
-	Pattern           string                `json:"pattern,omitempty"`
-	Locale            string                `json:"locale,omitempty"`
-	NativeType        string                `json:"nativeType,omitempty"`
+	history            *historyBinding       // ephemeral only, never serialized or learned
+	rejectedValue      string                // execution-only feedback; never serialized or learned
+	ValidationErr      string                `json:"validationErr,omitempty"`
+	Recovered          *recoveredFormBinding `json:"-"`
+	Type               string                `json:"type"`     // file | radio | select | text
+	Index              int                   `json:"index"`    // ordinal among same type
+	Name               string                `json:"name"`     // radio group name
+	ID                 string                `json:"id"`       // select / text element id
+	Question           string                `json:"question"` // visible label text
+	ApplicationHeading string                `json:"applicationHeading,omitempty"`
+	Group              string                `json:"group"` // section heading (fieldset legend, h2/h3)
+	ProfileRecordPath  string                `json:"profileRecordPath,omitempty"`
+	HelpText           string                `json:"helpText"`        // hint / description text visible below label
+	Options            []formFieldOption     `json:"options"`         // radio / select choices
+	HasFile            bool                  `json:"hasFile"`         // file already attached
+	DocumentKind       string                `json:"documentKind"`    // resume | cover_letter | unknown
+	Required           bool                  `json:"required"`        // file field marked required on form
+	InputType          string                `json:"inputType"`       // text | number | textarea
+	Typeahead          bool                  `json:"isTypeahead"`     // combobox requiring dropdown selection
+	UploadViaButton    bool                  `json:"uploadViaButton"` // slot has no visible input; upload via button click + HandleFileDialog
+	ResumeGroupName    string                `json:"resumeGroupName"` // radio group name inside the same section (empty if ambiguous or absent)
+	MaxChars           int                   `json:"maxChars"`        // LinkedIn SDUI character cap (maxlength or "N of M characters")
+	MinValue           string                `json:"minValue,omitempty"`
+	MaxValue           string                `json:"maxValue,omitempty"`
+	StepValue          string                `json:"stepValue,omitempty"`
+	Pattern            string                `json:"pattern,omitempty"`
+	Locale             string                `json:"locale,omitempty"`
+	NativeType         string                `json:"nativeType,omitempty"`
 	// Placeholder and DatePicker describe how a date control expects its value.
 	Placeholder string `json:"placeholder,omitempty"`
 	DatePicker  bool   `json:"datePicker,omitempty"`
@@ -265,7 +266,22 @@ const jsScanFieldsInner = `
 
 ` + jsFormCharacterLimitFn + `
 
-	function sectionGroupFor(el) {
+	// Only a native form title can be presentation context. Keep the original
+	// group for signatures, radio grouping and all non-permission answers.
+	function applicationHeading(el) {
+		if (el.closest('fieldset,[role="group"],[role="radiogroup"][aria-labelledby],[role="radiogroup"][aria-label]')) return '';
+		const source = {};
+		sectionGroupFor(el, source);
+		const h = source.heading;
+		if (!h || h.previousElementSibling || h.children.length || !isVisible(h) ||
+		    h.matches('[aria-label],[aria-labelledby],[aria-describedby],[aria-hidden]')) return '';
+		if (h.matches('form[data-testid="quick-apply-form"] > h1') && isNativeSeekApplyPage()) return 'seek';
+		if (h.matches('.jobs-easy-apply-modal[role="dialog"] > h2') &&
+		    ['https://www.linkedin.com','https://linkedin.com'].includes(location.origin)) return 'linkedin';
+		return '';
+	}
+
+	function sectionGroupFor(el, source) {
 		let node = el;
 		for (let depth = 0; depth < 12 && node && node !== document.body; depth++, node = node.parentElement) {
 			if (node !== el && node.tagName === 'FIELDSET') {
@@ -293,7 +309,7 @@ const jsScanFieldsInner = `
 				if (c === node) break;
 				if (/^H[1-6]$/.test(c.tagName)) {
 					const t = c.textContent.trim().replace(/\s+/g, ' ');
-					if (t) lastH = t;
+					if (t) { lastH = t; if (source) source.heading = c; }
 				}
 			}
 			if (lastH) return lastH;
@@ -562,10 +578,12 @@ const jsScanFieldsInner = `
 		    options.length && options.every(o => /^(pdf|docx?|rtf|txt)$/i.test(o.label)) &&
 		    !all.some(x => x.required || x.getAttribute('aria-required') === 'true') &&
 		    grp?.getAttribute('aria-required') !== 'true') return;
+		const heading = applicationHeading(r);
 		const radioOwner = r.closest('[role="radiogroup"], fieldset');
 		fields.push({ type: 'radio', name: r.name || groupKey, question, options,
 		              a11yName: accessibleName(radioOwner), a11yRole: r.getAttribute('role') || '',
 		              required: all.some(x => x.required || x.getAttribute('aria-required') === 'true') || (grp && grp.getAttribute('aria-required') === 'true'),
+		              applicationHeading: heading && all.every(x => applicationHeading(x) === heading) ? heading : '',
 		              group: sectionGroupFor(r), helpText: helpTextFor(r) });
 	});
 
@@ -718,7 +736,7 @@ const jsScanFieldsInner = `
 		              a11yName: accessibleName(sel), a11yRole: sel.getAttribute('role') || '',
 		              required: sel.required || sel.getAttribute('aria-required') === 'true',
 		              question: lbl ? lbl.textContent.trim().replace(/\s+/g, ' ') : '', options: opts,
-		              group: sectionGroupFor(sel), helpText: helpTextFor(sel) });
+		              applicationHeading: applicationHeading(sel), group: sectionGroupFor(sel), helpText: helpTextFor(sel) });
 	});
 
 	// ── Text / number / tel / email / textarea that are empty ─────────────────
@@ -783,7 +801,7 @@ const jsScanFieldsInner = `
 		              nativeType: el.tagName === 'TEXTAREA' ? 'textarea' : el.type,
 		              placeholder: el.placeholder || '', datePicker: datePickerSignal(el),
 		              a11yName: accessibleName(el), a11yRole: el.getAttribute('role') || '',
-		              group: sectionGroupFor(el), helpText: helpTextFor(el),
+		              applicationHeading: applicationHeading(el), group: sectionGroupFor(el), helpText: helpTextFor(el),
 		              inputType: (el.id.endsWith('-numeric') || el.type === 'number' || el.getAttribute('inputmode') === 'numeric')
 		                         ? 'numeric'
 		                         : (el.tagName === 'TEXTAREA' ? 'textarea' : (el.type || 'text')) });

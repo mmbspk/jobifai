@@ -32,6 +32,8 @@ type ApplicationAnswerField struct {
 	InputType    string   `json:"input_type,omitempty"`
 	Group        string   `json:"group,omitempty"`
 	HelpText     string   `json:"help_text,omitempty"`
+	// NativeTitle records verified page chrome. Absent on legacy answers.
+	NativeTitle bool `json:"native_title,omitempty"`
 	// DateFormat is the exact date representation captured for the control
 	// (such as "DD/MM/YYYY", or a split box's own width "DD"), or "unknown".
 	DateFormat string `json:"date_format,omitempty"`

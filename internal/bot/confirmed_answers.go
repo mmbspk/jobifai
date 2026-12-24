@@ -307,6 +307,37 @@ func permissionMethod(f SnapField) string {
 	return domain.PermissionMethod(f.Label, &domain.ApplicationAnswerField{Version: 1, Type: string(f.Type), Options: f.Options, Group: f.Group, HelpText: f.HelpText, Truncated: f.Truncated})
 }
 
+// verifiedApplicationHeading requires scanner provenance as well as a title
+// matching this board and employer. Text alone cannot identify a page title.
+func verifiedApplicationHeading(snap StepSnapshot, f SnapField) bool {
+	b := f.BrowserField
+	return b != nil && b.Recovered == nil && b.ApplicationHeading == snap.Platform &&
+		normalizeLabel(b.Group) == f.Group && applicationTitle(snap.Platform, snap.EmployerKey, f.Group)
+}
+
+func applicationTitle(platform, employer, group string) bool {
+	switch domain.Platform(platform) {
+	case domain.PlatformLinkedIn:
+		employer = normalizeLabel(employer)
+		return employer != "" && strings.EqualFold(group, "Apply to "+employer)
+	case domain.PlatformSeek:
+		return group == "Your details"
+	}
+	return false
+}
+
+func permissionContext(snap StepSnapshot, f SnapField) SnapField {
+	if !verifiedApplicationHeading(snap, f) {
+		return f
+	}
+	candidate := f
+	candidate.Group = ""
+	if permissionMethod(candidate) == "" {
+		return f
+	}
+	return candidate
+}
+
 // New instructions never enter the model path, even as fallback evidence.
 func standingPermission(p *domain.ResumeProfile, snap StepSnapshot, f SnapField) (FieldResolution, bool) {
 	if p == nil {
@@ -322,7 +353,7 @@ func standingPermission(p *domain.ResumeProfile, snap StepSnapshot, f SnapField)
 	if !active {
 		return FieldResolution{}, false
 	}
-	method := permissionMethod(f)
+	method := permissionMethod(permissionContext(snap, f))
 	if method == "" && !manualDeclaration(f) {
 		return FieldResolution{}, false
 	}
