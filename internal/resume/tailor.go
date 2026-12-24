@@ -30,6 +30,7 @@ HUMAN WRITING RULES, apply to all text fields (summary, bullets):
 Rules:
 - Keep all factual information accurate, do not invent experience or skills
 - Preserve every job and education entry in its original order. Keep each job title, employer, location and employment period, and each degree, institution, education location, field of study and date exactly as supplied. Never omit a populated field.
+- Preserve certification names, issuers, dates, status and links exactly. Never present an expired, suspended or revoked credential as current.
 - Reorder experience bullets to lead with most relevant impact
 - Add relevant technologies from the job description only if the candidate actually has them
 - Sharpen the summary to directly address the job requirements
@@ -160,6 +161,9 @@ func (t *Tailor) TailorProfile(ctx context.Context, profile *domain.ResumeProfil
 		if err := validateTailoredHistory(profile, &tailored); err != nil {
 			return "", err
 		}
+		if err := BlockingError(ClaimFindings(profile, &tailored, jobDesc)); err != nil {
+			return "", fmt.Errorf("tailor: %w", err)
+		}
 		canonical, err := json.Marshal(tailored)
 		return string(canonical), err
 	})
@@ -208,6 +212,9 @@ func (t *Tailor) WriteCoverLetter(ctx context.Context, profile *domain.ResumePro
 		body = strings.TrimSpace(body)
 		if err := domain.ValidateCoverContent(body); err != nil {
 			return "", err
+		}
+		if err := BlockingError(LetterFindings(profile, body, jobDesc)); err != nil {
+			return "", fmt.Errorf("cover letter: %w", err)
 		}
 		return body, nil
 	})

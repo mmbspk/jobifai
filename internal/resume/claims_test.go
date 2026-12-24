@@ -1,0 +1,129 @@
+package resume
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/user/jobifai/internal/domain"
+)
+
+func claimSource() *domain.ResumeProfile {
+	return &domain.ResumeProfile{
+		Certifications: []domain.Certification{{Name: "Nursing Registration"}},
+		ExperienceDetails: []domain.ExperienceDetail{
+			{Position: "Nurse", Company: "City Hospital", KeyResponsibilities: []string{"Cared for ward patients", "Reduced medication errors by about 30%"}},
+			{Position: "Team Lead", Company: "Clinic", KeyResponsibilities: []string{"Led a team of 8 staff"}},
+		},
+	}
+}
+
+func codes(fs []Finding, severity string) []string {
+	var out []string
+	for _, f := range fs {
+		if f.Severity == severity {
+			out = append(out, f.Code)
+		}
+	}
+	return out
+}
+
+func TestExplicitEmployerMetrics(t *testing.T) {
+	src := claimSource()
+	gen := claimSource()
+	gen.Summary = "At Clinic, reduced errors by 30%."
+	assert.Error(t, BlockingError(ClaimFindings(src, gen, "")))
+	assert.Error(t, BlockingError(LetterFindings(src, gen.Summary, "")))
+	assert.NoError(t, BlockingError(LetterFindings(src, "At City Hospital, reduced errors by 30%. At Clinic, led 8 staff.", "")))
+}
+
+func TestClaimMetricsStayWithSourceRecord(t *testing.T) {
+	src := claimSource()
+	src.ExperienceDetails[1].Company = src.ExperienceDetails[0].Company
+	src.Projects = []domain.Project{{Name: "A", Description: "Saved 40%"}, {Name: "B"}}
+	assert.NoError(t, BlockingError(ClaimFindings(src, src, "")))
+	gen := src.Clone()
+	gen.ExperienceDetails[1].KeyResponsibilities = []string{"Reduced errors by 30%"}
+	gen.Projects[1].Description = "Saved 40%"
+	got := codes(ClaimFindings(src, &gen, ""), SeverityBlocking)
+	assert.ElementsMatch(t, []string{"invented_metric", "invented_metric"}, got)
+}
+
+func TestClaimFindings_Blocking(t *testing.T) {
+	gen := claimSource()
+	gen.ExperienceDetails[0].KeyResponsibilities = []string{"Led the ward and cut errors by 45%", "Cared for ward patients"}
+	gen.Certifications = append(gen.Certifications, domain.Certification{Name: "Advanced Surgery Licence"})
+	fs := ClaimFindings(claimSource(), gen, "")
+	got := codes(fs, SeverityBlocking)
+	assert.ElementsMatch(t, []string{"invented_metric", "ownership_inflation", "unsupported_credential"}, got)
+	assert.Error(t, BlockingError(fs))
+	for _, f := range fs {
+		assert.NotEmpty(t, f.Location)
+	}
+}
+
+func TestClaimFindings_AcceptsSupportedAndQualitativeResults(t *testing.T) {
+	gen := claimSource()
+	gen.ExperienceDetails[0].KeyResponsibilities = []string{"Reduced medication errors by roughly 30%", "Improved patient satisfaction on the ward"}
+	gen.ExperienceDetails[1].KeyResponsibilities = []string{"Led a team of 8 staff"}
+	assert.NoError(t, BlockingError(ClaimFindings(claimSource(), gen, "")))
+	// A target in the advert is not an achievement.
+	gen.Summary = "Delivered 24% growth"
+	assert.Error(t, BlockingError(ClaimFindings(claimSource(), gen, "service targeting 24% growth")))
+}
+
+func TestClaimFindings_EditorialIsNotBlocking(t *testing.T) {
+	gen := claimSource()
+	gen.ExperienceDetails[0].KeyResponsibilities = []string{"Cared for ward patients daily", "Cared for ward patients daily"}
+	fs := ClaimFindings(claimSource(), gen, "ward patients and infection control")
+	assert.NoError(t, BlockingError(fs))
+	assert.Contains(t, codes(fs, SeverityEditorial), "repetitive_bullet")
+}
+
+func TestClaimFindings_MandatoryTermsMayRepeat(t *testing.T) {
+	gen := claimSource()
+	gen.ExperienceDetails[0].KeyResponsibilities = nil
+	for i := 0; i < 6; i++ {
+		gen.ExperienceDetails[0].KeyResponsibilities = append(gen.ExperienceDetails[0].KeyResponsibilities, "Delivered compliance reporting step "+strings.Repeat("x", i))
+	}
+	assert.NotContains(t, codes(ClaimFindings(claimSource(), gen, "delivered compliance reporting step required"), SeverityEditorial), "keyword_stuffing")
+	assert.Contains(t, codes(ClaimFindings(claimSource(), gen, ""), SeverityEditorial), "keyword_stuffing")
+}
+
+func TestNarrativeEvidence(t *testing.T) {
+	p := claimSource()
+	p.ExperienceDetails = p.ExperienceDetails[:1]
+	for _, text := range []string{"I earned a PMP certification.", "I hold a CPA.", "I led our team.", "I saved 75%."} {
+		t.Run(text, func(t *testing.T) {
+			assert.Error(t, BlockingError(LetterFindings(p, text, "PMP CPA led team saved 75%")))
+			g := *p
+			g.Summary = text
+			assert.Error(t, BlockingError(ClaimFindings(p, &g, "PMP CPA led team saved 75%")))
+		})
+	}
+	for _, text := range []string{"I hold a Nursing Registration.", "I worked with a team led by a nurse.", "I plan to obtain a CPA."} {
+		assert.NoError(t, BlockingError(LetterFindings(p, text, "")))
+	}
+}
+
+func TestCredentialAndOwnershipBoundaries(t *testing.T) {
+	p := &domain.ResumeProfile{Certifications: []domain.Certification{{Name: "First Aid"}, {Name: "RN", Date: "revoked"}}, ExperienceDetails: []domain.ExperienceDetail{{Position: "Assistant", KeyResponsibilities: []string{"Supported a team led by a physician"}}}}
+	assert.NoError(t, BlockingError(ClaimFindings(p, p, "")))
+	assert.NoError(t, BlockingError(LetterFindings(p, "I am certified in First Aid and support patients.", "")))
+	assert.Error(t, BlockingError(LetterFindings(p, "I am certified in First Aid Management.", "")))
+	assert.Error(t, BlockingError(LetterFindings(p, "I led the department.", "")))
+	for _, date := range []string{"current", ""} {
+		g := p.Clone()
+		g.Certifications[1].Date = date
+		assert.Error(t, BlockingError(ClaimFindings(p, &g, "")))
+	}
+	g := p.Clone()
+	g.ExperienceDetails[0].KeyResponsibilities = []string{"Led the department"}
+	assert.Error(t, BlockingError(ClaimFindings(p, &g, "")))
+}
+
+func TestLetterFindings(t *testing.T) {
+	src := claimSource()
+	assert.NoError(t, BlockingError(LetterFindings(src, "I reduced medication errors by 30% and led 8 staff.", "")))
+	assert.Error(t, BlockingError(LetterFindings(src, "I saved the hospital $2 million.", "")))
+}
