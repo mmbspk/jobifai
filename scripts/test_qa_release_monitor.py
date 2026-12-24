@@ -5,7 +5,7 @@ import sqlite3
 import tempfile
 import unittest
 
-from qa_release_monitor import compare
+from qa_release_monitor import compare, reconcile
 
 
 class MonitorTest(unittest.TestCase):
@@ -41,6 +41,64 @@ class MonitorTest(unittest.TestCase):
                 application_links=1, currently_deferred_links=1, attempt_calls=1,
                 attempt_cost_micro_usd=20, background_calls=1,
                 background_cost_micro_usd=5, meaning_rejections=1))
+
+            with closing(sqlite3.connect(path)) as db:
+                db.executescript("""
+                    CREATE TABLE apply_attempts(outcome,started_at);
+                    INSERT INTO apply_attempts VALUES ('submitted_confirmed','2026-01-02'),
+                        ('submission_unknown','2026-01-02'),('submitted_confirmed','2026-01-03');
+                    CREATE TABLE jobs_applied(user_id,id,resume_content_version_id,
+                                              cover_letter_content_version_id,applied_at);
+                    INSERT INTO jobs_applied VALUES ('private','a','secret','','2026-01-02'),
+                        ('other','b','secret','letter','2026-01-02'),
+                        ('other','c','','letter','2026-01-02');
+                    CREATE TABLE document_content_versions(id,user_id);
+                    INSERT INTO document_content_versions VALUES ('secret','private'),('letter','other');
+                    ALTER TABLE llm_usage_events ADD COLUMN pricing_status DEFAULT 'priced';
+                    ALTER TABLE llm_usage_events ADD COLUMN success DEFAULT 1;
+                    ALTER TABLE llm_usage_events ADD COLUMN cache_read_tokens DEFAULT 4;
+                    CREATE TABLE resource_usage_events(work_category,resource_type,pricing_status,
+                        success,raw_cost_usd_micro,unit,duration_ms,created_at);
+                    INSERT INTO resource_usage_events VALUES ('verify','cpu','unpriced',0,0,
+                        'server_wall_ms',125,'2026-01-02');
+                """)
+            original = path.read_bytes()
+            row = dict(user_id="private", application_id="a", resume_id="secret",
+                       letter_id=None, parsing_error=False, interview=True)
+            def read(rows):
+                return compare(path, date(2026, 1, 2), 1, ats=True, feedback=rows)
+            result = read([row, dict(row, user_id="other", application_id="c")])
+            self.assertIsNone(result["before"]["ats"]["priced_micro_usd_per_confirmation"])
+            after = result["after"]["ats"]
+            self.assertEqual((after["attempts"], after["confirmed"], after["uncertain_attempts"]), (2, 1, 1))
+            self.assertEqual((after["applications"], after["version_linked"]), (3, 2))
+            self.assertEqual(after["feedback"]["interview"], dict(yes=1, known=1, unknown=1))
+            self.assertEqual(after["feedback"]["parsing_error"], dict(yes=0, known=1, unknown=1))
+            self.assertEqual(after["feedback"]["recruiter_response"]["unknown"], 2)
+            self.assertEqual(after["priced_micro_usd_per_confirmation"], 35)
+            self.assertTrue(after["costs"][0]["cache_read"])
+            self.assertFalse(after["costs"][-1]["success"])
+            self.assertEqual(after["costs"][-1]["server_wall_ms"], 125)
+            self.assertIsNone(after["costs"][-1]["raw_micro_usd"])
+            for value in ("private", "secret", "letter"):
+                self.assertNotIn(value, str(result))
+            for rows in ([row, row], [dict(row, interview="yes")]):
+                with self.assertRaises(ValueError):
+                    read(rows)
+            self.assertEqual(path.read_bytes(), original)
+            self.assertEqual(report, compare(path, date(2026, 1, 2), 1))
+
+    def test_forecast(self):
+        event = dict(kind="ai", stage="apply", pricing="priced", raw_micro_usd=6)
+        plan = [dict(kind="ai", stage="apply", micro_usd=10)]
+        self.assertEqual(reconcile([event, event], plan)[0]["delta_micro_usd"], 2)
+        self.assertEqual(reconcile([event, event], plan)[0]["alert"], "over_budget")
+        self.assertIsNone(reconcile([event], plan)[0]["alert"])
+        for events in ([], [event, dict(event, pricing="estimated")]):
+            self.assertIsNone(reconcile(events, plan)[0]["actual_micro_usd"])
+            self.assertEqual(reconcile(events, plan)[0]["alert"], "incomplete")
+        with self.assertRaises(ValueError):
+            reconcile([event], plan + plan)
 
     def test_missing_snapshot_is_not_created(self):
         with tempfile.TemporaryDirectory() as root:
