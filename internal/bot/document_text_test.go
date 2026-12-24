@@ -18,10 +18,10 @@ import (
 type textCoverRenderer struct{}
 
 func (textCoverRenderer) RenderResume(context.Context, *domain.ResumeProfile, string, string, *resume.RenderOptions) ([]byte, error) {
-	return []byte("%PDF-1.4 fixture resume"), nil
+	return fixturePDF("fixture resume"), nil
 }
 func (textCoverRenderer) RenderCoverLetter(context.Context, string, string, string) ([]byte, error) {
-	return []byte("%PDF-1.4 fixture cover"), nil
+	return fixturePDF("fixture cover"), nil
 }
 
 type textCoverTailor struct {

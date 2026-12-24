@@ -1,10 +1,12 @@
 package documents
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 // VersionUploadPayload is file bytes + metadata for platform upload.
@@ -40,8 +42,9 @@ func (s *Service) UploadPayloadForVersion(ctx context.Context, userID, versionID
 		if err != nil {
 			return VersionUploadPayload{}, err
 		}
-		if mediaType == "" {
-			mediaType = "application/octet-stream"
+		mediaType, err = s.verifyOriginal(ctx, userID, raw, filename, mediaType)
+		if err != nil {
+			return VersionUploadPayload{}, err
 		}
 		ext := filepath.Ext(filename)
 		stem := strings.TrimSuffix(filepath.Base(filename), ext)
@@ -49,6 +52,9 @@ func (s *Service) UploadPayloadForVersion(ctx context.Context, userID, versionID
 	case ContentResumeJSON, ContentCoverText:
 		pdf, _, _, err := s.PDFBytes(ctx, userID, versionID)
 		if err != nil {
+			return VersionUploadPayload{}, err
+		}
+		if err := s.checkUploadPDF(ctx, userID, versionID, pdf); err != nil {
 			return VersionUploadPayload{}, err
 		}
 		base, ext := "resume", ".pdf"
@@ -61,13 +67,47 @@ func (s *Service) UploadPayloadForVersion(ctx context.Context, userID, versionID
 	}
 }
 
+// Original attachments have no approved text to compare. Verify structure
+// without converting, modifying or silently substituting a different version.
+func (s *Service) verifyOriginal(ctx context.Context, owner string, raw []byte, name, media string) (string, error) {
+	ext := strings.ToLower(filepath.Ext(name))
+	want := map[string]string{".pdf": "application/pdf", ".doc": "application/msword",
+		".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document"}[ext]
+	media = strings.ToLower(strings.TrimSpace(strings.SplitN(media, ";", 2)[0]))
+	if want == "" || (media != "" && media != "application/octet-stream" && media != want) || len(raw) == 0 || len(raw) > MaxVerifiedPDFBytes {
+		return "", fmt.Errorf("unsupported original attachment type or size")
+	}
+	switch ext {
+	case ".pdf":
+		start := time.Now()
+		report := VerifyPDF(raw, nil, MaxVerifiedPDFBytes)
+		s.meterServerWork(ctx, owner, "pdf_verification", start, !report.Rejected())
+		if report.Rejected() {
+			return "", fmt.Errorf("original PDF failed verification")
+		}
+	case ".docx":
+		start := time.Now()
+		lines, _, err := ReadDOCX(raw)
+		ok := err == nil && len(lines) > 0
+		s.meterServerWork(ctx, owner, "docx_verification", start, ok)
+		if !ok {
+			return "", fmt.Errorf("invalid original DOCX")
+		}
+	case ".doc":
+		if !bytes.HasPrefix(raw, []byte{0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1}) || len(raw) < 512 {
+			return "", fmt.Errorf("invalid original DOC container")
+		}
+	}
+	return want, nil
+}
+
 // AllowedUploadMedia reports whether the platform accepts this MIME (basic PDF/DOC guard).
 func AllowedUploadMedia(mediaType string, allowDocx bool) bool {
 	mt := strings.ToLower(strings.TrimSpace(mediaType))
 	switch {
-	case mt == "application/pdf" || strings.HasSuffix(mt, "/pdf"):
+	case mt == "application/pdf":
 		return true
-	case allowDocx && (mt == "application/vnd.openxmlformats-officedocument.wordprocessingml.document" || strings.Contains(mt, "word")):
+	case allowDocx && mt == "application/vnd.openxmlformats-officedocument.wordprocessingml.document":
 		return true
 	case mt == "application/msword":
 		return allowDocx

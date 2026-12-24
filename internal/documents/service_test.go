@@ -26,12 +26,12 @@ func (c *countingRenderer) RenderResume(ctx context.Context, profile *domain.Res
 	if profile != nil {
 		c.lastName.Store(profile.PersonalInformation.Name)
 	}
-	return []byte("%PDF-resume"), nil
+	return validPDF("resume"), nil
 }
 
 func (c *countingRenderer) RenderCoverLetter(ctx context.Context, body string, styleName, cssOverride string) ([]byte, error) {
 	c.calls.Add(1)
-	return []byte("%PDF-cover"), nil
+	return validPDF("cover"), nil
 }
 
 func newTestService(t *testing.T, r documents.PDFRenderer) (*documents.Service, *sql.DB, string) {

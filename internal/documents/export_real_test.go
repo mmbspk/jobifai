@@ -1,0 +1,144 @@
+package documents_test
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"github.com/user/jobifai/internal/documents"
+	"github.com/user/jobifai/internal/domain"
+	"github.com/user/jobifai/internal/resume"
+)
+
+func longProfile() *domain.ResumeProfile {
+	p := &domain.ResumeProfile{
+		PersonalInformation: domain.PersonalInformation{Name: "Ana", Surname: "Rivera", Email: "ana@example.org"},
+		Summary:             "Coordinator with clients across several regions",
+		Skills:              []string{"Scheduling", "Client support"},
+		EducationDetails:    []domain.EducationDetail{{EducationLevel: "Bachelor of Arts", FieldOfStudy: "History", Institution: "City University", YearOfCompletion: "2017"}},
+	}
+	for i := 0; i < 14; i++ {
+		p.ExperienceDetails = append(p.ExperienceDetails, domain.ExperienceDetail{
+			Position:            fmt.Sprintf("Coordinator %d", i),
+			Company:             fmt.Sprintf("Harbor Ltd %d", i),
+			Location:            "Sydney, Australia",
+			EmploymentPeriod:    fmt.Sprintf("Jan %d to Dec %d", 2000+i, 2000+i),
+			KeyResponsibilities: []string{"Planned weekly shifts for the whole team", "Reported progress to clients each month"},
+		})
+	}
+	return p
+}
+
+// Exercises the full export path with a real Chrome render, real SQLite, and
+// the real resource service. Requires ROD_BROWSER_BIN.
+func TestRealChromePDF_VerifiesInOrderAcrossPagesAndMetersLocalWork(t *testing.T) {
+	if os.Getenv("ROD_BROWSER_BIN") == "" {
+		t.Skip("set ROD_BROWSER_BIN to run Chrome PDF tests")
+	}
+	ctx := context.Background()
+	svc, quotaSvc, resourceSvc, db, userID := newRealIntegrationService(t)
+	svc.Renderer = resume.NewPDFRenderer(svc.StylesDir)
+	svc.ServerWork = resourceSvc
+	svc.Biller = nil
+	profile := longProfile()
+	svc.LoadProfile = func(string) (*domain.ResumeProfile, error) { return profile, nil }
+
+	versionID, err := svc.CreateResumeFromProfile(ctx, userID, "Real", documents.RenderContext{Language: "en"})
+	require.NoError(t, err)
+	before, err := quotaSvc.RowForUser(userID)
+	require.NoError(t, err)
+
+	rep, err := svc.VerifyVersionPDF(ctx, userID, versionID)
+	require.NoError(t, err)
+	assert.False(t, rep.Rejected(), "%+v", rep.Issues)
+	assert.True(t, rep.Extracted)
+	assert.GreaterOrEqual(t, rep.Pages, 2, "long resume must paginate")
+	assert.Empty(t, rep.Issues, "text must be present and in reading order across pages")
+
+	docx, err := svc.DOCXBytes(ctx, userID, versionID)
+	require.NoError(t, err)
+	lines, _, err := documents.ReadDOCX(docx)
+	require.NoError(t, err)
+	assert.Equal(t, documents.ResumeLines(profile), lines[:len(documents.ResumeLines(profile))])
+
+	var n int
+	require.NoError(t, db.QueryRow(`SELECT COUNT(*) FROM resource_usage_events WHERE user_id = ? AND unit = 'server_wall_ms' AND pricing_status = 'unpriced' AND work_category IN ('pdf_verification','docx_export')`, userID).Scan(&n))
+	assert.Equal(t, 2, n, "local work is metered even though it is never charged")
+	after, err := quotaSvc.RowForUser(userID)
+	require.NoError(t, err)
+	assert.Equal(t, before.TrialRemainingCredits, after.TrialRemainingCredits, "local work burns no credits")
+}
+
+func TestRealChromeCoverLetterPDFVerifies(t *testing.T) {
+	if os.Getenv("ROD_BROWSER_BIN") == "" {
+		t.Skip("set ROD_BROWSER_BIN to run Chrome PDF tests")
+	}
+	ctx := context.Background()
+	svc, _, _, _, userID := newRealIntegrationService(t)
+	svc.Renderer = resume.NewPDFRenderer(svc.StylesDir)
+	body := "Dear Hiring Team,\n\nI am applying for the coordinator position.\n\nMy recent work covered scheduling and client support.\n\nKind regards,\nAna Rivera"
+	versionID, err := svc.SaveCoverLetter(ctx, userID, "Cover", body, documents.RenderContext{Language: "en"})
+	require.NoError(t, err)
+
+	rep, err := svc.VerifyVersionPDF(ctx, userID, versionID)
+	require.NoError(t, err)
+	assert.Empty(t, rep.Issues, "%+v", rep.Issues)
+	assert.True(t, rep.Extracted)
+	assert.GreaterOrEqual(t, rep.Pages, 1)
+}
+
+type brokenRenderer struct{ countingRenderer }
+
+func (*brokenRenderer) RenderResume(context.Context, *domain.ResumeProfile, string, string, *resume.RenderOptions) ([]byte, error) {
+	return []byte("%PDF-truncated"), nil
+}
+
+func TestUploadPayloadRejectsUnreadablePDF(t *testing.T) {
+	ctx := context.Background()
+	svc, _, userID := newTestService(t, &brokenRenderer{})
+	versionID, err := svc.CreateResumeFromProfile(ctx, userID, "Broken", documents.RenderContext{Language: "en"})
+	require.NoError(t, err)
+	_, err = svc.UploadPayloadForVersion(ctx, userID, versionID)
+	require.ErrorContains(t, err, "failed verification")
+
+	good, _, goodUser := newTestService(t, &countingRenderer{})
+	goodID, err := good.CreateResumeFromProfile(ctx, goodUser, "Good", documents.RenderContext{Language: "en"})
+	require.NoError(t, err)
+	payload, err := good.UploadPayloadForVersion(ctx, goodUser, goodID)
+	require.NoError(t, err)
+	assert.Equal(t, "application/pdf", payload.MediaType)
+}
+
+// Strict upload verification must never reject a valid Chrome-rendered document.
+func TestRealChromeUploadPayloadAcceptsValidDocuments(t *testing.T) {
+	if os.Getenv("ROD_BROWSER_BIN") == "" {
+		t.Skip("set ROD_BROWSER_BIN to run Chrome PDF tests")
+	}
+	ctx := context.Background()
+	svc, _, _, _, userID := newRealIntegrationService(t)
+	svc.Renderer = resume.NewPDFRenderer(svc.StylesDir)
+	profiles := map[string]*domain.ResumeProfile{
+		"long":   longProfile(),
+		"sparse": {PersonalInformation: domain.PersonalInformation{Name: "Li", Surname: "Wei"}},
+		"unicode": {
+			PersonalInformation: domain.PersonalInformation{Name: "Zoë", Surname: "Müller-Łukasiewicz", Email: "zoe@example.com"},
+			Summary:             "日本語の説明 — registered nurse & educator <10 years>",
+			ExperienceDetails:   []domain.ExperienceDetail{{Position: "Nurse", Company: "Hôpital", KeyResponsibilities: []string{"Soins aux patients (adultes)"}}},
+		},
+	}
+	for name, p := range profiles {
+		svc.LoadProfile = func(string) (*domain.ResumeProfile, error) { return p, nil }
+		id, err := svc.CreateResumeFromProfile(ctx, userID, name, documents.RenderContext{Language: "en"})
+		require.NoError(t, err, name)
+		payload, err := svc.UploadPayloadForVersion(ctx, userID, id)
+		require.NoError(t, err, name)
+		assert.Equal(t, "application/pdf", payload.MediaType, name)
+	}
+	id, err := svc.SaveCoverLetter(ctx, userID, "Cover", "Dear team,\n\nThank you.", documents.RenderContext{Language: "en"})
+	require.NoError(t, err)
+	_, err = svc.UploadPayloadForVersion(ctx, userID, id)
+	require.NoError(t, err)
+}

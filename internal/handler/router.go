@@ -192,6 +192,8 @@ func NewRouter(svc *Services) *chi.Mux {
 			r.Post("/{document_id}/resume-versions", documentsH.AppendResumeVersion)
 			r.Post("/{document_id}/cover-versions", documentsH.AppendCoverVersion)
 			r.Get("/versions/{version_id}/pdf", documentsH.DownloadPDF)
+			r.Get("/versions/{version_id}/pdf/verify", documentsH.VerifyPDF)
+			r.Get("/versions/{version_id}/docx", documentsH.DownloadDOCX)
 			r.Get("/versions/{version_id}/original", documentsH.DownloadOriginal)
 		})
 
