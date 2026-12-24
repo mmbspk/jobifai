@@ -197,6 +197,22 @@ Before going to production with resource metering enabled:
 - Raw cost, markup, and infrastructure vendor pricing are internal. They must not be
   exposed to end users.
 
+## Reconciling application costs
+
+Group attributed events by owner and application together. Failed event cost
+and estimated cost are overlapping subsets of attributed raw cost. Never add
+them again. Cache reads count provider events with cache_read_tokens above
+zero. A fully local reuse without a provider event does not count as a read.
+Unpriced events are reported separately. The per-application denominator
+includes every attributed application, including unsuccessful ones.
+
+For a worked example see TestEconomicsOverview_MixedOwnerRetryAndCachedUsage.
+The failed attempt, retry, other owner and render contribute 15 + 10 + 5 + 11
+micro-USD. The two owner/application pairs average 20.5 micro-USD each.
+For local work use the existing RecordServerWork pattern in
+internal/documents/version_export.go and pass a stable operation identity
+for retries of the same event. Never send document content as metadata.
+
 ## Related documents
 
 - [Stripe billing lifecycle](billing.md) — customer subscriptions, webhooks, top-ups.

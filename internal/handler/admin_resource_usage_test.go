@@ -311,6 +311,38 @@ func TestEconomicsOverview_UnifiedTotals(t *testing.T) {
 	assert.EqualValues(t, 15, resp["total_credits_burned"])
 }
 
+func TestEconomicsOverview_MixedOwnerRetryAndCachedUsage(t *testing.T) {
+	svc, db := newTestServices(t)
+	router := handler.NewRouter(svc)
+	tok := adminTokenFor(t, router, db, "admin-reconciliation@example.com")
+	a, b := createTestUser(t, db), createTestUser(t, db)
+	read := func() map[string]float64 {
+		w := authGet(t, router, "/api/admin/economics/overview?period=30d", tok)
+		require.Equal(t, http.StatusOK, w.Code)
+		var result struct {
+			Metrics map[string]float64 `json:"unit_economics"`
+		}
+		require.NoError(t, json.NewDecoder(w.Body).Decode(&result))
+		return result.Metrics
+	}
+	require.Zero(t, read()["raw_cost_per_application_usd"])
+	_, err := db.Exec(`INSERT INTO llm_usage_events
+		(id,user_id,application_id,operation_id,task,provider,requested_model,actual_model,success,cache_read_tokens,pricing_status,raw_cost_usd_micro)
+		VALUES ('failed',?,'same','op','score','mock','m','m',0,0,'priced',15),
+		('retry',?,'same','op','score','mock','m','m',1,8,'estimated',10),
+		('other',?,'same','op','score','mock','m','m',1,0,'priced',5)`, a, a, b)
+	require.NoError(t, err)
+	_, err = db.Exec(`INSERT INTO resource_usage_events(id,user_id,application_id,resource_type,pricing_status,raw_cost_usd_micro)
+		VALUES ('render',?,'same','document_render','priced',11),('local',?,'same','server_compute','unpriced',0)`, a, b)
+	require.NoError(t, err)
+	got := read()
+	for key, want := range map[string]float64{"attributed_applications": 2, "attributed_raw_cost_usd_micro": 41,
+		"failed_attributed_events": 1, "failed_attributed_cost_usd_micro": 15, "attributed_cache_read_events": 1,
+		"estimated_attributed_cost_usd_micro": 10, "unpriced_attributed_events": 1, "raw_cost_per_application_usd": 0.0000205} {
+		require.InDelta(t, want, got[key], 1e-12, key)
+	}
+}
+
 func TestEconomicsOverview_PricingCoverage(t *testing.T) {
 	svc, db := newTestServices(t)
 	router := handler.NewRouter(svc)
