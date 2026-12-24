@@ -10,6 +10,7 @@ import (
 	"github.com/go-rod/rod"
 	"github.com/go-rod/rod/lib/proto"
 	"github.com/user/jobifai/internal/domain"
+	"github.com/user/jobifai/internal/historymatch"
 	"github.com/user/jobifai/internal/recovery"
 	"golang.org/x/text/language"
 	"golang.org/x/text/language/display"
@@ -22,6 +23,18 @@ func fillAdaptiveControl(ctx context.Context, page *rod.Page, field SnapField, v
 	if len(profiles) > 0 {
 		profile = profiles[0]
 	}
+	h := historyFor(field)
+	if h != nil {
+		if field.BrowserField.Recovered != nil || field.BrowserField.Typeahead {
+			return FieldFillResult{Err: errAdaptiveQuestionReview}
+		}
+		if err := verifyHistory(ctx, page, field, profile, ""); err != nil {
+			return FieldFillResult{Err: err}
+		}
+		if match, ok := historymatch.Match(profile, h.Row); !ok || match.Value != value {
+			return FieldFillResult{Err: errAdaptiveQuestionReview}
+		}
+	}
 	if field.BrowserField != nil && field.BrowserField.Recovered != nil {
 		return fillRecoveredFormControl(ctx, page, field, value, profile)
 	}
@@ -31,6 +44,9 @@ func fillAdaptiveControl(ctx context.Context, page *rod.Page, field SnapField, v
 	currentField, err := currentAdaptiveControl(ctx, page, field)
 	if err != nil {
 		return FieldFillResult{Err: err}
+	}
+	if currentField.Typeahead && h != nil {
+		return FieldFillResult{Err: errAdaptiveQuestionReview}
 	}
 	if currentField.Typeahead {
 		result := fillAdaptiveTypeahead(ctx, page, currentField, value, adaptiveCityCountry(field, value, profile))
@@ -55,12 +71,15 @@ func fillAdaptiveControl(ctx context.Context, page *rod.Page, field SnapField, v
 			return fillAdaptivePolicyCheckbox(ctx, page, currentField, selections[0])
 		}
 	}
-	filled, err := page.Context(ctx).Eval(jsAdaptiveFillControl, currentField, value, selections)
+	filled, err := page.Context(ctx).Eval(jsAdaptiveFillControl, currentField, value, selections, h)
 	if err != nil {
 		return FieldFillResult{Err: err}
 	}
 	if filled == nil || !filled.Value.Bool() {
 		return FieldFillResult{Err: fmt.Errorf("adaptive: field %s did not retain the requested value", field.Ref)}
+	}
+	if err := verifyHistory(ctx, page, field, profile, value); err != nil {
+		return FieldFillResult{Err: err}
 	}
 	// Date pickers often reformat or clear a typed value once they settle;
 	// only a value still shown afterwards counts as filled.
@@ -418,7 +437,7 @@ const jsAdaptiveValueShown = `(field, value) => {` + jsLinkedInApplyContainerFn 
  return el.value===String(value)&&el.checkValidity();
 }`
 
-const jsAdaptiveFillControl = `(field, value, checkboxSelection) => {` + jsLinkedInApplyContainerFn + `
+const jsAdaptiveFillControl = `(field, value, checkboxSelection,history) => {` + jsLinkedInApplyContainerFn + jsHistoryRows + `
  const scope=resolveApplyContainer();
  if(!scope)return false;
  const normalized=s=>String(s||'').trim().toLowerCase();
@@ -499,6 +518,10 @@ const jsAdaptiveFillControl = `(field, value, checkboxSelection) => {` + jsLinke
  if(candidates.length!==1)return false;
  const el=candidates[0];
  if(el.disabled||el.readOnly)return false;
+ if(history){
+  const targets=historyRows(scope).filter(t=>t.id===field.id);
+  if(el.value||targets.length!==1||targets[0].blocked||targets[0].observed||!Object.entries(history.row).every(([key,v])=>(targets[0].row[key]||'')===v))return false;
+ }
  const view=el.ownerDocument.defaultView;
  let next=String(value);
  let proto=el.tagName==='SELECT'?view.HTMLSelectElement.prototype:el.tagName==='TEXTAREA'?view.HTMLTextAreaElement.prototype:view.HTMLInputElement.prototype;
