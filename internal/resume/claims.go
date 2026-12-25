@@ -86,6 +86,14 @@ func sourceYears(p *domain.ResumeProfile) map[string]bool {
 		text.WriteString(publication.Year)
 		text.WriteString(" ")
 	}
+	for _, presentation := range p.Presentations {
+		text.WriteString(presentation.Year)
+		text.WriteString(" ")
+	}
+	for _, grant := range p.Grants {
+		text.WriteString(grant.Year)
+		text.WriteString(" ")
+	}
 	return yearsIn(text.String())
 }
 

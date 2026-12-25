@@ -133,13 +133,15 @@ func TestNarrativeDatesMustMatchSourceAndEmployer(t *testing.T) {
 		{Position: "Nurse", Company: "City Hospital", EmploymentPeriod: "2010 - 2018"},
 		{Position: "Clinician", Company: "City Clinic", EmploymentPeriod: "2019 - 2021"},
 		{Position: "Assistant", Company: "Clinic", EmploymentPeriod: "2022 - 2023"},
-	}, EducationDetails: []domain.EducationDetail{{Institution: "College", YearOfCompletion: "2016"}}}
+	}, EducationDetails: []domain.EducationDetail{{Institution: "College", YearOfCompletion: "2016"}},
+		Presentations: []domain.Presentation{{Year: "2024", Conference: "Care Conference"}}}
 
-	assert.NoError(t, BlockingError(LetterFindings(src, "At City Clinic, I worked from 2019 to 2021. I graduated in 2016.", "")))
+	assert.NoError(t, BlockingError(LetterFindings(src, "At City Clinic, I worked from 2019 to 2021. I graduated in 2016 and presented at a conference in 2024.", "")))
 	assert.NoError(t, BlockingError(LetterFindings(src, "At Clinic, I worked from 2022 to 2023.", "")))
 	assert.Contains(t, codes(LetterFindings(src, "At City Clinic, I worked from 2010 to 2018.", ""), SeverityBlocking), "misattributed_date")
 	assert.Contains(t, codes(LetterFindings(src, "At City Clinic, I worked in 2023.", ""), SeverityBlocking), "misattributed_date")
-	assert.Contains(t, codes(LetterFindings(src, "At City Clinic, I worked in 2024.", ""), SeverityBlocking), "unsupported_date")
+	assert.Contains(t, codes(LetterFindings(src, "At City Clinic, I worked in 2024.", ""), SeverityBlocking), "misattributed_date")
+	assert.Contains(t, codes(LetterFindings(src, "At City Clinic, I worked in 2025.", ""), SeverityBlocking), "unsupported_date")
 
 	generated := src.Clone()
 	generated.Summary = "At City Clinic, I worked from 2010 to 2018."
