@@ -343,6 +343,82 @@ func TestEconomicsOverview_MixedOwnerRetryAndCachedUsage(t *testing.T) {
 	}
 }
 
+func TestEconomicsApplication_IncludesResourceCosts(t *testing.T) {
+	svc, db := newTestServices(t)
+	router := handler.NewRouter(svc)
+	tok := adminTokenFor(t, router, db, "admin-economics-application@example.com")
+	userID := createTestUser(t, db)
+	now := isoFmt(time.Now().UTC())
+
+	seedLLMEvent(t, db, userID, now, 2, false)
+	_, err := db.Exec(`UPDATE llm_usage_events
+		SET job_id='job-cost-1', raw_cost_usd_micro=100, loaded_cost_usd_micro=150
+		WHERE user_id=?`, userID)
+	require.NoError(t, err)
+
+	seedResourceEvent(t, db, userID, "browser_automation", now, 1, 100, true)
+	_, err = db.Exec(`UPDATE resource_usage_events
+		SET job_id='job-cost-1', raw_cost_usd_micro=40, loaded_cost_usd_micro=60,
+			unit='increment', pricing_status='priced'
+		WHERE user_id=? AND resource_type='browser_automation'`, userID)
+	require.NoError(t, err)
+
+	seedResourceEvent(t, db, userID, "document_render", now, 1, 1, true)
+	_, err = db.Exec(`UPDATE resource_usage_events
+		SET job_id='job-cost-1', raw_cost_usd_micro=25, loaded_cost_usd_micro=38,
+			unit='render', pricing_status='priced'
+		WHERE user_id=? AND resource_type='document_render'`, userID)
+	require.NoError(t, err)
+
+	seedResourceEvent(t, db, userID, "server_compute", now, 0, 125, false)
+	_, err = db.Exec(`UPDATE resource_usage_events
+		SET job_id='job-cost-1', raw_cost_usd_micro=0, loaded_cost_usd_micro=0,
+			credits_burned=0, pricing_status='unpriced',
+			work_category='document_readiness', unit='server_wall_ms'
+		WHERE user_id=? AND resource_type='server_compute'`, userID)
+	require.NoError(t, err)
+
+	seedResourceEvent(t, db, userID, "browser_automation", now, 90, 999, true)
+	_, err = db.Exec(`UPDATE resource_usage_events
+		SET job_id='different-job', raw_cost_usd_micro=900, loaded_cost_usd_micro=1000
+		WHERE user_id=? AND resource_type='browser_automation' AND duration_ms=999`, userID)
+	require.NoError(t, err)
+
+	w := authGet(t, router, "/api/admin/economics/application/job-cost-1", tok)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	var resp struct {
+		JobID                      string `json:"job_id"`
+		Calls                      int64  `json:"calls"`
+		RawCostUSDMicro            int64  `json:"raw_cost_usd_micro"`
+		LoadedCostUSDMicro         int64  `json:"loaded_cost_usd_micro"`
+		CreditsBurned              int64  `json:"credits_burned"`
+		ResourceEvents             int64  `json:"resource_events"`
+		ResourceRawCostUSDMicro    int64  `json:"resource_raw_cost_usd_micro"`
+		ResourceLoadedCostUSDMicro int64  `json:"resource_loaded_cost_usd_micro"`
+		ResourceCreditsBurned      int64  `json:"resource_credits_burned"`
+		ServerUnpricedEvents       int64  `json:"server_unpriced_events"`
+		ServerUnpricedMS           int64  `json:"server_unpriced_ms"`
+		TotalRawCostUSDMicro       int64  `json:"total_raw_cost_usd_micro"`
+		TotalLoadedCostUSDMicro    int64  `json:"total_loaded_cost_usd_micro"`
+		TotalCreditsBurned         int64  `json:"total_credits_burned"`
+	}
+	require.NoError(t, json.NewDecoder(w.Body).Decode(&resp))
+	assert.Equal(t, "job-cost-1", resp.JobID)
+	assert.EqualValues(t, 1, resp.Calls)
+	assert.EqualValues(t, 100, resp.RawCostUSDMicro)
+	assert.EqualValues(t, 150, resp.LoadedCostUSDMicro)
+	assert.EqualValues(t, 2, resp.CreditsBurned)
+	assert.EqualValues(t, 3, resp.ResourceEvents)
+	assert.EqualValues(t, 65, resp.ResourceRawCostUSDMicro)
+	assert.EqualValues(t, 98, resp.ResourceLoadedCostUSDMicro)
+	assert.EqualValues(t, 2, resp.ResourceCreditsBurned)
+	assert.EqualValues(t, 1, resp.ServerUnpricedEvents)
+	assert.EqualValues(t, 125, resp.ServerUnpricedMS)
+	assert.EqualValues(t, 165, resp.TotalRawCostUSDMicro)
+	assert.EqualValues(t, 248, resp.TotalLoadedCostUSDMicro)
+	assert.EqualValues(t, 4, resp.TotalCreditsBurned)
+}
+
 func TestEconomicsOverview_PricingCoverage(t *testing.T) {
 	svc, db := newTestServices(t)
 	router := handler.NewRouter(svc)
