@@ -17,10 +17,19 @@ func EffectiveStylesheet(stylesDir, marketDir, market, styleName string) (cssOve
 	if market != "" && marketDir != "" {
 		m := resume.LoadMarketByName(marketDir, market)
 		if m != nil && m.CSSFile != "" {
-			data, readErr := os.ReadFile(m.CSSFile)
-			if readErr == nil {
-				snap := resume.ExpandStylesheetImports(string(data), filepath.Dir(m.CSSFile))
-				return m.CSSFile, snap, nil
+			candidates := []string{m.CSSFile}
+			if !filepath.IsAbs(m.CSSFile) {
+				candidates = append(candidates,
+					filepath.Join(filepath.Dir(marketDir), m.CSSFile),
+					filepath.Join(marketDir, m.CSSFile),
+				)
+			}
+			for _, cssPath := range candidates {
+				data, readErr := os.ReadFile(cssPath)
+				if readErr == nil {
+					snap := resume.ExpandStylesheetImports(string(data), filepath.Dir(cssPath))
+					return cssPath, snap, nil
+				}
 			}
 		}
 	}

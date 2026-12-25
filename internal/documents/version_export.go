@@ -36,6 +36,11 @@ func (s *Service) versionLines(ctx context.Context, userID, versionID string, fo
 	if err != nil {
 		return nil, nil, err
 	}
+	return versionLinesForVersion(p, forPDF)
+}
+
+func versionLinesForVersion(p InsertVersionParams, forPDF bool) ([]string, []DocxLink, error) {
+	var err error
 	switch p.ContentKind {
 	case ContentResumeJSON:
 		var rc ResumeContent
@@ -89,8 +94,19 @@ func (s *Service) DOCXBytes(ctx context.Context, userID, versionID string) (data
 // new billable render.
 func (s *Service) VerifyVersionPDF(ctx context.Context, userID, versionID string) (_ PDFReport, err error) {
 	started := time.Now()
-	defer func() { s.meterServerWork(ctx, userID, "pdf_verification", started, err == nil) }()
-	lines, _, err := s.versionLines(ctx, userID, versionID, true)
+	category := "pdf_verification"
+	cacheHit := false
+	defer func() {
+		if cacheHit {
+			category = "pdf_verification_cache_hit"
+		}
+		s.meterServerWork(ctx, userID, category, started, err == nil)
+	}()
+	_, _, version, err := s.Store.GetVersionRow(ctx, userID, versionID)
+	if err != nil {
+		return PDFReport{}, err
+	}
+	lines, _, err := versionLinesForVersion(version, true)
 	if err != nil {
 		return PDFReport{}, err
 	}
@@ -98,5 +114,6 @@ func (s *Service) VerifyVersionPDF(ctx context.Context, userID, versionID string
 	if err != nil {
 		return PDFReport{}, err
 	}
-	return VerifyPDF(data, lines, MaxVerifiedPDFBytes), nil
+	report, cacheHit := s.verifyPDFWithCache(userID, data, lines, version)
+	return report, nil
 }

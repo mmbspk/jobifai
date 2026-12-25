@@ -137,7 +137,7 @@ func (s *Service) Readiness(ctx context.Context, uid, vid string) (_ ReadinessRe
 	if err != nil {
 		return r, err
 	}
-	pdf := VerifyPDF(data, tokens, r.Limit)
+	pdf, _ := s.verifyPDFWithCache(uid, data, tokens, v)
 	r.Pages, r.Bytes, r.Readable, r.Blocked = pdf.Pages, pdf.Bytes, pdf.Extracted, pdf.Rejected()
 	seen := map[string]bool{}
 	for _, issue := range pdf.Issues {
