@@ -58,6 +58,26 @@ func TestDetectFindsGapsWithoutProposingValues(t *testing.T) {
 	}
 }
 
+func TestEquivalentReviewQuestionsStayScopedAndEditable(t *testing.T) {
+	p := &domain.ResumeProfile{Certifications: []domain.Certification{{ID: "cert", Name: "CPR", Issuer: "College"}}}
+	for _, id := range []string{"first", "second"} {
+		p.ExperienceDetails = append(p.ExperienceDetails, domain.ExperienceDetail{ID: id, Company: "Same", Location: "Perth", KeyResponsibilities: []string{"Helped with records", "Helped  with records"}})
+	}
+	all := Detect(p, asOf)
+	if len(all) != 5 || len(VisiblePrompts(all, nil)) != 3 || kinds(all)["missing_credential_date"] != 1 {
+		t.Fatal(all)
+	}
+	saved := map[string]Response{all[1].ID: {SourceRevision: all[1].SourceRevision}}
+	got := VisiblePrompts(all, saved)
+	if len(got) != 3 || got[0].ID != all[1].ID || got[1].RecordID != "second" {
+		t.Fatal(got)
+	}
+	saved[all[1].ID] = Response{SourceRevision: "stale"}
+	if len(VisiblePrompts(all, saved)) != 4 {
+		t.Fatal("a stale response hid a current question")
+	}
+}
+
 func TestDetectIsStableAndSkipsCompleteOrUnidentifiedRecords(t *testing.T) {
 	complete := &domain.ResumeProfile{ExperienceDetails: []domain.ExperienceDetail{{
 		ID: "r1", Position: "Teacher", Company: "School", Location: "Perth", EmploymentPeriod: "Jan 2020 - Dec 2021",
