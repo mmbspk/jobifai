@@ -30,6 +30,7 @@ var (
 	// other bare numbers are not treated as metrics.
 	reMetric = regexp.MustCompile(`(?i)(?:[$£€]\s?\d[\d,]*(?:\.\d+)?\s?(?:k|m|bn|million|billion|thousand)?|\d[\d,]*(?:\.\d+)?\s?(?:%|percent|k\b|m\b|bn\b|million|billion|thousand|x\b)|\d[\d,]*\s+(?:clients|customers|users|staff|people|employees|patients|students|team members|direct reports|reports|members|stores|sites|projects))`)
 	reLeader = regexp.MustCompile(`(?i)\b(led|leading|lead|managed|managing|owned|headed|directed|founded|supervised|oversaw|spearheaded)\b`)
+	reYear   = regexp.MustCompile(`\b(?:18|19|20|21)\d{2}\b`)
 )
 
 func normalizeMetric(m string) string {
@@ -42,6 +43,93 @@ func metricsIn(text string) map[string]bool {
 	out := map[string]bool{}
 	for _, m := range reMetric.FindAllString(text, -1) {
 		out[normalizeMetric(m)] = true
+	}
+	return out
+}
+
+func yearsIn(text string) map[string]bool {
+	out := map[string]bool{}
+	metrics := reMetric.FindAllStringIndex(text, -1)
+	for _, match := range reYear.FindAllStringIndex(text, -1) {
+		isMetric := false
+		for _, metric := range metrics {
+			if match[0] >= metric[0] && match[1] <= metric[1] {
+				isMetric = true
+				break
+			}
+		}
+		if !isMetric {
+			out[text[match[0]:match[1]]] = true
+		}
+	}
+	return out
+}
+
+func sourceYears(p *domain.ResumeProfile) map[string]bool {
+	var text strings.Builder
+	text.WriteString(profileText(p))
+	for _, role := range p.ExperienceDetails {
+		text.WriteString(role.EmploymentPeriod)
+		text.WriteString(" ")
+	}
+	for _, education := range p.EducationDetails {
+		text.WriteString(education.StartDate)
+		text.WriteString(" ")
+		text.WriteString(education.YearOfCompletion)
+		text.WriteString(" ")
+	}
+	for _, credential := range p.Certifications {
+		text.WriteString(credential.Date)
+		text.WriteString(" ")
+	}
+	for _, publication := range p.Publications {
+		text.WriteString(publication.Year)
+		text.WriteString(" ")
+	}
+	return yearsIn(text.String())
+}
+
+func unsupportedYearFindings(text string, allowed map[string]bool, path string) []Finding {
+	var out []Finding
+	for year := range yearsIn(text) {
+		if !allowed[year] {
+			out = append(out, Finding{SeverityBlocking, "unsupported_date", path, fmt.Sprintf("the year %q is not supported by the source profile", year)})
+		}
+	}
+	return out
+}
+
+func attributedYearFindings(source *domain.ResumeProfile, text, path string, allowed map[string]bool) []Finding {
+	var out []Finding
+	for _, sentence := range attributionBreak.Split(text, -1) {
+		sentenceYears := yearsIn(sentence)
+		if len(sentenceYears) == 0 {
+			continue
+		}
+		employerYears := map[string]bool{}
+		matchedEmployer := false
+		for _, role := range source.ExperienceDetails {
+			company := strings.TrimSpace(role.Company)
+			if company == "" {
+				continue
+			}
+			match := regexp.MustCompile(`(?i)\b(?:at|with|for)\s+` + regexp.QuoteMeta(company) + `(?:[^\pL\pN]|$)`)
+			if !match.MatchString(sentence) {
+				continue
+			}
+			matchedEmployer = true
+			for year := range yearsIn(role.EmploymentPeriod + " " + strings.Join(role.KeyResponsibilities, " ")) {
+				employerYears[year] = true
+			}
+		}
+		if !matchedEmployer {
+			continue
+		}
+		for year := range sentenceYears {
+			if allowed[year] && !employerYears[year] {
+				out = append(out, Finding{SeverityBlocking, "misattributed_date", path, fmt.Sprintf("the named employer does not support the year %q", year)})
+			}
+		}
 	}
 	return out
 }
@@ -112,6 +200,7 @@ func ClaimFindings(source, generated *domain.ResumeProfile, jobDesc string) []Fi
 	}
 	var out []Finding
 	allowed := metricsIn(profileText(source))
+	allowedYears := sourceYears(source)
 
 	check := func(loc, text string, evidence map[string]bool) {
 		for m := range metricsIn(text) {
@@ -121,6 +210,8 @@ func ClaimFindings(source, generated *domain.ResumeProfile, jobDesc string) []Fi
 		}
 	}
 	check("/summary", generated.Summary, allowed)
+	out = append(out, unsupportedYearFindings(generated.Summary, allowedYears, "/summary")...)
+	out = append(out, attributedYearFindings(source, generated.Summary, "/summary", allowedYears)...)
 	out = append(out, attributedMetrics(source, generated.Summary, "/summary")...)
 	out = append(out, narrativeFindings(source, generated.Summary, "/summary")...)
 	for i, r := range generated.ExperienceDetails {
@@ -131,9 +222,14 @@ func ClaimFindings(source, generated *domain.ResumeProfile, jobDesc string) []Fi
 		}
 		srcLeads := hasSrc && claimsLeadership(strings.Join(src.KeyResponsibilities, " ")+" "+src.Position)
 		roleMetrics := metricsIn(strings.Join(src.KeyResponsibilities, "\n"))
+		roleYears := map[string]bool{}
+		if hasSrc {
+			roleYears = yearsIn(src.Position + " " + src.Company + " " + src.EmploymentPeriod + " " + strings.Join(src.KeyResponsibilities, " ") + " " + strings.Join(src.SkillsAcquired, " "))
+		}
 		for j, b := range r.KeyResponsibilities {
 			loc := fmt.Sprintf("/experience_details/%d/key_responsibilities/%d", i, j)
 			check(loc, b, roleMetrics)
+			out = append(out, unsupportedYearFindings(b, roleYears, loc)...)
 			if !srcLeads && claimsLeadership(b) {
 				out = append(out, Finding{SeverityBlocking, "ownership_inflation", loc, "claims leadership or ownership that this role's profile text does not show"})
 			}
@@ -141,6 +237,7 @@ func ClaimFindings(source, generated *domain.ResumeProfile, jobDesc string) []Fi
 	}
 	for i, project := range generated.Projects {
 		var evidence map[string]bool
+		var evidenceText string
 		for _, original := range source.Projects {
 			if normalizeName(original.Name) != normalizeName(project.Name) || original.Link != project.Link {
 				continue
@@ -148,11 +245,14 @@ func ClaimFindings(source, generated *domain.ResumeProfile, jobDesc string) []Fi
 			if evidence != nil {
 				// Duplicate identities cannot establish which project supplied the figure.
 				evidence = nil
+				evidenceText = ""
 				break
 			}
 			evidence = metricsIn(original.Description)
+			evidenceText = original.Description
 		}
 		check(fmt.Sprintf("/projects/%d/description", i), project.Description, evidence)
+		out = append(out, unsupportedYearFindings(project.Description, yearsIn(evidenceText), fmt.Sprintf("/projects/%d/description", i))...)
 	}
 	// Validate a whole source record so duplicate names cannot be combined
 	// to manufacture a new issuer, date or current status.
@@ -172,6 +272,7 @@ func ClaimFindings(source, generated *domain.ResumeProfile, jobDesc string) []Fi
 		}
 	}
 	out = append(out, editorialFindings(source, generated, jobDesc)...)
+	sortFindings(out)
 	return out
 }
 
@@ -249,6 +350,9 @@ func LetterFindings(source *domain.ResumeProfile, letter, _ string) []Finding {
 	}
 	allowed := metricsIn(profileText(source) + "\n" + computeExperienceContext(source))
 	out := narrativeFindings(source, letter, "/cover_letter")
+	allowedYears := sourceYears(source)
+	out = append(out, unsupportedYearFindings(letter, allowedYears, "/cover_letter")...)
+	out = append(out, attributedYearFindings(source, letter, "/cover_letter", allowedYears)...)
 	out = append(out, attributedMetrics(source, letter, "/cover_letter")...)
 	for m := range metricsIn(letter) {
 		if !allowed[m] {
