@@ -150,3 +150,20 @@ func TestNarrativeDatesMustMatchSourceAndEmployer(t *testing.T) {
 	generated.ExperienceDetails[1].KeyResponsibilities = []string{"At City Clinic, I worked from 2010 to 2018."}
 	assert.Contains(t, codes(ClaimFindings(src, &generated, ""), SeverityBlocking), "unsupported_date")
 }
+
+func TestEmployerAttributionKeepsAbbreviationPeriodsInSentence(t *testing.T) {
+	source := &domain.ResumeProfile{ExperienceDetails: []domain.ExperienceDetail{
+		{Company: "City Hospital Ltd.", EmploymentPeriod: "2020 - 2021"},
+		{Company: "Other Clinic", EmploymentPeriod: "2010 - 2012", KeyResponsibilities: []string{"Served 100 patients"}},
+	}}
+	text := "At City Hospital Ltd. I served 100 patients in 2010."
+	letterFindings := LetterFindings(source, text, "")
+	assert.Contains(t, codes(letterFindings, SeverityBlocking), "misattributed_metric")
+	assert.Contains(t, codes(letterFindings, SeverityBlocking), "misattributed_date")
+
+	generated := source.Clone()
+	generated.Summary = text
+	claimFindings := ClaimFindings(source, &generated, "")
+	assert.Contains(t, codes(claimFindings, SeverityBlocking), "misattributed_metric")
+	assert.Contains(t, codes(claimFindings, SeverityBlocking), "misattributed_date")
+}

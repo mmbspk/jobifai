@@ -109,7 +109,7 @@ func unsupportedYearFindings(text string, allowed map[string]bool, path string) 
 
 func attributedYearFindings(source *domain.ResumeProfile, text, path string, allowed map[string]bool) []Finding {
 	var out []Finding
-	for _, sentence := range attributionBreak.Split(text, -1) {
+	for _, sentence := range attributionSentences(source, text) {
 		sentenceYears := yearsIn(sentence)
 		if len(sentenceYears) == 0 {
 			continue
@@ -142,6 +142,34 @@ func attributedYearFindings(source *domain.ResumeProfile, text, path string, all
 	return out
 }
 
+func attributionSentences(source *domain.ResumeProfile, text string) []string {
+	protectedPeriods := map[int]bool{}
+	for _, role := range source.ExperienceDetails {
+		company := strings.TrimSpace(role.Company)
+		if company == "" {
+			continue
+		}
+		companyPattern := regexp.MustCompile(`(?i)` + regexp.QuoteMeta(company))
+		for _, match := range companyPattern.FindAllStringIndex(text, -1) {
+			for i := match[0]; i < match[1]; i++ {
+				if text[i] == '.' {
+					protectedPeriods[i] = true
+				}
+			}
+		}
+	}
+	var sentences []string
+	start := 0
+	for _, boundary := range attributionBreak.FindAllStringIndex(text, -1) {
+		if text[boundary[0]] == '.' && protectedPeriods[boundary[0]] {
+			continue
+		}
+		sentences = append(sentences, text[start:boundary[0]])
+		start = boundary[1]
+	}
+	return append(sentences, text[start:])
+}
+
 func profileText(p *domain.ResumeProfile) string {
 	var b strings.Builder
 	b.WriteString(p.Summary + "\n" + strings.Join(p.Skills, " ") + "\n")
@@ -161,7 +189,7 @@ func profileText(p *domain.ResumeProfile) string {
 func attributedMetrics(source *domain.ResumeProfile, text, path string) []Finding {
 	var findings []Finding
 	all := metricsIn(profileText(source))
-	for _, sentence := range attributionBreak.Split(text, -1) {
+	for _, sentence := range attributionSentences(source, text) {
 		if len(metricsIn(sentence)) == 0 {
 			continue
 		}
