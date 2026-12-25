@@ -108,12 +108,7 @@ func ForScoringJob(p *domain.ResumeProfile, jobDesc string) domain.ResumeProfile
 		}
 		out.Certifications = append(out.Certifications, domain.Certification{Name: c.Name, Issuer: c.Issuer, Date: c.Date})
 	}
-	for i, l := range p.Languages {
-		if i >= scoringMaxLanguages {
-			break
-		}
-		out.Languages = append(out.Languages, domain.Language{Language: l.Language, Proficiency: l.Proficiency})
-	}
+	out.Languages = selectLanguages(p.Languages, job)
 	out.Projects = selectProjects(p.Projects, job)
 	for _, pub := range p.Publications {
 		if len(out.Publications) >= scoringMaxPublications {
@@ -241,6 +236,27 @@ func selectProjects(projects []domain.Project, job map[string]bool) []domain.Pro
 		if len(job) == 0 || overlap(job, p.Name+" "+p.Description+" "+strings.Join(p.Technologies, " ")) > 0 {
 			out = append(out, domain.Project{Name: p.Name, Technologies: p.Technologies})
 		}
+	}
+	return out
+}
+
+func selectLanguages(languages []domain.Language, job map[string]bool) []domain.Language {
+	indexes := make([]int, len(languages))
+	for i := range languages {
+		indexes[i] = i
+	}
+	if len(indexes) > scoringMaxLanguages {
+		sort.SliceStable(indexes, func(i, j int) bool {
+			a, b := languages[indexes[i]], languages[indexes[j]]
+			return overlap(job, a.Language+" "+a.Proficiency) > overlap(job, b.Language+" "+b.Proficiency)
+		})
+		indexes = indexes[:scoringMaxLanguages]
+		sort.Ints(indexes)
+	}
+	out := make([]domain.Language, 0, len(indexes))
+	for _, i := range indexes {
+		l := languages[i]
+		out = append(out, domain.Language{Language: l.Language, Proficiency: l.Proficiency})
 	}
 	return out
 }

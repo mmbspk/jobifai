@@ -66,6 +66,19 @@ func TestForScoringJob_TransferableSkillFromOlderRole(t *testing.T) {
 	assert.Contains(t, got, "patient communication")
 }
 
+func TestForScoringJob_PrioritizesRequiredLanguageBeyondDefaultLimit(t *testing.T) {
+	p := &domain.ResumeProfile{}
+	for i := 0; i < 8; i++ {
+		p.Languages = append(p.Languages, domain.Language{Language: fmt.Sprintf("Language %d", i), Proficiency: "Basic"})
+	}
+	p.Languages = append(p.Languages, domain.Language{Language: "Spanish", Proficiency: "Fluent"})
+
+	out := resume.ForScoringJob(p, "Fluent Spanish required")
+	require.Len(t, out.Languages, 8)
+	require.Equal(t, "Spanish", out.Languages[7].Language)
+	require.Equal(t, "Fluent", out.Languages[7].Proficiency)
+}
+
 func TestForScoringJob_StaysBoundedForVeryLongProfiles(t *testing.T) {
 	p := &domain.ResumeProfile{}
 	for i := 0; i < 60; i++ {
