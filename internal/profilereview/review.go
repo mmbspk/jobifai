@@ -38,6 +38,7 @@ type Prompt struct {
 	IntendedUse    string   `json:"intended_use"`
 	SourceRevision string   `json:"-"`
 	OriginalLine   string   `json:"original_line,omitempty"`
+	OriginalValue  string   `json:"original_value,omitempty"`
 	AnswerKinds    []string `json:"answer_kinds,omitempty"`
 	// Statements already confirmed for the same employer; context only.
 	ConfirmedStatements []string `json:"confirmed_statements,omitempty"`
@@ -57,7 +58,7 @@ func newPrompt(section, recordID, kind, field, label, question, source, use stri
 	return Prompt{
 		ID: promptID(recordID, kind, field), Kind: kind, Section: section, RecordID: recordID,
 		Field: field, Label: label, Requirement: Optional, Question: question,
-		Source: source, IntendedUse: use,
+		Source: source, IntendedUse: use, SourceRevision: promptID(recordID, kind, field+":"+label),
 	}
 }
 
@@ -84,8 +85,10 @@ func Detect(profile *domain.ResumeProfile, asOf time.Time) []Prompt {
 		}
 		if p := partialPeriod(role.EmploymentPeriod, asOf); p != "" {
 			out = append(out, newPrompt("experience", role.ID, "partial_dates", "employment_period", name,
-				fmt.Sprintf("The dates for %q are %s. Add the months if you know them.", name, p),
+				fmt.Sprintf("The dates for %q are %s. If you know them, enter the complete corrected start and end dates, including months.", name, p),
 				src, "Used to calculate how long you held the role; unknown months are never assumed."))
+			out[len(out)-1].OriginalValue = role.EmploymentPeriod
+			out[len(out)-1].SourceRevision = promptID(role.ID, "partial_dates", "employment_period:"+role.EmploymentPeriod)
 		}
 		for i, line := range role.KeyResponsibilities {
 			if !isVague(line) {
@@ -232,6 +235,12 @@ func (r Response) Validate(p Prompt) error {
 		}
 		if len([]rune(r.Text)) > MaxAnswerLength {
 			return fmt.Errorf("answer is longer than %d characters", MaxAnswerLength)
+		}
+		if p.Kind == "partial_dates" {
+			lo, hi, maxKnown, _, ok := facts.CompletedMonths([]string{r.Text}, time.Now())
+			if !ok || !maxKnown || lo != hi {
+				return fmt.Errorf("answer must be a complete, supported date range")
+			}
 		}
 		if len(p.AnswerKinds) > 0 {
 			ok := false

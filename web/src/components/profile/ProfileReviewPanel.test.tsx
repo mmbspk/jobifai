@@ -33,6 +33,36 @@ describe('ProfileReviewPanel', () => {
     expect(reviewedDraft(profile, { ...answer, response: { ...answer.response!, answer_kind: 'confidential' } })).toBeNull()
     expect(reviewedDraft(profile, { ...answer, response: undefined })).toBeNull()
   })
+  it('promotes field-level answers only to the matching empty profile fields', () => {
+    const profile = {
+      experience_details: [{ id: 'r1', position: 'Teacher', company: 'School', employment_period: '2019 - 2021' }],
+      education_details: [{ id: 'e1', education_level: 'Bachelor' }],
+      certifications: [{ id: 'c1', name: 'First Aid' }],
+    }
+    const answered = (text: string, changes: Partial<ProfileReviewItem>) => ({
+      ...item,
+      response: { status: 'answered' as const, text },
+      ...changes,
+    })
+    expect(reviewedDraft(profile, answered('Jan 2019 - Dec 2021', {
+      kind: 'partial_dates', field: 'employment_period', label: 'Teacher at School', original_value: '2019 - 2021',
+    }))?.experience_details?.[0].employment_period).toBe('Jan 2019 - Dec 2021')
+    expect(reviewedDraft(profile, answered('North College', {
+      section: 'education', kind: 'missing_institution', field: 'institution', record_id: 'e1', label: 'Bachelor',
+    }))?.education_details?.[0].institution).toBe('North College')
+    expect(reviewedDraft(profile, answered('2024', {
+      section: 'education', kind: 'missing_completion', field: 'year_of_completion', record_id: 'e1', label: 'Bachelor',
+    }))?.education_details?.[0].year_of_completion).toBe('2024')
+    expect(reviewedDraft(profile, answered('College of First Aid', {
+      section: 'certifications', kind: 'missing_issuer', field: 'issuer', record_id: 'c1', label: 'First Aid',
+    }))?.certifications?.[0].issuer).toBe('College of First Aid')
+    expect(reviewedDraft(profile, answered('expires 2027', {
+      section: 'certifications', kind: 'missing_credential_date', field: 'date', record_id: 'c1', label: 'First Aid',
+    }))?.certifications?.[0].date).toBe('expires 2027')
+    expect(reviewedDraft(profile, answered('Feb 2019 - Dec 2021', {
+      kind: 'partial_dates', field: 'employment_period', label: 'Teacher at School', original_value: 'Jan 2020 - Dec 2022',
+    }))).toBeNull()
+  })
   it('previews and saves an answer, and states it is optional', async () => {
     vi.spyOn(settingsApi.resume, 'review').mockResolvedValue({ prompts: [item], resolved: [] })
     const respond = vi.spyOn(settingsApi.resume, 'respondToReview').mockResolvedValue({ status: 'answered' })

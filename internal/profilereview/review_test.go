@@ -20,6 +20,48 @@ func TestReviewRevisionBindsAchievementWithoutLosingPriorResponse(t *testing.T) 
 	}
 }
 
+func TestPartialDateAnswersArePreciseAndRevisionBound(t *testing.T) {
+	profile := &domain.ResumeProfile{ExperienceDetails: []domain.ExperienceDetail{{
+		ID: "role", Position: "Teacher", EmploymentPeriod: "2019 - 2021",
+	}}}
+	before := Detect(profile, asOf)
+	var partial Prompt
+	for _, p := range before {
+		if p.Kind == "partial_dates" {
+			partial = p
+			break
+		}
+	}
+	if partial.ID == "" || partial.OriginalValue != "2019 - 2021" || partial.SourceRevision == "" {
+		t.Fatalf("partial-date prompt should retain its source value: %+v", before)
+	}
+	if err := (Response{Status: StatusAnswered, Text: "Jan 2019 - Dec 2021"}).Validate(partial); err != nil {
+		t.Fatalf("complete month-precision dates should be accepted: %v", err)
+	}
+	if err := (Response{Status: StatusAnswered, Text: "2019 - 2021"}).Validate(partial); err == nil {
+		t.Fatal("year-only bounds must not be accepted as a precise correction")
+	}
+
+	profile.ExperienceDetails[0].EmploymentPeriod = "Jan 2019 - Dec 2021"
+	for _, p := range Detect(profile, asOf) {
+		if p.Kind == "partial_dates" {
+			t.Fatalf("precise dates should resolve the prompt: %+v", p)
+		}
+	}
+	profile.ExperienceDetails[0].EmploymentPeriod = "2020 - 2022"
+	changed := Detect(profile, asOf)
+	var changedPartial Prompt
+	for _, p := range changed {
+		if p.Kind == "partial_dates" {
+			changedPartial = p
+			break
+		}
+	}
+	if changedPartial.ID == "" || changedPartial.SourceRevision == partial.SourceRevision || changedPartial.OriginalValue != "2020 - 2022" {
+		t.Fatalf("changed dates must create a new source revision: %+v", changed)
+	}
+}
+
 func kinds(ps []Prompt) map[string]int {
 	m := map[string]int{}
 	for _, p := range ps {
