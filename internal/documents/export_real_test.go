@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -73,6 +74,98 @@ func TestRealChromePrioritisedSectionsUseStoredReadingOrder(t *testing.T) {
 			reopenedDOCX, err := svc.DOCXBytes(ctx, userID, id)
 			require.NoError(t, err)
 			require.Equal(t, docx, reopenedDOCX, "DOCX reopens from the saved version, not the live profile")
+		})
+	}
+}
+
+func TestRealChromeBundledMarketDefaultsVerifyResumeAndCoverLetter(t *testing.T) {
+	if os.Getenv("ROD_BROWSER_BIN") == "" {
+		t.Skip("set ROD_BROWSER_BIN to run Chrome PDF tests")
+	}
+
+	ctx := context.Background()
+	svc, _, _, _, userID := newRealIntegrationService(t)
+	svc.Renderer = resume.NewPDFRenderer(svc.StylesDir)
+	svc.Biller = nil
+	profile := longProfile()
+	profile.PersonalInformation.Name = "Ana-María Zoë"
+	profile.PersonalInformation.Surname = "Müller Rivera-Santos"
+	profile.Summary = "Coordinator supporting clients in Montréal, München and São Paulo."
+	for i := range profile.ExperienceDetails {
+		profile.ExperienceDetails[i].Company = "Harbor Services"
+	}
+	profile.ExperienceDetails[0].EmploymentPeriod = "2018 to 2020"
+	profile.EducationDetails = []domain.EducationDetail{
+		{EducationLevel: "Bachelor of Arts", FieldOfStudy: "History", Institution: "Université de Montréal", YearOfCompletion: "2017"},
+		{EducationLevel: "Certificate", FieldOfStudy: "Client Services", Institution: "München Institute for Continuing Studies", YearOfCompletion: "2021"},
+	}
+	profile.Certifications = []domain.Certification{{Name: "Service Coordination", Issuer: "Regional Council", Date: "2022"}}
+	svc.LoadProfile = func(string) (*domain.ResumeProfile, error) { return profile, nil }
+
+	markets := map[string]string{
+		"Australia":      "style_au.css",
+		"France":         "style_fr.css",
+		"Germany":        "style_de.css",
+		"Generic":        "",
+		"India":          "style_in.css",
+		"Nordics":        "style_nordics.css",
+		"Pakistan":       "style_pk.css",
+		"United Kingdom": "style_uk.css",
+		"United States":  "style_us.css",
+	}
+	for market, cssFile := range markets {
+		t.Run(market, func(t *testing.T) {
+			rc := documents.RenderContext{Language: "en", Market: market}
+			versionID, err := svc.CreateResumeFromProfile(ctx, userID, market, rc)
+			require.NoError(t, err)
+
+			_, _, row, err := svc.Store.GetVersionRow(ctx, userID, versionID)
+			require.NoError(t, err)
+			require.Equal(t, market, row.Market)
+			require.Empty(t, row.StyleName, "exercise the bundled market default")
+			if cssFile == "" {
+				require.Empty(t, row.CSSFilePath, "Generic uses the built-in default stylesheet")
+			} else {
+				require.Equal(t, cssFile, filepath.Base(row.CSSFilePath), "market CSS must be loaded")
+			}
+
+			report, err := svc.VerifyVersionPDF(ctx, userID, versionID)
+			require.NoError(t, err)
+			require.True(t, report.Extracted)
+			require.GreaterOrEqual(t, report.Pages, 2, "long resume must paginate for %s", market)
+			require.Empty(t, report.Issues, "valid %s market PDF must pass verification", market)
+
+			pdf, _, _, err := svc.PDFBytes(ctx, userID, versionID)
+			require.NoError(t, err)
+			text, err := resume.TextFromReader(bytes.NewReader(pdf), "resume.pdf")
+			require.NoError(t, err)
+			require.Contains(t, text, "Coordinator 0")
+			require.Contains(t, text, "Coordinator 13")
+			require.Contains(t, text, "Müller Rivera-Santos")
+			require.Contains(t, text, "Université de Montréal")
+			require.Contains(t, text, "Harbor Services")
+			require.Less(t, strings.Index(text, "Coordinator 0"), strings.Index(text, "Coordinator 13"),
+				"PDF reading order must remain chronological for %s", market)
+
+			docx, err := svc.DOCXBytes(ctx, userID, versionID)
+			require.NoError(t, err)
+			docxLines, _, err := documents.ReadDOCX(docx)
+			require.NoError(t, err)
+			docxText := strings.Join(docxLines, "\n")
+			require.Contains(t, docxText, "Coordinator 0")
+			require.Contains(t, docxText, "Coordinator 13")
+			require.Contains(t, docxText, "Müller Rivera-Santos")
+			require.Contains(t, docxText, "München Institute for Continuing Studies")
+
+			coverID, err := svc.SaveCoverLetter(ctx, userID, "Cover "+market,
+				"Dear Hiring Team,\n\nI am applying for the coordinator position. My experience includes scheduling and client support.\n\nKind regards,\nAna Rivera",
+				rc)
+			require.NoError(t, err)
+			coverReport, err := svc.VerifyVersionPDF(ctx, userID, coverID)
+			require.NoError(t, err)
+			require.True(t, coverReport.Extracted)
+			require.GreaterOrEqual(t, coverReport.Pages, 1)
+			require.Empty(t, coverReport.Issues, "valid %s cover letter must pass verification", market)
 		})
 	}
 }
