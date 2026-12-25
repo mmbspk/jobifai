@@ -38,6 +38,7 @@ type Prompt struct {
 	IntendedUse    string   `json:"intended_use"`
 	SourceRevision string   `json:"-"`
 	OriginalLine   string   `json:"original_line,omitempty"`
+	OriginalValue  string   `json:"original_value,omitempty"`
 	AnswerKinds    []string `json:"answer_kinds,omitempty"`
 	// Statements already confirmed for the same employer; context only.
 	ConfirmedStatements []string `json:"confirmed_statements,omitempty"`
@@ -57,7 +58,7 @@ func newPrompt(section, recordID, kind, field, label, question, source, use stri
 	return Prompt{
 		ID: promptID(recordID, kind, field), Kind: kind, Section: section, RecordID: recordID,
 		Field: field, Label: label, Requirement: Optional, Question: question,
-		Source: source, IntendedUse: use,
+		Source: source, IntendedUse: use, SourceRevision: promptID(recordID, kind, field+":"+label),
 	}
 }
 
@@ -84,8 +85,10 @@ func Detect(profile *domain.ResumeProfile, asOf time.Time) []Prompt {
 		}
 		if p := partialPeriod(role.EmploymentPeriod, asOf); p != "" {
 			out = append(out, newPrompt("experience", role.ID, "partial_dates", "employment_period", name,
-				fmt.Sprintf("The dates for %q are %s. Add the months if you know them.", name, p),
+				fmt.Sprintf("The dates for %q are %s. If you know them, enter the complete corrected start and end dates, including months.", name, p),
 				src, "Used to calculate how long you held the role; unknown months are never assumed."))
+			out[len(out)-1].OriginalValue = role.EmploymentPeriod
+			out[len(out)-1].SourceRevision = promptID(role.ID, "partial_dates", "employment_period:"+role.EmploymentPeriod)
 		}
 		for i, line := range role.KeyResponsibilities {
 			if !isVague(line) {
@@ -121,12 +124,46 @@ func Detect(profile *domain.ResumeProfile, asOf time.Time) []Prompt {
 		}
 	}
 	for _, cert := range profile.Certifications {
-		if cert.ID == "" || strings.TrimSpace(cert.Name) == "" || strings.TrimSpace(cert.Issuer) != "" {
+		if cert.ID == "" || strings.TrimSpace(cert.Name) == "" {
 			continue
 		}
 		name := strings.TrimSpace(cert.Name)
+		if strings.TrimSpace(cert.Date) == "" {
+			out = append(out, newPrompt("certifications", cert.ID, "missing_credential_date", "date", name,
+				fmt.Sprintf("What date is printed on %q, if any? Specify whether it is an issue or expiry date.", name),
+				"Your profile: "+name, "For your review only. A missing date does not establish current validity."))
+		}
+		if strings.TrimSpace(cert.Issuer) != "" {
+			continue
+		}
 		out = append(out, newPrompt("certifications", cert.ID, "missing_issuer", "issuer", name,
 			fmt.Sprintf("Who issued %q?", name), "Your profile: "+name, "Shown on resumes and used to verify credential questions."))
+	}
+	return out
+}
+
+// VisiblePrompts suppresses equivalent open bullets within the same role.
+// Never transfer an answer to another index or hide an editable saved response.
+func VisiblePrompts(prompts []Prompt, responses map[string]Response) []Prompt {
+	seen := map[[2]string]bool{}
+	key := func(p Prompt) [2]string {
+		return [2]string{p.RecordID, strings.ToLower(strings.Join(strings.Fields(p.OriginalLine), " "))}
+	}
+	for _, p := range prompts {
+		if r, ok := responses[p.ID]; ok && p.OriginalLine != "" && r.SourceRevision == p.SourceRevision {
+			seen[key(p)] = true
+		}
+	}
+	var out []Prompt
+	for _, p := range prompts {
+		if _, saved := responses[p.ID]; !saved && p.OriginalLine != "" {
+			k := key(p)
+			if seen[k] {
+				continue
+			}
+			seen[k] = true
+		}
+		out = append(out, p)
 	}
 	return out
 }
@@ -198,6 +235,12 @@ func (r Response) Validate(p Prompt) error {
 		}
 		if len([]rune(r.Text)) > MaxAnswerLength {
 			return fmt.Errorf("answer is longer than %d characters", MaxAnswerLength)
+		}
+		if p.Kind == "partial_dates" {
+			lo, hi, maxKnown, _, ok := facts.CompletedMonths([]string{r.Text}, time.Now())
+			if !ok || !maxKnown || lo != hi {
+				return fmt.Errorf("answer must be a complete, supported date range")
+			}
 		}
 		if len(p.AnswerKinds) > 0 {
 			ok := false

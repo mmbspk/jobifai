@@ -97,6 +97,14 @@ func TestSettings_ResumeReviewResponsesPersistAndWithdraw(t *testing.T) {
 	require.Len(t, after.Resolved, 1)
 	require.Equal(t, "Raised attendance", after.Resolved[0].Response.Text)
 
+	var updated domain.ResumeProfile
+	require.NoError(t, json.NewDecoder(authGet(t, router, "/api/settings/resume", token).Body).Decode(&updated))
+	updated.ExperienceDetails[0].KeyResponsibilities = append(updated.ExperienceDetails[0].KeyResponsibilities, "Taught  classes")
+	require.Equal(t, http.StatusOK, authPost(t, router, "/api/settings/resume", token, updated).Code)
+	afterEquivalent := read()
+	require.Empty(t, afterEquivalent.Prompts, "an equivalent prompt added after confirmation is deduplicated")
+	require.Len(t, afterEquivalent.Resolved, 1)
+
 	require.Equal(t, http.StatusOK, authPut(t, router, path, token, map[string]string{"status": "unknown"}).Code)
 	require.Equal(t, "unknown", read().Resolved[0].Response.Status)
 
@@ -107,5 +115,5 @@ func TestSettings_ResumeReviewResponsesPersistAndWithdraw(t *testing.T) {
 
 	var saved domain.ResumeProfile
 	require.NoError(t, json.NewDecoder(authGet(t, router, "/api/settings/resume", token).Body).Decode(&saved))
-	require.Equal(t, profile, saved.WithoutRecordIDs(), "responses never change the profile")
+	require.Equal(t, updated.WithoutRecordIDs(), saved.WithoutRecordIDs(), "review responses do not change the updated profile")
 }

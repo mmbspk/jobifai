@@ -14,6 +14,18 @@ const ANSWER_LABELS: Record<string, string> = {
 }
 const KEY = ['settings-resume-review']
 
+function draftAction(item: ProfileReviewItem): string {
+  switch (item.kind) {
+    case 'vague_responsibility': return 'Replace bullet'
+    case 'partial_dates': return 'Update dates'
+    case 'missing_institution': return 'Add institution'
+    case 'missing_completion': return 'Add completion date'
+    case 'missing_credential_date': return 'Add credential date'
+    case 'missing_issuer': return 'Add credential issuer'
+    default: return 'Add location'
+  }
+}
+
 function PromptCard({ item, onSave, onWithdraw, busy, onDraft }: {
   onDraft?: () => void
   item: ProfileReviewItem
@@ -51,8 +63,9 @@ function PromptCard({ item, onSave, onWithdraw, busy, onDraft }: {
             {item.response!.status === 'answered' ? <>Your answer: <q>{item.response!.text}</q></> : item.response!.status === 'skipped' ? 'Skipped' : "Marked as unknown"}
           </span>
           {item.kind === 'vague_responsibility' && !item.original_line && item.response?.status === 'answered' && <span>Check the current bullet and save your answer again before copying it into your CV.</span>}
+          {item.kind === 'partial_dates' && !item.original_value && item.response?.status === 'answered' && <span>Profile dates changed; save a new answer before copying it into your CV.</span>}
           {onDraft && <button type="button" disabled={busy} className="min-h-11 underline" onClick={onDraft}>
-            {item.original_line ? 'Replace bullet' : 'Add location'} in CV draft for documents and Q&A (review before saving)
+            {draftAction(item)} in CV draft for documents and Q&A (review before saving)
           </button>}
           <button type="button" className="min-h-11 underline" onClick={() => setEditing(true)}>Edit</button>
           <button type="button" className="min-h-11 underline" disabled={busy} onClick={onWithdraw}>Withdraw</button>

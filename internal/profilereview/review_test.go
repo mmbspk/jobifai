@@ -20,6 +20,48 @@ func TestReviewRevisionBindsAchievementWithoutLosingPriorResponse(t *testing.T) 
 	}
 }
 
+func TestPartialDateAnswersArePreciseAndRevisionBound(t *testing.T) {
+	profile := &domain.ResumeProfile{ExperienceDetails: []domain.ExperienceDetail{{
+		ID: "role", Position: "Teacher", EmploymentPeriod: "2019 - 2021",
+	}}}
+	before := Detect(profile, asOf)
+	var partial Prompt
+	for _, p := range before {
+		if p.Kind == "partial_dates" {
+			partial = p
+			break
+		}
+	}
+	if partial.ID == "" || partial.OriginalValue != "2019 - 2021" || partial.SourceRevision == "" {
+		t.Fatalf("partial-date prompt should retain its source value: %+v", before)
+	}
+	if err := (Response{Status: StatusAnswered, Text: "Jan 2019 - Dec 2021"}).Validate(partial); err != nil {
+		t.Fatalf("complete month-precision dates should be accepted: %v", err)
+	}
+	if err := (Response{Status: StatusAnswered, Text: "2019 - 2021"}).Validate(partial); err == nil {
+		t.Fatal("year-only bounds must not be accepted as a precise correction")
+	}
+
+	profile.ExperienceDetails[0].EmploymentPeriod = "Jan 2019 - Dec 2021"
+	for _, p := range Detect(profile, asOf) {
+		if p.Kind == "partial_dates" {
+			t.Fatalf("precise dates should resolve the prompt: %+v", p)
+		}
+	}
+	profile.ExperienceDetails[0].EmploymentPeriod = "2020 - 2022"
+	changed := Detect(profile, asOf)
+	var changedPartial Prompt
+	for _, p := range changed {
+		if p.Kind == "partial_dates" {
+			changedPartial = p
+			break
+		}
+	}
+	if changedPartial.ID == "" || changedPartial.SourceRevision == partial.SourceRevision || changedPartial.OriginalValue != "2020 - 2022" {
+		t.Fatalf("changed dates must create a new source revision: %+v", changed)
+	}
+}
+
 func kinds(ps []Prompt) map[string]int {
 	m := map[string]int{}
 	for _, p := range ps {
@@ -55,6 +97,26 @@ func TestDetectFindsGapsWithoutProposingValues(t *testing.T) {
 		if strings.Contains(p.Question, "Melbourne") {
 			t.Errorf("residence leaked into prompt: %q", p.Question)
 		}
+	}
+}
+
+func TestEquivalentReviewQuestionsStayScopedAndEditable(t *testing.T) {
+	p := &domain.ResumeProfile{Certifications: []domain.Certification{{ID: "cert", Name: "CPR", Issuer: "College"}}}
+	for _, id := range []string{"first", "second"} {
+		p.ExperienceDetails = append(p.ExperienceDetails, domain.ExperienceDetail{ID: id, Company: "Same", Location: "Perth", KeyResponsibilities: []string{"Helped with records", "Helped  with records"}})
+	}
+	all := Detect(p, asOf)
+	if len(all) != 5 || len(VisiblePrompts(all, nil)) != 3 || kinds(all)["missing_credential_date"] != 1 {
+		t.Fatal(all)
+	}
+	saved := map[string]Response{all[1].ID: {SourceRevision: all[1].SourceRevision}}
+	got := VisiblePrompts(all, saved)
+	if len(got) != 3 || got[0].ID != all[1].ID || got[1].RecordID != "second" {
+		t.Fatal(got)
+	}
+	saved[all[1].ID] = Response{SourceRevision: "stale"}
+	if len(VisiblePrompts(all, saved)) != 4 {
+		t.Fatal("a stale response hid a current question")
 	}
 }
 

@@ -32,6 +32,7 @@ export interface ProfileReviewPrompt {
   source: string
   intended_use: string
   original_line?: string
+  original_value?: string
   answer_kinds?: string[]
   confirmed_statements?: string[]
 }

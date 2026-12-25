@@ -83,11 +83,12 @@ func (h *SettingsHandlers) ResumeReview(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	open, resolved := []reviewItem{}, []reviewItem{}
-	for _, p := range prompts {
+	for _, p := range profilereview.VisiblePrompts(prompts, responses) {
 		if resp, ok := responses[p.ID]; ok {
-			// Earlier answers stay editable, but cannot be copied to a changed line.
+			// Earlier answers stay editable, but cannot be applied to changed source data.
 			if p.SourceRevision != resp.SourceRevision {
 				p.OriginalLine = ""
+				p.OriginalValue = ""
 			}
 			resolved = append(resolved, reviewItem{Prompt: p, Response: &resp})
 		} else {
