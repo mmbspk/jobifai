@@ -70,6 +70,10 @@ type serverWorkCategory struct {
 }
 
 type unitEconomics struct {
+	FailedAttributedEvents        int64   `json:"failed_attributed_events"`
+	FailedAttributedCostMicro     int64   `json:"failed_attributed_cost_usd_micro"`
+	AttributedCacheReads          int64   `json:"attributed_cache_read_events"`
+	EstimatedAttributedCostMicro  int64   `json:"estimated_attributed_cost_usd_micro"`
 	AttributedApplications        int64   `json:"attributed_applications"`
 	AttributedRawCostUSDMicro     int64   `json:"attributed_raw_cost_usd_micro"`
 	UnpricedAttributedEvents      int64   `json:"unpriced_attributed_events"`
@@ -231,18 +235,26 @@ func (h *AdminHandlers) economicsUnitMetrics(r *http.Request, since time.Time, a
 	resourceArgs := resourceTimeArg(since, allTime)
 	var out unitEconomics
 	err := h.svc.DB.QueryRowContext(r.Context(), `
-		SELECT COUNT(DISTINCT application_id),
-			COALESCE(SUM(CASE WHEN pricing_status IN ('priced','estimated') THEN raw_cost_usd_micro ELSE 0 END),0),
-			COALESCE(SUM(CASE WHEN pricing_status='unpriced' THEN 1 ELSE 0 END),0)
+		SELECT COUNT(*), COALESCE(SUM(failed),0), COALESCE(SUM(failed_cost),0),
+			COALESCE(SUM(cache_reads),0), COALESCE(SUM(estimated_cost),0),
+			COALESCE(SUM(known_cost),0), COALESCE(SUM(unpriced),0)
 		FROM (
-			SELECT application_id, raw_cost_usd_micro, pricing_status FROM llm_usage_events
+		SELECT user_id, application_id,
+			count(*) FILTER (WHERE success=0) AS failed,
+			sum(raw_cost_usd_micro) FILTER (WHERE success=0 AND pricing_status IN ('priced','estimated')) AS failed_cost,
+			sum(cache_read) AS cache_reads,
+			sum(raw_cost_usd_micro) FILTER (WHERE pricing_status='estimated') AS estimated_cost,
+			COALESCE(SUM(CASE WHEN pricing_status IN ('priced','estimated') THEN raw_cost_usd_micro ELSE 0 END),0) AS known_cost,
+			COALESCE(SUM(CASE WHEN pricing_status='unpriced' THEN 1 ELSE 0 END),0) AS unpriced
+		FROM (
+			SELECT user_id, application_id, success, cache_read_tokens>0 AS cache_read, raw_cost_usd_micro, pricing_status FROM llm_usage_events
 			WHERE `+timeWhere+` AND COALESCE(application_id,'') != ''
 			UNION ALL
-			SELECT application_id, raw_cost_usd_micro, pricing_status FROM resource_usage_events
+			SELECT user_id, application_id, success, 0, raw_cost_usd_micro, pricing_status FROM resource_usage_events
 			WHERE `+timeWhere+` AND COALESCE(application_id,'') != ''
-		)`,
+		) GROUP BY user_id, application_id)`,
 		append(llmArgs, resourceArgs...)...,
-	).Scan(&out.AttributedApplications, &out.AttributedRawCostUSDMicro, &out.UnpricedAttributedEvents)
+	).Scan(&out.AttributedApplications, &out.FailedAttributedEvents, &out.FailedAttributedCostMicro, &out.AttributedCacheReads, &out.EstimatedAttributedCostMicro, &out.AttributedRawCostUSDMicro, &out.UnpricedAttributedEvents)
 	if err != nil {
 		return nil, err
 	}
