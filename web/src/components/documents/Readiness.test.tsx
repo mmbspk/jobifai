@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react'
+import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { expect, it, vi } from 'vitest'
@@ -7,8 +7,9 @@ import { Readiness } from './Readiness'
 
 vi.mock('../../api/client', () => ({ apiGet: vi.fn() }))
 vi.mock('../../contexts/AuthContext', () => ({ useAuth: () => ({ user: { id: 'owner' } }) }))
-function panel() {
-  render(<QueryClientProvider client={new QueryClient()}><Readiness version="v1" /></QueryClientProvider>)
+function panel(client = new QueryClient()) {
+  render(<QueryClientProvider client={client}><Readiness version="v1" /></QueryClientProvider>)
+  return client
 }
 const report = {
   version_id: 'v1', version_number: 3, profile_state: 'different',
@@ -43,4 +44,18 @@ it('retries an unavailable check and never implies external verification', async
   expect(await screen.findByRole('alert')).toBeInTheDocument()
   await user.click(screen.getByText('Recheck'))
   expect(await screen.findByText(/Employer autofill is unverified/)).toBeInTheDocument()
+})
+
+it('marks cached reports stale after profile updates and clears the notice after rechecking', async () => {
+  const user = userEvent.setup()
+  vi.mocked(apiGet).mockResolvedValueOnce(report).mockResolvedValueOnce(report)
+  const client = panel()
+  await user.click(screen.getByRole('button'))
+  expect(await screen.findByText('Replace the file')).toBeInTheDocument()
+
+  await client.invalidateQueries({ queryKey: ['document-readiness', 'owner', 'v1'], refetchType: 'none' })
+  expect(await screen.findByText(/may be out of date/)).toBeInTheDocument()
+
+  await user.click(screen.getByText('Recheck'))
+  await waitFor(() => expect(screen.queryByText(/may be out of date/)).not.toBeInTheDocument())
 })
