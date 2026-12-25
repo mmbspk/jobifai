@@ -33,6 +33,33 @@ describe('ProfileReviewPanel', () => {
     expect(reviewedDraft(profile, { ...answer, response: { ...answer.response!, answer_kind: 'confidential' } })).toBeNull()
     expect(reviewedDraft(profile, { ...answer, response: undefined })).toBeNull()
   })
+  it('treats whitespace-only source fields and padded credential names as empty', () => {
+    const profile = {
+      experience_details: [{ id: 'r1', position: 'Teacher', company: 'School', location: '  ' }],
+      education_details: [{ id: 'e1', education_level: 'Bachelor', institution: '  ', year_of_completion: ' ' }],
+      certifications: [{ id: 'c1', name: ' First Aid ', date: ' ', issuer: '\t' }],
+    }
+    const answered = (text: string, changes: Partial<ProfileReviewItem>) => ({
+      ...item,
+      response: { status: 'answered' as const, text },
+      ...changes,
+    })
+    expect(reviewedDraft(profile, answered('North', {
+      kind: 'missing_location', record_id: 'r1', label: 'Teacher at School',
+    }))?.experience_details?.[0].location).toBe('North')
+    expect(reviewedDraft(profile, answered('North College', {
+      section: 'education', kind: 'missing_institution', record_id: 'e1', label: 'Bachelor',
+    }))?.education_details?.[0].institution).toBe('North College')
+    expect(reviewedDraft(profile, answered('2024', {
+      section: 'education', kind: 'missing_completion', record_id: 'e1', label: 'Bachelor',
+    }))?.education_details?.[0].year_of_completion).toBe('2024')
+    expect(reviewedDraft(profile, answered('2027', {
+      section: 'certifications', kind: 'missing_credential_date', record_id: 'c1', label: 'First Aid',
+    }))?.certifications?.[0].date).toBe('2027')
+    expect(reviewedDraft(profile, answered('College', {
+      section: 'certifications', kind: 'missing_issuer', record_id: 'c1', label: 'First Aid',
+    }))?.certifications?.[0].issuer).toBe('College')
+  })
   it('promotes field-level answers only to the matching empty profile fields', () => {
     const profile = {
       experience_details: [{ id: 'r1', position: 'Teacher', company: 'School', employment_period: '2019 - 2021' }],
