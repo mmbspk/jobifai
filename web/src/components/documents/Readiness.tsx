@@ -41,6 +41,7 @@ function Checks({ version }: { version: string }) {
     {result.isFetching ? <p role="status">Checking saved file…</p> : result.isError || !r ?
       <p role="alert">Could not check this version. Refresh Documents or choose another saved PDF.</p> :
       <>
+        {result.isStale && <p role="status">This readiness report may be out of date. Recheck before using this version.</p>}
         <h3 className="font-semibold">Version {r.version_number} · {r.blocked ? 'Upload blocked' : r.findings.length ? 'Review suggested' : 'Local checks passed'}</h3>
         <p className="text-xs text-[var(--color-text-muted)]">PDF · {r.pages} pages · {Math.ceil(r.bytes / 1024)} KB of {r.limit / 1048576} MB local limit · {r.readable ? 'Text extracted' : 'Text unverified'}. Employer autofill is unverified.</p>
         {r.total > 0 && <p>{r.present} of {r.total} role and education fields present</p>}
