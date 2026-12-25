@@ -170,6 +170,54 @@ func TestRealChromeBundledMarketDefaultsVerifyResumeAndCoverLetter(t *testing.T)
 	}
 }
 
+func TestPDFVerificationCacheMetersReuseWithoutCharging(t *testing.T) {
+	ctx := context.Background()
+	svc, quotaSvc, resourceSvc, db, userID := newRealIntegrationService(t)
+	svc.ServerWork = resourceSvc
+	svc.Biller = nil
+
+	before, err := quotaSvc.RowForUser(userID)
+	require.NoError(t, err)
+	versionID, err := svc.CreateResumeFromProfile(ctx, userID, "Cached verification", documents.RenderContext{Language: "en"})
+	require.NoError(t, err)
+
+	first, err := svc.VerifyVersionPDF(ctx, userID, versionID)
+	require.NoError(t, err)
+	second, err := svc.VerifyVersionPDF(ctx, userID, versionID)
+	require.NoError(t, err)
+	require.Equal(t, first, second)
+
+	readiness, err := svc.Readiness(ctx, userID, versionID)
+	require.NoError(t, err)
+	require.True(t, readiness.Readable)
+
+	payload, err := svc.UploadPayloadForVersion(ctx, userID, versionID)
+	require.NoError(t, err)
+	require.Equal(t, "application/pdf", payload.MediaType)
+
+	var misses, hits int
+	require.NoError(t, db.QueryRowContext(ctx, `
+		SELECT COUNT(*) FROM resource_usage_events
+		WHERE user_id = ? AND unit = 'server_wall_ms' AND pricing_status = 'unpriced'
+			AND work_category = 'pdf_verification'`, userID).Scan(&misses))
+	require.NoError(t, db.QueryRowContext(ctx, `
+		SELECT COUNT(*) FROM resource_usage_events
+		WHERE user_id = ? AND unit = 'server_wall_ms' AND pricing_status = 'unpriced'
+			AND work_category = 'pdf_verification_cache_hit'`, userID).Scan(&hits))
+	assert.Equal(t, 1, misses, "only the first validation extracts PDF text")
+	assert.Equal(t, 2, hits, "repeat verification and upload reuse the cached report")
+	var readinessEvents int
+	require.NoError(t, db.QueryRowContext(ctx, `
+		SELECT COUNT(*) FROM resource_usage_events
+		WHERE user_id = ? AND unit = 'server_wall_ms' AND pricing_status = 'unpriced'
+			AND work_category = 'document_readiness'`, userID).Scan(&readinessEvents))
+	assert.Equal(t, 1, readinessEvents, "readiness meters its combined work only once")
+
+	after, err := quotaSvc.RowForUser(userID)
+	require.NoError(t, err)
+	assert.Equal(t, before.TrialRemainingCredits, after.TrialRemainingCredits, "local validation never burns credits")
+}
+
 func TestSavedCareerChangeOrderSurvivesTailoredSkillRemoval(t *testing.T) {
 	ctx := context.Background()
 	svc, _, _, _, uid := newRealIntegrationService(t)

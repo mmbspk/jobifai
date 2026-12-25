@@ -110,6 +110,14 @@ Do not treat wall-time as CPU utilization or as evidence that server processing 
 A future calibrated rate must be based on measured infrastructure spend; adding measurement
 does not automatically enable charges.
 
+Generated-PDF validation is cached in-process, scoped by user, and bounded to 256 reports.
+The key includes the PDF and expected-text hashes, renderer version, saved style/CSS identity,
+and verification-policy revision. Cache misses use `pdf_verification`; reused results in the
+verification and upload paths use `pdf_verification_cache_hit`. Readiness records its whole
+operation once as `document_readiness`, avoiding a second nested event. The cache is discarded
+on restart and does not persist PDF bytes or reports. Bump the policy revision when validation
+rules or limits change.
+
 For capacity planning, an admin may add `server_usd_per_hour=<rate>` to
 `GET /api/admin/economics/overview`. The response then includes
 `resource.server_work_scenario_cost_usd_micro` (measured wall-time × the supplied rate). This is a

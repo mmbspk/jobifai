@@ -15,10 +15,13 @@ var ErrNotFound = errors.New("document not found")
 var ErrForbidden = errors.New("document forbidden")
 
 type Store struct {
-	db *sql.DB
+	db                   *sql.DB
+	pdfVerificationCache *pdfVerificationCache
 }
 
-func NewStore(db *sql.DB) *Store { return &Store{db: db} }
+func NewStore(db *sql.DB) *Store {
+	return &Store{db: db, pdfVerificationCache: newPDFVerificationCache(pdfVerificationCacheLimit)}
+}
 
 func (s *Store) CreateDocument(ctx context.Context, userID, kind, title string, contexts ...JobContext) (string, error) {
 	var job JobContext
