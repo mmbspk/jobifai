@@ -326,6 +326,21 @@ func stripJSON(s string) string {
 // now is the clock for tenure calculations; tests replace it.
 var now = time.Now
 
+func careerContext(profile *domain.ResumeProfile, asOf time.Time) string {
+	if profile == nil || len(profile.ExperienceDetails) == 0 {
+		return ""
+	}
+	periods := make([]string, 0, len(profile.ExperienceDetails))
+	for _, role := range profile.ExperienceDetails {
+		periods = append(periods, role.EmploymentPeriod)
+	}
+	lo, hi, known, _, ok := facts.CompletedMonths(periods, asOf)
+	if !ok {
+		return "\n- Total career unknown. Do not infer years from skills or projects."
+	}
+	return "\n- Total career (overlapping roles counted once): " + facts.FormatTenure(lo, hi, known)
+}
+
 // computeExperienceContext builds a factual tenure summary injected into the
 // cover letter prompt so the LLM uses pre-calculated values instead of
 // deriving years from raw date strings.
@@ -335,7 +350,6 @@ func computeExperienceContext(profile *domain.ResumeProfile) string {
 	}
 	asOf := now()
 	var lines []string
-	var all []string
 	for _, exp := range profile.ExperienceDetails {
 		if exp.Company == "" || exp.EmploymentPeriod == "" {
 			continue
@@ -344,15 +358,7 @@ func computeExperienceContext(profile *domain.ResumeProfile) string {
 		if !ok {
 			continue
 		}
-		all = append(all, exp.EmploymentPeriod)
 		lines = append(lines, fmt.Sprintf("- %s: %s", exp.Company, facts.FormatTenure(lo, hi, known)))
 	}
-	if len(lines) == 0 {
-		return ""
-	}
-	if len(lines) > 1 {
-		lo, hi, known, _, _ := facts.CompletedMonths(all, asOf)
-		lines = append(lines, fmt.Sprintf("- Total career (overlapping roles counted once): %s", facts.FormatTenure(lo, hi, known)))
-	}
-	return strings.Join(lines, "\n")
+	return strings.TrimSpace(strings.Join(lines, "\n") + careerContext(profile, asOf))
 }

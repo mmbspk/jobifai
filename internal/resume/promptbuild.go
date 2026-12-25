@@ -27,7 +27,7 @@ func BuildJobScoringPrompt(profile *domain.ResumeProfile, jobDesc string) (strin
 	}); err != nil {
 		return "", err
 	}
-	return prompt.String() + scoringContext(trimmed, jobDesc), nil
+	return prompt.String() + scoringContext(trimmed, jobDesc) + careerContext(profile, now()), nil
 }
 
 // BuildHalalPrompt renders the production employment-ethics user prompt.
@@ -183,7 +183,7 @@ func BuildTailorMessages(profile *domain.ResumeProfile, jobDesc string) ([]llm.M
 		JobDescription:     jobDesc,
 		MarketInstructions: marketInstructions,
 		PromptInstructions: profile.PromptInstructions,
-		DocumentGuidance:   GuidanceFor(profile, jobDesc).Text("resume"),
+		DocumentGuidance:   GuidanceFor(profile, jobDesc).Text("resume") + careerContext(profile, now()),
 	}
 	var sys, user bytes.Buffer
 	if err := tailorSystemTempl.Execute(&sys, data); err != nil {
