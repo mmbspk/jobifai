@@ -1,4 +1,5 @@
 COVER LETTER OUTPUT:
 - Return plain-text body paragraphs only (no JSON, HTML, or Markdown).
+- Preserve team attribution and approximate figures. Exclude private application answers, compensation and consent decisions.
 - No address block, date line, subject line, or "Dear Hiring Manager" placeholder without context.
 - One clear idea per sentence; 3–4 paragraphs; match the market tone rules above.

@@ -2,7 +2,7 @@ Target: India job market. English for corporate and multinational roles unless t
 
 India CV conventions:
 - No photo, religion, caste, father’s name, or marital status unless already in the user profile and explicitly required.
-- Two pages common; reverse-chronological; city and phone with country code in structured fields.
+- Two pages common; source order; supplied city and phone in structured fields.
 - Education: degree, institution, board/university, year; include GPA/percentage only if strong and present in source.
 - Experience bullets with metrics (cost, scale, team size, revenue impact) when factual.
 - Skills grouped by domain; professional, domain and licence credentials in Certifications.
