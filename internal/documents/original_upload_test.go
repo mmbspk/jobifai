@@ -12,6 +12,39 @@ import (
 	"github.com/user/jobifai/internal/documents"
 )
 
+func TestOriginalVerificationReuseStillChecksOwnerAndBytes(t *testing.T) {
+	ctx := context.Background()
+	svc, quota, meter, db, owner := newRealIntegrationService(t)
+	svc.ServerWork = meter
+	before, err := quota.RowForUser(owner)
+	require.NoError(t, err)
+	for _, raw := range [][]byte{validPDF("First"), validPDF("Second"), []byte("%PDF-unreadable")} {
+		id, err := svc.StoreOriginalUpload(ctx, owner, "cv.pdf", "application/pdf", bytes.NewReader(raw))
+		require.NoError(t, err)
+		for range 2 {
+			got, err := svc.UploadPayloadForVersion(ctx, owner, id)
+			if bytes.Equal(raw, []byte("%PDF-unreadable")) {
+				require.Error(t, err)
+				require.Empty(t, got.Data)
+			} else {
+				require.NoError(t, err)
+				require.Equal(t, raw, got.Data)
+			}
+		}
+		_, err = svc.UploadPayloadForVersion(ctx, "other", id)
+		require.Error(t, err)
+	}
+	for _, category := range []string{"pdf_verification", "pdf_verification_cache_hit"} {
+		var events, failed int
+		require.NoError(t, db.QueryRowContext(ctx, `SELECT COUNT(*),SUM(success=0) FROM resource_usage_events WHERE user_id=? AND work_category=? AND pricing_status='unpriced'`, owner, category).Scan(&events, &failed))
+		require.Equal(t, 3, events)
+		require.Equal(t, 1, failed)
+	}
+	after, err := quota.RowForUser(owner)
+	require.NoError(t, err)
+	require.Equal(t, before.TrialRemainingCredits, after.TrialRemainingCredits)
+}
+
 func TestVerifyOriginalBeforeUpload(t *testing.T) {
 	ctx := context.Background()
 	svc, _, owner := newTestService(t, &countingRenderer{})

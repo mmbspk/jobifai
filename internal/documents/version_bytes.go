@@ -80,8 +80,15 @@ func (s *Service) verifyOriginal(ctx context.Context, owner string, raw []byte, 
 	switch ext {
 	case ".pdf":
 		start := time.Now()
-		report := VerifyPDF(raw, nil, MaxVerifiedPDFBytes)
-		s.meterServerWork(ctx, owner, "pdf_verification", start, !report.Rejected())
+		// The owner and original bytes have already been re-read on this request.
+		// Originals have no renderer or approved text. Namespace their cache
+		// separately from generated documents, even when the bytes match.
+		report, hit := s.verifyPDFWithCache(owner, raw, nil, InsertVersionParams{ContentKind: ContentOriginalFileRef})
+		category := "pdf_verification"
+		if hit {
+			category = "pdf_verification_cache_hit"
+		}
+		s.meterServerWork(ctx, owner, category, start, !report.Rejected())
 		if report.Rejected() {
 			return "", fmt.Errorf("original PDF failed verification")
 		}

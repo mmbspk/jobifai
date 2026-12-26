@@ -84,6 +84,7 @@ func pdfVerificationCacheKey(userID string, data []byte, expected []string, vers
 	h := sha256.New()
 	for _, field := range []string{
 		userID,
+		version.ContentKind,
 		hex.EncodeToString(contentHash[:]),
 		hex.EncodeToString(expectedHash[:]),
 		rendererVersion,
