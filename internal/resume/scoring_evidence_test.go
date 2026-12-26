@@ -12,6 +12,25 @@ import (
 	"github.com/user/jobifai/internal/resume"
 )
 
+func TestLatePortfolioAndResearchEvidence(t *testing.T) {
+	p := &domain.ResumeProfile{}
+	for i := 0; i < 12; i++ {
+		label := fmt.Sprintf("Design %d", i)
+		p.Projects = append(p.Projects, domain.Project{Name: label})
+		p.Publications = append(p.Publications, domain.Publication{Title: label})
+	}
+	p.Projects[11].Name = "Clinical design audit"
+	p.Publications[11].Title = "Clinical design study"
+	out := resume.ForScoringJob(p, "clinical design audit study")
+	require.Len(t, out.Projects, 5)
+	require.Len(t, out.Publications, 3)
+	require.Equal(t, "Design 0", out.Projects[0].Name)
+	require.Equal(t, "Clinical design audit", out.Projects[4].Name)
+	require.Equal(t, "Clinical design study", out.Publications[2].Title)
+	require.Equal(t, "Design 4", p.Projects[4].Name)
+	require.Len(t, resume.ForScoringJob(p, "").Projects, 3)
+}
+
 func careerProfile() *domain.ResumeProfile {
 	return &domain.ResumeProfile{
 		ExperienceDetails: []domain.ExperienceDetail{

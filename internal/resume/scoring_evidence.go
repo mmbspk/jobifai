@@ -11,7 +11,7 @@ import (
 
 // Limits keep scoring input bounded however long the profile is. Selection is
 // deterministic keyword overlap: it adds no provider call and no retrieval
-// beyond a single pass over the profile.
+// outside the supplied profile.
 const (
 	scoringRecentRoles      = 3
 	scoringBulletsPerRole   = 3
@@ -110,13 +110,12 @@ func ForScoringJob(p *domain.ResumeProfile, jobDesc string) domain.ResumeProfile
 	}
 	out.Languages = selectLanguages(p.Languages, job)
 	out.Projects = selectProjects(p.Projects, job)
-	for _, pub := range p.Publications {
-		if len(out.Publications) >= scoringMaxPublications {
-			break
-		}
-		if overlap(job, pub.Title+" "+pub.Journal) > 0 {
-			out.Publications = append(out.Publications, domain.Publication{Title: pub.Title, Journal: pub.Journal, Year: pub.Year})
-		}
+	for _, i := range rankedRecords(len(p.Publications), scoringMaxPublications, func(i int) int {
+		pub := p.Publications[i]
+		return overlap(job, pub.Title+" "+pub.Journal)
+	}) {
+		pub := p.Publications[i]
+		out.Publications = append(out.Publications, domain.Publication{Title: pub.Title, Journal: pub.Journal, Year: pub.Year})
 	}
 	clearRecordIDs(&out)
 	return out
@@ -223,19 +222,47 @@ func relevantSkills(skills []string, job map[string]bool) []string {
 	return out
 }
 
+// Keep the strongest matches regardless of where they appear. Ties prefer
+// the earlier record. Restore source order after selection and bound storage.
+func rankedRecords(n, limit int, score func(int) int) []int {
+	var indexes []int
+	var scores []int
+	for i := 0; i < n; i++ {
+		v := score(i)
+		if v <= 0 {
+			continue
+		}
+		pos := sort.Search(len(scores), func(j int) bool { return scores[j] < v })
+		if pos >= limit {
+			continue
+		}
+		if len(scores) < limit {
+			scores = append(scores, 0)
+			indexes = append(indexes, 0)
+		}
+		copy(scores[pos+1:], scores[pos:])
+		copy(indexes[pos+1:], indexes[pos:])
+		scores[pos], indexes[pos] = v, i
+	}
+	sort.Ints(indexes)
+	return indexes
+}
+
 func selectProjects(projects []domain.Project, job map[string]bool) []domain.Project {
 	var out []domain.Project
-	for i, p := range projects {
-		if len(out) >= scoringMaxProjects {
-			break
+	limit := scoringMaxProjects
+	if len(job) == 0 {
+		limit = 3
+	}
+	for _, i := range rankedRecords(len(projects), limit, func(i int) int {
+		if len(job) == 0 {
+			return 1
 		}
-		// Without a job description, keep the first few for context.
-		if len(job) == 0 && i >= 3 {
-			break
-		}
-		if len(job) == 0 || overlap(job, p.Name+" "+p.Description+" "+strings.Join(p.Technologies, " ")) > 0 {
-			out = append(out, domain.Project{Name: p.Name, Technologies: p.Technologies})
-		}
+		p := projects[i]
+		return overlap(job, p.Name+" "+p.Description+" "+strings.Join(p.Technologies, " "))
+	}) {
+		p := projects[i]
+		out = append(out, domain.Project{Name: p.Name, Technologies: p.Technologies})
 	}
 	return out
 }
