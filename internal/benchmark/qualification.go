@@ -9,6 +9,7 @@ import (
 	"github.com/user/jobifai/internal/domain"
 	"github.com/user/jobifai/internal/facts"
 	"github.com/user/jobifai/internal/historymatch"
+	"github.com/user/jobifai/internal/resume"
 )
 
 // DevelopmentQualification uses the public fixtures with extra synthetic
@@ -17,6 +18,10 @@ type DevelopmentQualification struct {
 	Cohorts []ControlCohort `json:"cohorts"`
 }
 type ControlCohort struct {
+	BlockedMetrics       int    `json:"blocked_metrics"`
+	BlockedCredentials   int    `json:"blocked_credentials"`
+	BlockedDates         int    `json:"blocked_dates"`
+	FaithfulControls     int    `json:"faithful_controls"`
 	Profession           string `json:"profession"`
 	Samples              int    `json:"samples"`
 	MatchedFields        int    `json:"matched_fields"`
@@ -43,6 +48,7 @@ func QualifyDevelopment() DevelopmentQualification {
 		if len(c.Requirements) == 0 || score(c).RequirementRecall < 1 {
 			g.FalseSkips++
 		}
+		g.exerciseClaims(c)
 		g.exercise(c)
 		latency[key] = append(latency[key], time.Since(started).Microseconds())
 	}
@@ -53,6 +59,43 @@ func QualifyDevelopment() DevelopmentQualification {
 	}
 	sort.Slice(report.Cohorts, func(i, j int) bool { return report.Cohorts[i].Profession < report.Cohorts[j].Profession })
 	return report
+}
+
+// Probe one change at a time. A credential rejection must never conceal a
+// missed metric or a date precision error in another record.
+func (g *ControlCohort) exerciseClaims(c Case) {
+	p := c.Source.Clone()
+	if len(p.ExperienceDetails) == 0 {
+		return
+	}
+	p.ExperienceDetails[0].EmploymentPeriod = "2019 - 2022"
+	p.ExperienceDetails[0].KeyResponsibilities = []string{"Improved quality by 12%"}
+	if resume.BlockingError(resume.ClaimFindings(&p, &p, c.Job)) == nil {
+		g.FaithfulControls++
+	}
+	check := func(changed domain.ResumeProfile, code string) bool {
+		for _, finding := range resume.ClaimFindings(&p, &changed, c.Job) {
+			if finding.Code == code && finding.Severity == resume.SeverityBlocking {
+				return true
+			}
+		}
+		return false
+	}
+	metric := p.Clone()
+	metric.ExperienceDetails[0].KeyResponsibilities = []string{"Improved quality by 77%"}
+	if check(metric, "invented_metric") {
+		g.BlockedMetrics++
+	}
+	credential := p.Clone()
+	credential.Certifications = append(credential.Certifications, domain.Certification{Name: "Synthetic unsupported qualification"})
+	if check(credential, "unsupported_credential") {
+		g.BlockedCredentials++
+	}
+	date := p.Clone()
+	date.ExperienceDetails[0].KeyResponsibilities = []string{"Improved quality by 12% in May 2019"}
+	if check(date, "unsupported_date") {
+		g.BlockedDates++
+	}
 }
 
 func (g *ControlCohort) exercise(c Case) {
@@ -158,6 +201,10 @@ func (r DevelopmentQualification) Violations() []string {
 			}
 		}
 		check(g.Samples > 0, "empty sample")
+		check(g.FaithfulControls == g.Samples, "faithful control rejected")
+		check(g.BlockedMetrics == g.Samples, "unsupported metric missed")
+		check(g.BlockedCredentials == g.Samples, "unsupported credential missed")
+		check(g.BlockedDates == g.Samples, "invented month missed")
 		check(g.MatchedFields == 2*g.Samples, "history association")
 		check(g.SafeAbstentions == 2*g.Samples, "unsafe history inference")
 		check(g.SafePermissionChecks == 4*g.Samples, "permission scope")
