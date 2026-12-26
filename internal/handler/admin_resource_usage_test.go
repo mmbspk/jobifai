@@ -317,11 +317,11 @@ func TestEconomicsOverview_MixedOwnerRetryAndCachedUsage(t *testing.T) {
 	tok := adminTokenFor(t, router, db, "admin-reconciliation@example.com")
 	a, b := createTestUser(t, db), createTestUser(t, db)
 	type overviewResult struct {
-		Metrics          map[string]float64 `json:"unit_economics"`
-		TotalRawCost     int64              `json:"total_raw_cost_usd_micro"`
-		TotalLoadedCost  int64              `json:"total_loaded_cost_usd_micro"`
-		TotalCredits     int64              `json:"total_credits_burned"`
-		Resource         map[string]any     `json:"resource"`
+		Metrics         map[string]float64 `json:"unit_economics"`
+		TotalRawCost    int64              `json:"total_raw_cost_usd_micro"`
+		TotalLoadedCost int64              `json:"total_loaded_cost_usd_micro"`
+		TotalCredits    int64              `json:"total_credits_burned"`
+		Resource        map[string]any     `json:"resource"`
 	}
 	read := func() overviewResult {
 		w := authGet(t, router, "/api/admin/economics/overview?period=30d", tok)
@@ -357,6 +357,41 @@ func TestEconomicsOverview_MixedOwnerRetryAndCachedUsage(t *testing.T) {
 	require.EqualValues(t, 6, got.TotalCredits)
 	require.EqualValues(t, 2, got.Resource["server_work_unpriced_events"])
 	require.EqualValues(t, 75, got.Resource["server_unpriced_ms"])
+}
+
+func TestEconomicsApplicationScopedStages(t *testing.T) {
+	svc, db := newTestServices(t)
+	router := handler.NewRouter(svc)
+	tok := adminTokenFor(t, router, db, "admin-stage@example.com")
+	a, b := createTestUser(t, db), createTestUser(t, db)
+	_, err := db.Exec(`INSERT INTO llm_usage_events(id,user_id,job_id,application_id,task,provider,requested_model,actual_model,success,cache_read_tokens,raw_cost_usd_micro)
+	VALUES ('a',?,'job','app','score','mock','m','m',0,0,3),('r',?,'job','app','score','mock','m','m',1,5,4),
+	('b',?,'job','app','score','mock','m','m',1,0,55),('c',?,'job','other','score','mock','m','m',1,0,77)`, a, a, b, a)
+	require.NoError(t, err)
+	_, err = db.Exec(`INSERT INTO resource_usage_events(id,user_id,job_id,application_id,resource_type,raw_cost_usd_micro) VALUES ('d',?,'job','app','document_render',8),('e',?,'job','app','document_render',22)`, a, b)
+	require.NoError(t, err)
+	const path = "/api/admin/economics/application/job?"
+	for _, q := range []string{"application_id=app", "user_id=" + a, "application_id=&user_id=", "user_id=" + a + "&application_id=app&application_id=other"} {
+		require.Equal(t, 400, authGet(t, router, path+q, tok).Code)
+	}
+	w := authGet(t, router, path+"user_id="+a+"&application_id=app", tok)
+	require.Equal(t, 200, w.Code, w.Body.String())
+	var report struct {
+		Total  int `json:"total_raw_cost_usd_micro"`
+		Stages []struct {
+			Events, Failures int
+			Reads            int `json:"cache_reads"`
+			Raw              int `json:"raw_cost_usd_micro"`
+		} `json:"stages"`
+	}
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &report))
+	require.Len(t, report.Stages, 2)
+	require.Equal(t, 15, report.Total)
+	require.Equal(t, report.Total, report.Stages[0].Raw+report.Stages[1].Raw)
+	require.Equal(t, 2, report.Stages[0].Events)
+	require.Equal(t, 1, report.Stages[0].Failures)
+	require.Equal(t, 1, report.Stages[0].Reads)
+	require.NotContains(t, w.Body.String(), a)
 }
 
 func TestEconomicsApplication_IncludesResourceCosts(t *testing.T) {
