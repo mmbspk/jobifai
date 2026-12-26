@@ -316,7 +316,7 @@ func (h *AdminHandlers) EconomicsTasks(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"tasks": list, "failure_tracking_enabled": failureTracking})
 }
 
-// GET /api/admin/economics/application/{job_id}
+// GET /api/admin/economics/application/{job_id} reports AI and resource costs linked to a job.
 func (h *AdminHandlers) EconomicsApplication(w http.ResponseWriter, r *http.Request) {
 	jobID := chi.URLParam(r, "job_id")
 	if jobID == "" {
@@ -335,9 +335,39 @@ func (h *AdminHandlers) EconomicsApplication(w http.ResponseWriter, r *http.Requ
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"message": "query failed"})
 		return
 	}
+
+	var resourceRaw, resourceLoaded, resourceCredits, resourceEvents, serverUnpricedEvents, serverUnpricedMS int64
+	err = h.svc.DB.QueryRowContext(r.Context(), `
+		SELECT COALESCE(SUM(raw_cost_usd_micro),0),
+			COALESCE(SUM(loaded_cost_usd_micro),0),
+			COALESCE(SUM(credits_burned),0),
+			COUNT(*),
+			COALESCE(SUM(CASE
+				WHEN resource_type='server_compute' AND pricing_status='unpriced' AND unit='server_wall_ms'
+				THEN 1 ELSE 0
+			END),0),
+			COALESCE(SUM(CASE
+				WHEN resource_type='server_compute' AND pricing_status='unpriced' AND unit='server_wall_ms'
+				THEN duration_ms ELSE 0
+			END),0)
+		FROM resource_usage_events WHERE job_id = ?`, jobID).Scan(
+		&resourceRaw, &resourceLoaded, &resourceCredits, &resourceEvents, &serverUnpricedEvents, &serverUnpricedMS,
+	)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"message": "resource query failed"})
+		return
+	}
+
 	writeJSON(w, http.StatusOK, map[string]any{
 		"job_id": jobID, "calls": calls,
 		"raw_cost_usd_micro": raw, "loaded_cost_usd_micro": loaded, "credits_burned": credits,
+		"resource_events":             resourceEvents,
+		"resource_raw_cost_usd_micro": resourceRaw, "resource_loaded_cost_usd_micro": resourceLoaded,
+		"resource_credits_burned": resourceCredits,
+		"server_unpriced_events":  serverUnpricedEvents, "server_unpriced_ms": serverUnpricedMS,
+		"total_raw_cost_usd_micro":    raw + resourceRaw,
+		"total_loaded_cost_usd_micro": loaded + resourceLoaded,
+		"total_credits_burned":        credits + resourceCredits,
 	})
 }
 

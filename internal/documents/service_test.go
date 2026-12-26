@@ -82,6 +82,26 @@ func TestService_CreateResumeFromProfile_OwnershipAndPDF(t *testing.T) {
 	assert.True(t, bytes.HasPrefix(pdf, []byte("%PDF")))
 }
 
+func TestStore_GetVersionJobID(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	svc, _, userID := newTestService(t, &countingRenderer{})
+	docID, err := svc.Store.CreateDocument(ctx, userID, documents.KindResume, "Resume", documents.JobContext{JobID: "job-attribution-1"})
+	require.NoError(t, err)
+	versionID, _, err := svc.Store.InsertVersion(ctx, documents.InsertVersionParams{
+		DocumentID:  docID,
+		UserID:      userID,
+		Source:      "test",
+		ContentKind: documents.ContentResumeJSON,
+		ContentJSON: `{}`,
+	})
+	require.NoError(t, err)
+
+	jobID, err := svc.Store.GetVersionJobID(ctx, userID, versionID)
+	require.NoError(t, err)
+	assert.Equal(t, "job-attribution-1", jobID)
+}
+
 func TestService_ReconstructPDF_ZeroRendererCallsWhenArtifactExists(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

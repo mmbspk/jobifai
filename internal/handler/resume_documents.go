@@ -23,6 +23,13 @@ func (b generationRenderBiller) RecordRender(ctx context.Context, userID, _ stri
 	return b.RenderBiller.RecordRender(ctx, userID, b.operationID)
 }
 
+func (b generationRenderBiller) RecordRenderWithJob(ctx context.Context, userID, _ string, jobID string) error {
+	if attributed, ok := b.RenderBiller.(documents.JobAttributedRenderBiller); ok {
+		return attributed.RecordRenderWithJob(ctx, userID, b.operationID, jobID)
+	}
+	return b.RenderBiller.RecordRender(ctx, userID, b.operationID)
+}
+
 func (h *ResumeHandlers) generationDocuments(r *http.Request, operation string) *documents.Service {
 	// A request-local copy avoids changing the shared service's biller.
 	svc := *h.svc.Documents

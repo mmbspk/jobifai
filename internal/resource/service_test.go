@@ -111,6 +111,22 @@ func TestRecordOnce_HappyPath(t *testing.T) {
 	assert.Equal(t, "priced", pricingStatus)
 }
 
+func TestRecordRenderWithJob_StoresAttribution(t *testing.T) {
+	t.Parallel()
+	svc, _, userID, _ := testResourceService(t)
+	const idempotencyKey = "document-render:version-job"
+	require.NoError(t, svc.RecordRenderWithJob(context.Background(), userID, idempotencyKey, "job-render-1"))
+
+	var jobID string
+	var credits int64
+	require.NoError(t, svc.DB().QueryRow(
+		`SELECT job_id, credits_burned FROM resource_usage_events WHERE idempotency_key = ?`,
+		idempotencyKey,
+	).Scan(&jobID, &credits))
+	assert.Equal(t, "job-render-1", jobID)
+	assert.Equal(t, int64(3), credits)
+}
+
 // TestRecordOnce_Idempotent verifies the second call with the same key is a no-op.
 func TestRecordOnce_Idempotent(t *testing.T) {
 	t.Parallel()

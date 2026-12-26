@@ -26,6 +26,16 @@ type stubBiller struct {
 	recordKeys []string // protected by recordN ordering (single-goroutine tests)
 }
 
+type jobRecordingBiller struct {
+	stubBiller
+	jobIDs []string
+}
+
+func (b *jobRecordingBiller) RecordRenderWithJob(ctx context.Context, userID, idempotencyKey, jobID string) error {
+	b.jobIDs = append(b.jobIDs, jobID)
+	return b.RecordRender(ctx, userID, idempotencyKey)
+}
+
 func (b *stubBiller) BeforeRender(_ context.Context, _ string) error {
 	b.beforeN.Add(1)
 	return b.beforeErr
@@ -72,6 +82,23 @@ func TestRenderBilling_NewResume_ExactlyOneBurn(t *testing.T) {
 	assert.Equal(t, int32(1), b.recordN.Load(), "RecordRender must be called exactly once")
 	assert.Equal(t, []string{"document-render:" + versionID}, b.recordKeys,
 		"idempotency key must be document-render:<versionID>")
+}
+
+func TestRenderBilling_PersistsJobAttribution(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	svc, _, userID := newTestService(t, &countingRenderer{})
+	biller := &jobRecordingBiller{}
+	svc.Biller = biller
+
+	versionID, err := svc.CreateResumeFromProfile(ctx, userID, "", documents.RenderContext{
+		Language:   "en",
+		JobContext: documents.JobContext{JobID: "job-render-1"},
+	})
+	require.NoError(t, err)
+	require.NotEmpty(t, versionID)
+	require.Equal(t, []string{"job-render-1"}, biller.jobIDs)
+	require.Equal(t, []string{"document-render:" + versionID}, biller.recordKeys)
 }
 
 // TestRenderBilling_AppendVersion_NewBurnPerVersion verifies each new version incurs exactly
