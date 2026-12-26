@@ -519,8 +519,11 @@ const jsAdaptiveFillControl = `(field, value, checkboxSelection,history) => {` +
  const el=candidates[0];
  if(el.disabled||el.readOnly)return false;
  if(history){
-  const targets=historyRows(scope).filter(t=>t.id===field.id);
-  if(el.value||targets.length!==1||targets[0].blocked||targets[0].observed||!Object.entries(history.row).every(([key,v])=>(targets[0].row[key]||'')===v))return false;
+  const rows=historyRows(scope);
+  const targets=rows.filter(t=>t.id===field.id);
+  const sameRow=t=>t.row&&Object.entries(history.row).every(([key,v])=>(t.row[key]||'')===v);
+  if(rows.filter(sameRow).length!==1)return false;
+  if(el.value||targets.length!==1||targets[0].blocked||targets[0].observed||!sameRow(targets[0]))return false;
  }
  const view=el.ownerDocument.defaultView;
  let next=String(value);

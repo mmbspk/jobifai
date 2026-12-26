@@ -67,6 +67,18 @@ func TestHistoryReconciliationBrowser(t *testing.T) {
 			f, r := scan()
 			require.Equal(t, "Sydney", r.Value)
 			require.Equal(t, ActionFill, r.Action)
+			page.MustEval(`() => {
+				const group=document.getElementById('loc').closest('fieldset');
+				const copy=group.cloneNode(true);
+				copy.id='late-row';
+				for(const node of copy.querySelectorAll('[id]'))node.id+='-copy';
+				for(const label of copy.querySelectorAll('label'))label.htmlFor+='-copy';
+				group.after(copy);
+			}`)
+			require.ErrorIs(t, fillAdaptiveControl(ctx, page, f, r.Value, p).Err, errAdaptiveQuestionReview)
+			require.Empty(t, page.MustEval(`()=>document.getElementById('loc').value`).String())
+			require.Empty(t, page.MustEval(`()=>document.getElementById('loc-copy').value`).String())
+			page.MustEval(`()=>document.getElementById('late-row').remove()`)
 			foreign := StepInterpreter{KnowledgeUser: "other"}
 			require.True(t, foreign.historyResolution(ctx, StepSnapshot{Platform: string(platform)}, f, p).Pending)
 			rejected := f

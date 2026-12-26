@@ -196,6 +196,13 @@ func verifyHistory(ctx context.Context, page *rod.Page, f SnapField, p *domain.R
 	hits := 0
 	for _, row := range rows {
 		if row.ID != f.ControlID {
+			// A delayed autofill may insert another row for the same profile
+			// field with a fresh DOM ID after the original snapshot.
+			if row.Row.Field == h.Row.Field {
+				if other, matched := historymatch.Match(p, row.Row); matched && other.Path == m.Path {
+					return errAdaptiveQuestionReview
+				}
+			}
 			continue
 		}
 		if row.Blocked || row.Row != h.Row || !strings.EqualFold(row.Observed, expected) {
