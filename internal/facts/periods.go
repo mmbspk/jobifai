@@ -45,6 +45,16 @@ func monthName(name string) (time.Month, bool) {
 	return 0, false
 }
 
+// ExactMonth canonicalizes a source token only when it identifies one month.
+// Year-only and open-ended periods cannot substantiate month precision.
+func ExactMonth(token string) (string, bool) {
+	start, end, err := point(token)
+	if err != nil || !start.Equal(end) {
+		return "", false
+	}
+	return start.Format("2006-01"), true
+}
+
 // point returns the earliest and latest first-of-month a date token can mean.
 // Year-only tokens span the whole year. Unknown formats fail.
 func point(token string) (earliest, latest time.Time, err error) {
