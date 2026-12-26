@@ -316,31 +316,47 @@ func TestEconomicsOverview_MixedOwnerRetryAndCachedUsage(t *testing.T) {
 	router := handler.NewRouter(svc)
 	tok := adminTokenFor(t, router, db, "admin-reconciliation@example.com")
 	a, b := createTestUser(t, db), createTestUser(t, db)
-	read := func() map[string]float64 {
+	type overviewResult struct {
+		Metrics          map[string]float64 `json:"unit_economics"`
+		TotalRawCost     int64              `json:"total_raw_cost_usd_micro"`
+		TotalLoadedCost  int64              `json:"total_loaded_cost_usd_micro"`
+		TotalCredits     int64              `json:"total_credits_burned"`
+		Resource         map[string]any     `json:"resource"`
+	}
+	read := func() overviewResult {
 		w := authGet(t, router, "/api/admin/economics/overview?period=30d", tok)
 		require.Equal(t, http.StatusOK, w.Code)
-		var result struct {
-			Metrics map[string]float64 `json:"unit_economics"`
-		}
+		var result overviewResult
 		require.NoError(t, json.NewDecoder(w.Body).Decode(&result))
-		return result.Metrics
+		return result
 	}
-	require.Zero(t, read()["raw_cost_per_application_usd"])
+	require.Zero(t, read().Metrics["raw_cost_per_application_usd"])
 	_, err := db.Exec(`INSERT INTO llm_usage_events
-		(id,user_id,application_id,operation_id,task,provider,requested_model,actual_model,success,cache_read_tokens,pricing_status,raw_cost_usd_micro)
-		VALUES ('failed',?,'same','op','score','mock','m','m',0,0,'priced',15),
-		('retry',?,'same','op','score','mock','m','m',1,8,'estimated',10),
-		('other',?,'same','op','score','mock','m','m',1,0,'priced',5)`, a, a, b)
+		(id,user_id,application_id,operation_id,attempt_id,task,provider,requested_model,actual_model,success,logical_op,cache_read_tokens,pricing_status,raw_cost_usd_micro,loaded_cost_usd_micro,credits_burned)
+		VALUES ('failed',?,'same','op','attempt-primary','score','claude','m','m',0,0,0,'priced',15,0,0),
+		('retry',?,'same','op','attempt-fallback','score','openai-compatible','m','fallback-model',1,1,8,'estimated',10,15,2),
+		('other',?,'same','op-other','attempt-only','score','mock','m','m',1,1,0,'priced',5,8,1)`, a, a, b)
 	require.NoError(t, err)
-	_, err = db.Exec(`INSERT INTO resource_usage_events(id,user_id,application_id,resource_type,pricing_status,raw_cost_usd_micro)
-		VALUES ('render',?,'same','document_render','priced',11),('local',?,'same','server_compute','unpriced',0)`, a, b)
+	_, err = db.Exec(`INSERT INTO resource_usage_events
+		(id,user_id,application_id,resource_type,pricing_status,raw_cost_usd_micro,loaded_cost_usd_micro,credits_burned)
+		VALUES ('render',?,'same','document_render','priced',11,17,3),
+		('local',?,'same','server_compute','unpriced',0,0,0)`, a, b)
+	require.NoError(t, err)
+	_, err = db.Exec(`INSERT INTO resource_usage_events
+		(id,user_id,application_id,operation_id,idempotency_key,resource_type,unit,duration_ms,success,error_code,pricing_status,work_category)
+		VALUES ('cancelled',?,'same','cancelled-op','server-work:cancelled-op','server_compute','server_wall_ms',75,0,'processing_failed','unpriced','validation')`, a)
 	require.NoError(t, err)
 	got := read()
 	for key, want := range map[string]float64{"attributed_applications": 2, "attributed_raw_cost_usd_micro": 41,
-		"failed_attributed_events": 1, "failed_attributed_cost_usd_micro": 15, "attributed_cache_read_events": 1,
-		"estimated_attributed_cost_usd_micro": 10, "unpriced_attributed_events": 1, "raw_cost_per_application_usd": 0.0000205} {
-		require.InDelta(t, want, got[key], 1e-12, key)
+		"failed_attributed_events": 2, "failed_attributed_cost_usd_micro": 15, "attributed_cache_read_events": 1,
+		"estimated_attributed_cost_usd_micro": 10, "unpriced_attributed_events": 2, "raw_cost_per_application_usd": 0.0000205} {
+		require.InDelta(t, want, got.Metrics[key], 1e-12, key)
 	}
+	require.EqualValues(t, 41, got.TotalRawCost)
+	require.EqualValues(t, 40, got.TotalLoadedCost)
+	require.EqualValues(t, 6, got.TotalCredits)
+	require.EqualValues(t, 2, got.Resource["server_work_unpriced_events"])
+	require.EqualValues(t, 75, got.Resource["server_unpriced_ms"])
 }
 
 func TestEconomicsApplication_IncludesResourceCosts(t *testing.T) {
