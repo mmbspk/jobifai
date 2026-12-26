@@ -89,6 +89,7 @@ func (h *SettingsHandlers) ResumeReview(w http.ResponseWriter, r *http.Request) 
 			if p.SourceRevision != resp.SourceRevision {
 				p.OriginalLine = ""
 				p.OriginalValue = ""
+				p.RecordID = "" // Keep the prompt ID for edits, remove the draft target.
 			}
 			resolved = append(resolved, reviewItem{Prompt: p, Response: &resp})
 		} else {

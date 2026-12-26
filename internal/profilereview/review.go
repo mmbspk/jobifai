@@ -62,6 +62,18 @@ func newPrompt(section, recordID, kind, field, label, question, source, use stri
 	}
 }
 
+// Bind answers to identifying fields even when a repeated employer or
+// school keeps the same display label. Preserve prompt IDs for withdrawal.
+func bindRecord(prompts []Prompt, fields ...string) {
+	identity := fmt.Sprintf("%q", fields)
+	for i := range prompts {
+		p := &prompts[i]
+		if p.Kind != "vague_responsibility" {
+			p.SourceRevision = promptID(p.RecordID, p.Kind, p.SourceRevision+identity)
+		}
+	}
+}
+
 // Detect returns prompts for missing locations, partial dates, incomplete
 // credentials and vague responsibilities. Records without a stable ID are
 // skipped, because a prompt could not be deduplicated or resolved. A missing
@@ -76,6 +88,7 @@ func Detect(profile *domain.ResumeProfile, asOf time.Time) []Prompt {
 		if role.ID == "" {
 			continue
 		}
+		start := len(out)
 		name := roleName(role)
 		src := "Your profile: " + name
 		if strings.TrimSpace(role.Location) == "" {
@@ -103,11 +116,13 @@ func Detect(profile *domain.ResumeProfile, asOf time.Time) []Prompt {
 			p.AnswerKinds = AchievementAnswerKinds
 			out = append(out, p)
 		}
+		bindRecord(out[start:], role.Company, role.Position, role.EmploymentPeriod)
 	}
 	for _, edu := range profile.EducationDetails {
 		if edu.ID == "" {
 			continue
 		}
+		start := len(out)
 		name := firstNonEmpty(edu.Institution, edu.EducationLevel, "education entry")
 		src := "Your profile: " + name
 		if strings.TrimSpace(edu.Institution) == "" {
@@ -122,22 +137,24 @@ func Detect(profile *domain.ResumeProfile, asOf time.Time) []Prompt {
 			out = append(out, newPrompt("education", edu.ID, "missing_completion", "year_of_completion", name,
 				"When did you complete this, or is it still in progress?", src, "Used for education questions and timelines."))
 		}
+		bindRecord(out[start:], edu.Institution, edu.EducationLevel, edu.FieldOfStudy, edu.StartDate, edu.YearOfCompletion)
 	}
 	for _, cert := range profile.Certifications {
 		if cert.ID == "" || strings.TrimSpace(cert.Name) == "" {
 			continue
 		}
+		start := len(out)
 		name := strings.TrimSpace(cert.Name)
 		if strings.TrimSpace(cert.Date) == "" {
 			out = append(out, newPrompt("certifications", cert.ID, "missing_credential_date", "date", name,
 				fmt.Sprintf("What date is printed on %q, if any? Specify whether it is an issue or expiry date.", name),
 				"Your profile: "+name, "For your review only. A missing date does not establish current validity."))
 		}
-		if strings.TrimSpace(cert.Issuer) != "" {
-			continue
+		if strings.TrimSpace(cert.Issuer) == "" {
+			out = append(out, newPrompt("certifications", cert.ID, "missing_issuer", "issuer", name,
+				fmt.Sprintf("Who issued %q?", name), "Your profile: "+name, "Shown on resumes and used to verify credential questions."))
 		}
-		out = append(out, newPrompt("certifications", cert.ID, "missing_issuer", "issuer", name,
-			fmt.Sprintf("Who issued %q?", name), "Your profile: "+name, "Shown on resumes and used to verify credential questions."))
+		bindRecord(out[start:], cert.Name, cert.Issuer, cert.Date)
 	}
 	return out
 }

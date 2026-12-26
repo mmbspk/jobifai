@@ -54,6 +54,39 @@ func TestSettings_ResumeReviewListsGapsWithoutChangingProfile(t *testing.T) {
 	require.Equal(t, profile, saved.WithoutRecordIDs())
 }
 
+func TestSettings_ResumeReviewStaleLocationCannotTargetAnotherPeriod(t *testing.T) {
+	svc, _ := newTestServices(t)
+	router := handler.NewRouter(svc)
+	token := registerAndLogin(t, router, "review-period@example.com", "password123")
+	const base = "/api/settings/resume"
+	p := domain.ResumeProfile{ExperienceDetails: []domain.ExperienceDetail{{Company: "Same", Position: "Teacher", EmploymentPeriod: "Jan 2020 - Dec 2021"}}}
+	save := func() { require.Equal(t, 200, authPost(t, router, base, token, p).Code) }
+	save()
+	require.NoError(t, json.NewDecoder(authGet(t, router, base, token).Body).Decode(&p))
+	type entry struct {
+		ID     string
+		Record string `json:"record_id"`
+	}
+	type result struct{ Prompts, Resolved []entry }
+	read := func() result {
+		var r result
+		require.NoError(t, json.NewDecoder(authGet(t, router, base+"/review", token).Body).Decode(&r))
+		return r
+	}
+	id := read().Prompts[0].ID
+	path := base + "/review/" + id
+	require.Equal(t, 200, authPut(t, router, path, token, map[string]string{"status": "answered", "text": "Perth"}).Code)
+	require.NotEmpty(t, read().Resolved[0].Record)
+	p.ExperienceDetails[0].EmploymentPeriod = "Jan 2023 - Dec 2024"
+	save()
+	got := read()
+	require.Len(t, got.Resolved, 1)
+	require.Empty(t, got.Resolved[0].Record)
+	require.Equal(t, id, got.Resolved[0].ID)
+	require.Equal(t, 204, authDelete(t, router, path, token).Code)
+	require.Len(t, read().Prompts, 1)
+}
+
 func TestSettings_ResumeReviewResponsesPersistAndWithdraw(t *testing.T) {
 	svc, _ := newTestServices(t)
 	router := handler.NewRouter(svc)
