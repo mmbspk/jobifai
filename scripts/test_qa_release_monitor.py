@@ -5,7 +5,7 @@ import sqlite3
 import tempfile
 import unittest
 
-from qa_release_monitor import compare, reconcile
+from qa_release_monitor import compare, reconcile, rollout_alerts
 
 
 class MonitorTest(unittest.TestCase):
@@ -87,6 +87,36 @@ class MonitorTest(unittest.TestCase):
                     read(rows)
             self.assertEqual(path.read_bytes(), original)
             self.assertEqual(report, compare(path, date(2026, 1, 2), 1))
+
+    def test_rollout_alerts_use_rates_and_never_treat_unknown_as_no(self):
+        def window(n):
+            return dict(requests=n, same_review_after_answer=n // 10, ats=dict(
+                confirmed=n // 2, attempts=n, uncertain_attempts=0, applications=n,
+                version_linked=n, feedback={name: dict(known=n, yes=n // 10) for name in
+                    ("interview", "recruiter_response", "parsing_error")},
+                costs=[dict(kind="ai", stage="score", pricing="priced")],
+                forecast_comparison=[dict(kind="ai", stage="score", alert=None)]))
+        before, after = window(30), window(60)
+        self.assertEqual(rollout_alerts(before, after), [])
+        after["same_review_after_answer"] += 1
+        new = after["ats"]
+        new["confirmed"] -= 1
+        new["feedback"]["parsing_error"]["yes"] += 1
+        new["feedback"]["interview"]["known"] = 0
+        new["costs"].append(dict(kind="resource", stage="render", pricing="unpriced"))
+        new["forecast_comparison"][0]["alert"] = "over_budget"
+        new["uncertain_attempts"] = 1
+        new["version_linked"] -= 1
+        self.assertCountEqual(rollout_alerts(before, after), [
+            "unplanned_stage", "incomplete_pricing", "over_budget", "unresolved_attempts",
+            "unlinked_applications", "repeat_regression", "confirmation_regression",
+            "parsing_error_regression", "interview_low_sample"])
+        empty = window(0)
+        empty["ats"]["forecast_comparison"] = []
+        warnings = rollout_alerts(empty, empty)
+        self.assertIn("missing_forecast", warnings)
+        self.assertIn("confirmation_low_sample", warnings)
+        self.assertFalse(any("regression" in a for a in warnings))
 
     def test_forecast(self):
         event = dict(kind="ai", stage="apply", pricing="priced", raw_micro_usd=6)
