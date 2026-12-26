@@ -112,10 +112,17 @@ func (s *Service) BeforeRender(ctx context.Context, userID string) error {
 // idempotencyKey must be "document-render:<versionID_or_operationID>" to prevent
 // double-billing on retries. Duplicate keys are silently ignored (returns nil).
 func (s *Service) RecordRender(ctx context.Context, userID, idempotencyKey string) error {
+	return s.RecordRenderWithJob(ctx, userID, idempotencyKey, "")
+}
+
+// RecordRenderWithJob records a document render with its related job attribution.
+// The idempotency key remains the sole render billing identity.
+func (s *Service) RecordRenderWithJob(ctx context.Context, userID, idempotencyKey, jobID string) error {
 	return s.RecordOnce(ctx, RecordInput{
 		UserID:         userID,
 		ResourceType:   domain.ResourceTypeDocumentRender,
 		IdempotencyKey: idempotencyKey,
+		JobID:          jobID,
 		Quantity:       1,
 		Unit:           "render",
 		Success:        true,
