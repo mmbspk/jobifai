@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/user/jobifai/internal/domain"
+	"github.com/user/jobifai/internal/facts"
 )
 
 // Severity separates claims the candidate's evidence does not support
@@ -47,7 +48,9 @@ func metricsIn(text string) map[string]bool {
 	return out
 }
 
-func yearsIn(text string) map[string]bool {
+var monthToken = regexp.MustCompile(`(?i)\b(?:(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]{0,6}\.?[ \t]+(?:18|19|20|21)\d{2}|\d{1,2}/(?:18|19|20|21)\d{2}|(?:18|19|20|21)\d{2}-\d{1,2})\b`)
+
+func datesIn(text string) map[string]bool {
 	out := map[string]bool{}
 	metrics := reMetric.FindAllStringIndex(text, -1)
 	for _, match := range reYear.FindAllStringIndex(text, -1) {
@@ -60,6 +63,11 @@ func yearsIn(text string) map[string]bool {
 		}
 		if !isMetric {
 			out[text[match[0]:match[1]]] = true
+		}
+	}
+	for _, token := range monthToken.FindAllString(text, -1) {
+		if month, ok := facts.ExactMonth(token); ok && out[month[:4]] {
+			out[month] = true
 		}
 	}
 	return out
@@ -94,14 +102,14 @@ func sourceYears(p *domain.ResumeProfile) map[string]bool {
 		text.WriteString(grant.Year)
 		text.WriteString(" ")
 	}
-	return yearsIn(text.String())
+	return datesIn(text.String())
 }
 
 func unsupportedYearFindings(text string, allowed map[string]bool, path string) []Finding {
 	var out []Finding
-	for year := range yearsIn(text) {
+	for year := range datesIn(text) {
 		if !allowed[year] {
-			out = append(out, Finding{SeverityBlocking, "unsupported_date", path, fmt.Sprintf("the year %q is not supported by the source profile", year)})
+			out = append(out, Finding{SeverityBlocking, "unsupported_date", path, fmt.Sprintf("the date %q is not supported by the source profile", year)})
 		}
 	}
 	return out
@@ -110,7 +118,7 @@ func unsupportedYearFindings(text string, allowed map[string]bool, path string) 
 func attributedYearFindings(source *domain.ResumeProfile, text, path string, allowed map[string]bool) []Finding {
 	var out []Finding
 	for _, sentence := range attributionSentences(source, text) {
-		sentenceYears := yearsIn(sentence)
+		sentenceYears := datesIn(sentence)
 		if len(sentenceYears) == 0 {
 			continue
 		}
@@ -126,7 +134,7 @@ func attributedYearFindings(source *domain.ResumeProfile, text, path string, all
 				continue
 			}
 			matchedEmployer = true
-			for year := range yearsIn(role.EmploymentPeriod + " " + strings.Join(role.KeyResponsibilities, " ")) {
+			for year := range datesIn(role.EmploymentPeriod + " " + strings.Join(role.KeyResponsibilities, " ")) {
 				employerYears[year] = true
 			}
 		}
@@ -135,7 +143,7 @@ func attributedYearFindings(source *domain.ResumeProfile, text, path string, all
 		}
 		for year := range sentenceYears {
 			if allowed[year] && !employerYears[year] {
-				out = append(out, Finding{SeverityBlocking, "misattributed_date", path, fmt.Sprintf("the named employer does not support the year %q", year)})
+				out = append(out, Finding{SeverityBlocking, "misattributed_date", path, fmt.Sprintf("the named employer does not support the date %q", year)})
 			}
 		}
 	}
@@ -260,7 +268,7 @@ func ClaimFindings(source, generated *domain.ResumeProfile, jobDesc string) []Fi
 		roleMetrics := metricsIn(strings.Join(src.KeyResponsibilities, "\n"))
 		roleYears := map[string]bool{}
 		if hasSrc {
-			roleYears = yearsIn(src.Position + " " + src.Company + " " + src.EmploymentPeriod + " " + strings.Join(src.KeyResponsibilities, " ") + " " + strings.Join(src.SkillsAcquired, " "))
+			roleYears = datesIn(src.Position + " " + src.Company + " " + src.EmploymentPeriod + " " + strings.Join(src.KeyResponsibilities, " ") + " " + strings.Join(src.SkillsAcquired, " "))
 		}
 		for j, b := range r.KeyResponsibilities {
 			loc := fmt.Sprintf("/experience_details/%d/key_responsibilities/%d", i, j)
@@ -288,7 +296,7 @@ func ClaimFindings(source, generated *domain.ResumeProfile, jobDesc string) []Fi
 			evidenceText = original.Description
 		}
 		check(fmt.Sprintf("/projects/%d/description", i), project.Description, evidence)
-		out = append(out, unsupportedYearFindings(project.Description, yearsIn(evidenceText), fmt.Sprintf("/projects/%d/description", i))...)
+		out = append(out, unsupportedYearFindings(project.Description, datesIn(evidenceText), fmt.Sprintf("/projects/%d/description", i))...)
 	}
 	// Validate a whole source record so duplicate names cannot be combined
 	// to manufacture a new issuer, date or current status.
