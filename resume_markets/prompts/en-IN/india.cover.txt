@@ -4,4 +4,4 @@ Structure:
 - Opening with role and strongest credential (years + domain).
 - Middle: two examples tied to posting requirements with supplied outcomes (figures or qualitative results; never invent numbers).
 - Close: availability and willingness to discuss; professional sign-off with name.
-- 250–400 words; respectful tone; no salary discussion unless provided in profile defaults.
+- 250–400 words; respectful tone; omit salary and private application details.
