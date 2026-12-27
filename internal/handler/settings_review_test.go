@@ -64,8 +64,9 @@ func TestSettings_ResumeReviewStaleLocationCannotTargetAnotherPeriod(t *testing.
 	save()
 	require.NoError(t, json.NewDecoder(authGet(t, router, base, token).Body).Decode(&p))
 	type entry struct {
-		ID     string
-		Record string `json:"record_id"`
+		ID       string
+		Record   string `json:"record_id"`
+		Revision string `json:"source_revision"`
 	}
 	type result struct{ Prompts, Resolved []entry }
 	read := func() result {
@@ -73,9 +74,11 @@ func TestSettings_ResumeReviewStaleLocationCannotTargetAnotherPeriod(t *testing.
 		require.NoError(t, json.NewDecoder(authGet(t, router, base+"/review", token).Body).Decode(&r))
 		return r
 	}
-	id := read().Prompts[0].ID
+	initial := read().Prompts[0]
+	require.NotEmpty(t, initial.Revision)
+	id := initial.ID
 	path := base + "/review/" + id
-	require.Equal(t, 200, authPut(t, router, path, token, map[string]string{"status": "answered", "text": "Perth"}).Code)
+	require.Equal(t, 200, authPut(t, router, path, token, map[string]string{"status": "answered", "text": "Perth", "source_revision": initial.Revision}).Code)
 	require.NotEmpty(t, read().Resolved[0].Record)
 	p.ExperienceDetails[0].EmploymentPeriod = "Jan 2023 - Dec 2024"
 	save()
@@ -83,6 +86,14 @@ func TestSettings_ResumeReviewStaleLocationCannotTargetAnotherPeriod(t *testing.
 	require.Len(t, got.Resolved, 1)
 	require.Empty(t, got.Resolved[0].Record)
 	require.Equal(t, id, got.Resolved[0].ID)
+	current := got.Resolved[0].Revision
+	require.NotEqual(t, initial.Revision, current)
+	for _, rev := range []string{"", initial.Revision} {
+		require.Equal(t, http.StatusConflict, authPut(t, router, path, token, map[string]string{"status": "answered", "text": "Sydney", "source_revision": rev}).Code)
+		require.Empty(t, read().Resolved[0].Record)
+	}
+	require.Equal(t, 200, authPut(t, router, path, token, map[string]string{"status": "answered", "text": "Sydney", "source_revision": current}).Code)
+	require.NotEmpty(t, read().Resolved[0].Record)
 	require.Equal(t, 204, authDelete(t, router, path, token).Code)
 	require.Len(t, read().Prompts, 1)
 }
@@ -99,6 +110,7 @@ func TestSettings_ResumeReviewResponsesPersistAndWithdraw(t *testing.T) {
 
 	type item struct {
 		ID       string `json:"id"`
+		Revision string `json:"source_revision"`
 		Response *struct {
 			Status string `json:"status"`
 			Text   string `json:"text"`
@@ -124,7 +136,7 @@ func TestSettings_ResumeReviewResponsesPersistAndWithdraw(t *testing.T) {
 	require.Equal(t, http.StatusBadRequest, authPut(t, router, path, token, map[string]string{"status": "skipped", "text": "x"}).Code)
 	require.Equal(t, http.StatusNotFound, authPut(t, router, "/api/settings/resume/review/pr_missing", token, map[string]string{"status": "skipped"}).Code)
 
-	require.Equal(t, http.StatusOK, authPut(t, router, path, token, map[string]string{"status": "answered", "answer_kind": "qualitative", "text": "Raised attendance"}).Code)
+	require.Equal(t, http.StatusOK, authPut(t, router, path, token, map[string]string{"status": "answered", "answer_kind": "qualitative", "text": "Raised attendance", "source_revision": first.Prompts[0].Revision}).Code)
 	after := read()
 	require.Empty(t, after.Prompts, "a confirmed prompt is not asked again")
 	require.Len(t, after.Resolved, 1)
@@ -138,7 +150,7 @@ func TestSettings_ResumeReviewResponsesPersistAndWithdraw(t *testing.T) {
 	require.Empty(t, afterEquivalent.Prompts, "an equivalent prompt added after confirmation is deduplicated")
 	require.Len(t, afterEquivalent.Resolved, 1)
 
-	require.Equal(t, http.StatusOK, authPut(t, router, path, token, map[string]string{"status": "unknown"}).Code)
+	require.Equal(t, http.StatusOK, authPut(t, router, path, token, map[string]string{"status": "unknown", "source_revision": first.Prompts[0].Revision}).Code)
 	require.Equal(t, "unknown", read().Resolved[0].Response.Status)
 
 	require.Equal(t, http.StatusNoContent, authDelete(t, router, path, token).Code)
