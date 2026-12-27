@@ -36,7 +36,7 @@ type Prompt struct {
 	Question       string   `json:"question"`
 	Source         string   `json:"source"`
 	IntendedUse    string   `json:"intended_use"`
-	SourceRevision string   `json:"-"`
+	SourceRevision string   `json:"source_revision"`
 	OriginalLine   string   `json:"original_line,omitempty"`
 	OriginalValue  string   `json:"original_value,omitempty"`
 	AnswerKinds    []string `json:"answer_kinds,omitempty"`
