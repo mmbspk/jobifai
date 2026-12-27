@@ -49,6 +49,7 @@ func uniqueRecord(ids map[[3]string]string, key [3]string, id string) {
 
 func (r *ReadinessReport) history(p, live *domain.ResumeProfile) {
 	roles, schools := map[[3]string]string{}, map[[3]string]string{}
+	locations := map[[2]string]bool{}
 	roleKey := func(v domain.ExperienceDetail) [3]string { return [3]string{v.Company, v.Position, v.EmploymentPeriod} }
 	eduKey := func(v domain.EducationDetail) [3]string {
 		return [3]string{v.Institution, v.EducationLevel, v.YearOfCompletion}
@@ -56,9 +57,11 @@ func (r *ReadinessReport) history(p, live *domain.ResumeProfile) {
 	if live != nil {
 		for _, v := range live.ExperienceDetails {
 			uniqueRecord(roles, roleKey(v), v.ID)
+			locations[[2]string{"experience", v.ID}] = strings.TrimSpace(v.Location) != ""
 		}
 		for _, v := range live.EducationDetails {
 			uniqueRecord(schools, eduKey(v), v.ID)
+			locations[[2]string{"education", v.ID}] = strings.TrimSpace(v.Location) != ""
 		}
 	}
 	check := func(section, id, label string, fields [][2]string) {
@@ -72,7 +75,11 @@ func (r *ReadinessReport) history(p, live *domain.ResumeProfile) {
 			}
 		}
 		if len(missing) > 0 {
-			r.Findings = append(r.Findings, ReadinessFinding{Group: "missing", Source: label, Section: section, Record: id, Action: "Add " + strings.Join(missing, ", ") + " if known, then create a new version."})
+			action := "Add " + strings.Join(missing, ", ") + " if known, then create a new version."
+			if id != "" && len(missing) == 1 && strings.HasSuffix(missing[0], " location") && locations[[2]string{section, id}] {
+				action = "Your profile already includes the " + missing[0] + ". Review the entry and create a new version to include it. This saved file stays unchanged."
+			}
+			r.Findings = append(r.Findings, ReadinessFinding{Group: "missing", Source: label, Section: section, Record: id, Action: action})
 		}
 	}
 	seen := map[string]string{}
