@@ -123,9 +123,11 @@ func (s *Service) RecordRenderWithJob(ctx context.Context, userID, idempotencyKe
 		ResourceType:   domain.ResourceTypeDocumentRender,
 		IdempotencyKey: idempotencyKey,
 		JobID:          jobID,
-		Quantity:       1,
-		Unit:           "render",
-		Success:        true,
+		// Match bot.llmCtx for job-bound work. Standalone renders remain unlinked.
+		ApplicationID: jobID,
+		Quantity:      1,
+		Unit:          "render",
+		Success:       true,
 	})
 }
 
