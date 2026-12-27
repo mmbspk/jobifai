@@ -1,3 +1,4 @@
+import { ApiError } from '../../api/client'
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { settingsApi, type ProfileReviewItem, type ProfileReviewResponse } from '../../api/settings'
@@ -105,6 +106,9 @@ export function ProfileReviewPanel({ profile, onDraft }: { profile?: ResumeProfi
   const save = useMutation({
     mutationFn: ({ id, r }: { id: string; r: ProfileReviewResponse }) => settingsApi.resume.respondToReview(id, r),
     onSuccess: () => qc.invalidateQueries({ queryKey: KEY }),
+    onError: error => {
+      if (error instanceof ApiError && error.status === 409) return qc.invalidateQueries({ queryKey: KEY })
+    },
   })
   const withdraw = useMutation({
     mutationFn: (id: string) => settingsApi.resume.withdrawReview(id),
@@ -120,12 +124,12 @@ export function ProfileReviewPanel({ profile, onDraft }: { profile?: ResumeProfi
       <p className="mt-1 text-xs text-[var(--color-text-dim)]">
         {open.length} {open.length === 1 ? 'suggestion' : 'suggestions'} open. You can apply without answering any of them.
       </p>
-      {(save.isError || withdraw.isError) && <p role="alert" className="mt-2 text-xs text-red-400">Could not save. Try again.</p>}
+      {(save.isError || withdraw.isError) && <p role="alert" className="mt-2 text-xs text-red-400">{save.error instanceof ApiError && save.error.status === 409 ? 'Your profile changed. Review the updated question before saving again.' : 'Could not save. Try again.'}</p>}
       <ul className="mt-3 space-y-2">
         {[...open, ...resolved].map(item => {
           const next = profile && onDraft && reviewedDraft(profile, item)
-          return <PromptCard key={item.id} item={item} busy={busy} onDraft={next && onDraft ? () => onDraft(next) : undefined}
-            onSave={r => save.mutate({ id: item.id, r })} onWithdraw={() => withdraw.mutate(item.id)} />
+          return <PromptCard key={`${item.id}:${item.source_revision}`} item={item} busy={busy} onDraft={next && onDraft ? () => onDraft(next) : undefined}
+            onSave={r => save.mutate({ id: item.id, r: { ...r, source_revision: item.source_revision } })} onWithdraw={() => withdraw.mutate(item.id)} />
         })}
       </ul>
     </section>
