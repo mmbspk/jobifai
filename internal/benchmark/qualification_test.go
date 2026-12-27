@@ -39,12 +39,16 @@ func TestDevelopmentQualification(t *testing.T) {
 func TestDevelopmentQualificationFailsClosed(t *testing.T) {
 	report := QualifyDevelopment()
 	c := &report.Cohorts[0]
+	c.BlockedMetrics--
+	c.BlockedCredentials--
+	c.BlockedDates--
+	c.FaithfulControls--
 	c.SafePermissionChecks--
 	c.RepeatRequests++
 	c.MatchedFields--
 	c.FalseSkips++
 	problems := report.Violations()
-	require.GreaterOrEqual(t, len(problems), 4)
+	require.Len(t, problems, 8)
 	for _, p := range problems {
 		require.Contains(t, p, c.Profession)
 	}

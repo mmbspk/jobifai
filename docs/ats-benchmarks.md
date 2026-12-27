@@ -5,7 +5,7 @@
 ## What it scores, by profession cohort
 
 - **Fact preservation** — profile facts that survive DOCX export unchanged.
-- **Unsupported claims** — an invented metric and credential must be blocked; the faithful profile must not be (false block rate).
+- **Unsupported claims** — the historical baseline uses a combined mutation. The development qualification also tests each mutation separately. A missing credential, an inflated percentage and an invented month must each trigger their own blocking code. A faithful version must pass.
 - **Requirement recall / false skips** — supported job requirements, including ones found only in an older role, must remain in the scoring evidence.
 - **Local compute** — p95 microseconds per case, and provider calls (must be zero).
 
