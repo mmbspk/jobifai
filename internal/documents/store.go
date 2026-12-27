@@ -125,6 +125,20 @@ func (s *Store) GetVersionRow(ctx context.Context, userID, versionID string) (do
 	return docID, versionNum, p, nil
 }
 
+// GetVersionJobID returns the associated job ID for a version owned by userID.
+func (s *Store) GetVersionJobID(ctx context.Context, userID, versionID string) (string, error) {
+	var jobID string
+	err := s.db.QueryRowContext(ctx, `
+		SELECT COALESCE(d.job_id, '')
+		FROM document_content_versions v
+		JOIN user_documents d ON d.id = v.document_id AND d.user_id = v.user_id
+		WHERE v.id = ? AND v.user_id = ? AND d.deleted_at IS NULL`, versionID, userID).Scan(&jobID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", ErrNotFound
+	}
+	return jobID, err
+}
+
 func (s *Store) OriginalFileForVersion(ctx context.Context, userID, versionID string) (storageKey, filename, mediaType string, err error) {
 	err = s.db.QueryRowContext(ctx, `
 		SELECT storage_key, filename, media_type FROM document_original_files

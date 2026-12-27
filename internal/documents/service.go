@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/rs/zerolog/log"
 	"github.com/user/jobifai/internal/domain"
 	"github.com/user/jobifai/internal/resume"
 )
@@ -43,6 +44,12 @@ type RenderBiller interface {
 	// idempotencyKey must be "document-render:<versionID_or_operationID>".
 	// Duplicate keys are silently ignored.
 	RecordRender(ctx context.Context, userID, idempotencyKey string) error
+}
+
+// JobAttributedRenderBiller records the associated job without changing the
+// render billing identity or the base RenderBiller contract.
+type JobAttributedRenderBiller interface {
+	RecordRenderWithJob(ctx context.Context, userID, idempotencyKey, jobID string) error
 }
 
 type Service struct {
@@ -637,7 +644,7 @@ func (s *Service) resumeBillAndLink(ctx context.Context, userID, versionID strin
 	// Blob written — any failure from here requires the caller to clean up the version
 	// (the blob is orphaned and/or billing was committed).
 	if s.Biller != nil {
-		if err := s.Biller.RecordRender(ctx, userID, renderIdempotencyKey(versionID)); err != nil {
+		if err := s.recordRender(ctx, userID, versionID); err != nil {
 			return true, fmt.Errorf("document render billing: %w", err)
 		}
 	}
@@ -682,7 +689,7 @@ func (s *Service) coverBillAndLink(ctx context.Context, userID, versionID string
 	}
 
 	if s.Biller != nil {
-		if err := s.Biller.RecordRender(ctx, userID, renderIdempotencyKey(versionID)); err != nil {
+		if err := s.recordRender(ctx, userID, versionID); err != nil {
 			return true, fmt.Errorf("document render billing: %w", err)
 		}
 	}
@@ -698,6 +705,22 @@ func (s *Service) coverBillAndLink(ctx context.Context, userID, versionID string
 		}
 	}
 	return true, nil
+}
+
+func (s *Service) recordRender(ctx context.Context, userID, versionID string) error {
+	idempotencyKey := renderIdempotencyKey(versionID)
+	attributed, ok := s.Biller.(JobAttributedRenderBiller)
+	if !ok {
+		return s.Biller.RecordRender(ctx, userID, idempotencyKey)
+	}
+
+	jobID, err := s.Store.GetVersionJobID(ctx, userID, versionID)
+	if err != nil {
+		log.Warn().Err(err).Str("version_id", versionID).
+			Msg("documents: render job attribution lookup failed; recording render without job attribution")
+		return s.Biller.RecordRender(ctx, userID, idempotencyKey)
+	}
+	return attributed.RecordRenderWithJob(ctx, userID, idempotencyKey, jobID)
 }
 
 func renderIdempotencyKey(versionID string) string {

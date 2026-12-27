@@ -129,8 +129,9 @@ func TestGenerate_RealLedgerRecordsOneRenderAndDeduplicatesRetry(t *testing.T) {
 	token := registerAndLogin(t, router, "saved-render-ledger@example.com", "password123")
 	saveResumeProfile(t, router, token, sampleResumeProfile())
 	userID := userIDFromToken(t, router, token)
+	fields := map[string]string{"job_id": "job-render-attribution"}
 	for i := 0; i < 2; i++ {
-		w := authPostMultipartWithIdempotencyKey(t, router, "/api/resume/generate", token, "same-render-operation", nil)
+		w := authPostMultipartWithIdempotencyKey(t, router, "/api/resume/generate", token, "same-render-operation", fields)
 		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 		download := authGet(t, router, "/api/documents/versions/"+w.Header().Get("X-Jobifai-Document-Version")+"/pdf", token)
 		require.Equal(t, http.StatusOK, download.Code)
@@ -138,6 +139,9 @@ func TestGenerate_RealLedgerRecordsOneRenderAndDeduplicatesRetry(t *testing.T) {
 	var events, credits int
 	require.NoError(t, svc.DB.QueryRow(`SELECT COUNT(*), COALESCE(SUM(credits_burned), 0) FROM resource_usage_events WHERE user_id=?`, userID).Scan(&events, &credits))
 	require.Equal(t, 1, events, "saving must not add a second render event")
+	var jobID string
+	require.NoError(t, svc.DB.QueryRow(`SELECT job_id FROM resource_usage_events WHERE user_id=?`, userID).Scan(&jobID))
+	require.Equal(t, "job-render-attribution", jobID)
 	// $0.002 per render × (1 + 0.5 service markup) × 1000 credits/USD = 3 credits.
 	require.Equal(t, 3, credits, "retry uses the existing user/endpoint-scoped billing key")
 }
