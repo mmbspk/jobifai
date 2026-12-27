@@ -4,10 +4,11 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ProfileReviewPanel } from './ProfileReviewPanel'
 import { reviewedDraft } from './reviewedDraft'
+import { ApiError } from '../../api/client'
 import { settingsApi, type ProfileReviewItem } from '../../api/settings'
 
 const item: ProfileReviewItem = {
-  id: 'pr_1', kind: 'vague_responsibility', section: 'experience', record_id: 'r1', field: 'key_responsibilities/0',
+  id: 'pr_1', source_revision: 'rev1', kind: 'vague_responsibility', section: 'experience', record_id: 'r1', field: 'key_responsibilities/0',
   label: 'Nurse at Clinic', requirement: 'optional', question: 'What was the result?', source: 'Your profile: Nurse at Clinic',
   intended_use: 'stronger statements', answer_kinds: ['qualitative', 'skip', 'unknown'],
 }
@@ -100,7 +101,7 @@ describe('ProfileReviewPanel', () => {
     await userEvent.type(screen.getByLabelText('Your answer'), 'Cut errors by a third')
     expect(screen.getByText(/Your profile and application settings are not changed/)).toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: 'Save answer' }))
-    expect(respond).toHaveBeenCalledWith('pr_1', { status: 'answered', answer_kind: 'qualitative', text: 'Cut errors by a third' })
+    expect(respond).toHaveBeenCalledWith('pr_1', { source_revision: 'rev1', status: 'answered', answer_kind: 'qualitative', text: 'Cut errors by a third' })
   })
 
   it('offers a previously confirmed statement as an optional starting point', async () => {
@@ -116,6 +117,20 @@ describe('ProfileReviewPanel', () => {
     expect(respond).not.toHaveBeenCalled()
   })
 
+  it('drops stale input when the same prompt is refreshed after a conflict', async () => {
+    vi.spyOn(settingsApi.resume, 'review')
+      .mockResolvedValueOnce({ prompts: [item], resolved: [] })
+      .mockResolvedValue({ prompts: [{ ...item, source_revision: 'rev2', question: 'Updated question' }], resolved: [] })
+    const respond = vi.spyOn(settingsApi.resume, 'respondToReview').mockRejectedValue(new ApiError(409, 'Changed'))
+    renderPanel()
+    await userEvent.type(await screen.findByLabelText('Your answer'), 'Old answer')
+    await userEvent.click(screen.getByRole('button', { name: 'Save answer' }))
+    expect(await screen.findByText('Updated question')).toBeInTheDocument()
+    expect(screen.getByLabelText('Your answer')).toHaveValue('')
+    expect(screen.getByRole('alert')).toHaveTextContent('Your profile changed')
+    expect(respond).toHaveBeenCalledTimes(1)
+  })
+
   it('supports skip, and withdrawing a resolved answer', async () => {
     vi.spyOn(settingsApi.resume, 'review').mockResolvedValue({
       prompts: [{ ...item, id: 'pr_2' }],
@@ -125,7 +140,7 @@ describe('ProfileReviewPanel', () => {
     const withdraw = vi.spyOn(settingsApi.resume, 'withdrawReview').mockResolvedValue(undefined)
     renderPanel()
     await userEvent.click(await screen.findByRole('button', { name: 'Skip' }))
-    expect(respond).toHaveBeenCalledWith('pr_2', { status: 'skipped' })
+    expect(respond).toHaveBeenCalledWith('pr_2', { source_revision: 'rev1', status: 'skipped' })
     await userEvent.click(screen.getByRole('button', { name: 'Withdraw' }))
     expect(withdraw).toHaveBeenCalledWith('pr_1')
   })
