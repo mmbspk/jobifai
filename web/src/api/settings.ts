@@ -21,6 +21,7 @@ export interface CVAnswerPrefill {
 }
 
 export interface ProfileReviewPrompt {
+  source_revision?: string
   id: string
   kind: string
   section: string
@@ -38,6 +39,7 @@ export interface ProfileReviewPrompt {
 }
 
 export interface ProfileReviewResponse {
+  source_revision?: string
   status: 'answered' | 'skipped' | 'unknown'
   answer_kind?: string
   text?: string
