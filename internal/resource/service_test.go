@@ -117,11 +117,12 @@ func TestRecordRenderWithJob_StoresAttribution(t *testing.T) {
 	const idempotencyKey = "document-render:version-job"
 	require.NoError(t, svc.RecordRenderWithJob(context.Background(), userID, idempotencyKey, "job-render-1"))
 
+	require.NoError(t, svc.RecordRenderWithJob(context.Background(), userID, idempotencyKey, "job-render-1"))
 	var jobID string
 	var credits int64
 	require.NoError(t, svc.DB().QueryRow(
-		`SELECT job_id, credits_burned FROM resource_usage_events WHERE idempotency_key = ?`,
-		idempotencyKey,
+		`SELECT job_id, SUM(credits_burned) FROM resource_usage_events WHERE user_id = ? AND job_id = ? AND application_id = ? AND idempotency_key = ? GROUP BY job_id`,
+		userID, "job-render-1", "job-render-1", idempotencyKey,
 	).Scan(&jobID, &credits))
 	assert.Equal(t, "job-render-1", jobID)
 	assert.Equal(t, int64(3), credits)
