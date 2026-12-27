@@ -89,6 +89,7 @@ func (h *SettingsHandlers) ResumeReview(w http.ResponseWriter, r *http.Request) 
 			if p.SourceRevision != resp.SourceRevision {
 				p.OriginalLine = ""
 				p.OriginalValue = ""
+				p.RecordID = "" // Keep the prompt ID for edits, remove the draft target.
 			}
 			resolved = append(resolved, reviewItem{Prompt: p, Response: &resp})
 		} else {
@@ -125,7 +126,10 @@ func (h *SettingsHandlers) ResumeReviewRespond(w http.ResponseWriter, r *http.Re
 			writeJSON(w, http.StatusBadRequest, map[string]string{"message": err.Error()})
 			return
 		}
-		resp.SourceRevision = p.SourceRevision
+		if resp.SourceRevision == "" || resp.SourceRevision != p.SourceRevision {
+			writeJSON(w, http.StatusConflict, map[string]string{"message": "Profile changed. Review the current prompt before saving."})
+			return
+		}
 		resp.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
 		responses[id] = resp
 		if err := h.svc.Config.Set(userID, keyProfileReviewResponses, responses); err != nil {
