@@ -130,6 +130,46 @@ def reconcile(costs, forecasts):
     return result
 
 
+def rollout_alerts(before, after):
+    """Report investigation triggers only. Never authorize rollout from telemetry."""
+    alerts = []
+    old, new = before["ats"], after["ats"]
+    estimates = new["forecast_comparison"]
+    if not estimates:
+        alerts.append("missing_forecast")
+    planned = {(r["kind"], r["stage"]) for r in estimates}
+    if any((c["kind"], c["stage"]) not in planned for c in new["costs"]):
+        alerts.append("unplanned_stage")
+    if any(c["pricing"] != "priced" for c in new["costs"]):
+        alerts.append("incomplete_pricing")
+    alerts.extend(sorted({r["alert"] for r in estimates if r["alert"]}))
+    if new["uncertain_attempts"]:
+        alerts.append("unresolved_attempts")
+    if new["applications"] != new["version_linked"]:
+        alerts.append("unlinked_applications")
+
+    def compare_rate(metric, first, second, higher_is_worse):
+        a, n = first
+        b, m = second
+        if min(n, m) < 30:
+            alerts.append(metric + "_low_sample")
+        if min(n, m) > 0 and (b * n > a * m if higher_is_worse else b * n < a * m):
+            alerts.append(metric + "_regression")
+
+    compare_rate("confirmation", (old["confirmed"], old["attempts"]),
+                 (new["confirmed"], new["attempts"]), False)
+    compare_rate("repeat", (before["same_review_after_answer"], before["requests"]),
+                 (after["same_review_after_answer"], after["requests"]), True)
+    for field in ("parsing_error", "recruiter_response", "interview"):
+        first, second = old["feedback"][field], new["feedback"][field]
+        if field == "parsing_error":
+            compare_rate(field, (first["yes"], first["known"]),
+                         (second["yes"], second["known"]), True)
+        elif min(first["known"], second["known"]) < 30:
+            alerts.append(field + "_low_sample")
+    return alerts
+
+
 def feedback_index(rows):
     index = {}
     for row in rows:
@@ -161,6 +201,7 @@ def compare(snapshot, rollout, days, *, ats=False, feedback=(), forecasts=()):
                                          date.fromisoformat(part["end_exclusive"]), index)
             after = result["after"]["ats"]
             after["forecast_comparison"] = reconcile(after["costs"], forecasts)
+            result["rollout_alerts"] = rollout_alerts(result["before"], result["after"])
         return result
 
 

@@ -44,6 +44,14 @@ and the same follow-up time for feedback. Record the export cutoff separately.
   work. It is neither marginal cost nor a charge. The monitor itself consumes
   only local CPU and disk reads.
 
+With `--ats`, read `rollout_alerts` alongside the two windows. Compare
+confirmed attempts, repeated requests and parsing errors as proportions.
+Low sample alerts apply below 30 observations in either window. Unknown
+feedback is excluded from rate denominators. Review missing forecasts,
+unplanned stages, incomplete pricing, uncertain attempts and missing document
+links with the appropriate operator. An empty list still requires a manual
+safety review, rollback rehearsal and release sign-off.
+
 ## Stop and recovery
 
 * Q&A on-call stops on any wrong reuse, crossed owner, revoked permission,
