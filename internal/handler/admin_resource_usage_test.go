@@ -392,6 +392,32 @@ func TestEconomicsApplicationScopedStages(t *testing.T) {
 	require.Equal(t, 1, report.Stages[0].Failures)
 	require.Equal(t, 1, report.Stages[0].Reads)
 	require.NotContains(t, w.Body.String(), a)
+	_, err = db.Exec(`INSERT INTO resource_usage_events(id,user_id,job_id,application_id,resource_type,pricing_status,unit,duration_ms,credits_burned)
+	VALUES ('s1',?,'job','app','server_compute','unpriced','server_wall_ms',1,0),
+	('s2',?,'job','app','server_compute','unpriced','server_wall_ms',1,0),
+	('s3',?,'job','app','server_compute','unpriced','server_wall_ms',9000,0),
+	('s4',?,'job','app','browser_automation','priced','ms',30000,2)`, a, a, b, a)
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		app                    string
+		estimate, raw, credits float64
+	}{{"app", 1, 15, 2}, {"empty", 0, 0, 0}} {
+		url := path + "user_id=" + a + "&application_id=" + tc.app
+		read := func(suffix string) map[string]any {
+			w := authGet(t, router, url+suffix, tok)
+			require.Equal(t, 200, w.Code, w.Body.String())
+			var v map[string]any
+			require.NoError(t, json.Unmarshal(w.Body.Bytes(), &v))
+			return v
+		}
+		base := read("")
+		require.NotContains(t, base, "server_work_scenario_cost_usd_micro")
+		scenario := read("&server_usd_per_hour=1")
+		require.Equal(t, tc.estimate, scenario["server_work_scenario_cost_usd_micro"])
+		require.Equal(t, tc.raw, scenario["total_raw_cost_usd_micro"])
+		require.Equal(t, tc.credits, scenario["total_credits_burned"])
+		require.Equal(t, base, read(""))
+	}
 }
 
 func TestEconomicsApplication_IncludesResourceCosts(t *testing.T) {

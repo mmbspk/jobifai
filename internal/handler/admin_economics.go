@@ -194,12 +194,11 @@ func (h *AdminHandlers) EconomicsOverview(w http.ResponseWriter, r *http.Request
 		return
 	}
 	if rate, ok := serverScenarioRate(r); ok {
-		estimate := math.Round(float64(res.ServerUnpricedMS) * rate / 3.6)
-		if estimate >= math.MaxInt64 {
+		cost, valid := scenarioCost(res.ServerUnpricedMS, rate)
+		if !valid {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"message": "server estimate out of range"})
 			return
 		}
-		cost := int64(estimate)
 		res.ServerWorkScenarioUSDPerHour = &rate
 		res.ServerWorkScenarioCostMicro = &cost
 	}
@@ -214,6 +213,15 @@ func (h *AdminHandlers) EconomicsOverview(w http.ResponseWriter, r *http.Request
 	}
 
 	writeJSON(w, http.StatusOK, out)
+}
+
+// Round once after aggregating only unpriced server wall time.
+func scenarioCost(ms int64, rate float64) (int64, bool) {
+	estimate := math.Round(float64(ms) * rate / 3.6)
+	if estimate < 0 || estimate >= math.MaxInt64 {
+		return 0, false
+	}
+	return int64(estimate), true
 }
 
 // serverScenarioRate reads an optional admin-supplied USD-per-hour rate. Invalid,
@@ -396,7 +404,7 @@ func (h *AdminHandlers) EconomicsApplication(w http.ResponseWriter, r *http.Requ
 		return
 	}
 
-	writeJSON(w, http.StatusOK, map[string]any{
+	report := map[string]any{
 		"job_id": jobID, "calls": calls, "stages": stages,
 		"raw_cost_usd_micro": raw, "loaded_cost_usd_micro": loaded, "credits_burned": credits,
 		"resource_events":             resourceEvents,
@@ -406,7 +414,17 @@ func (h *AdminHandlers) EconomicsApplication(w http.ResponseWriter, r *http.Requ
 		"total_raw_cost_usd_micro":    raw + resourceRaw,
 		"total_loaded_cost_usd_micro": loaded + resourceLoaded,
 		"total_credits_burned":        credits + resourceCredits,
-	})
+	}
+	if rate, ok := serverScenarioRate(r); ok {
+		cost, valid := scenarioCost(serverUnpricedMS, rate)
+		if !valid {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"message": "server estimate out of range"})
+			return
+		}
+		report["server_work_scenario_usd_per_hour"] = rate
+		report["server_work_scenario_cost_usd_micro"] = cost
+	}
+	writeJSON(w, http.StatusOK, report)
 }
 
 func economicsTimeWhere(allTime bool) string {
