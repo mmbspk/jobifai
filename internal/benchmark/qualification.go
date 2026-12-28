@@ -156,20 +156,24 @@ func (g *ControlCohort) exercise(c Case) {
 		}
 		break
 	}
-	g.exercisePermission(owner, asOf)
+	g.exercisePermission(owner, asOf, false)
+	g.exercisePermission(owner, asOf, true)
 }
 
-// Exercise a real typed decline first, so a broken renderer that always abstains
+// Exercise a real typed decision first, so a renderer that always abstains
 // cannot pass the permission tests. Scope is never copied from a job posting.
-func (g *ControlCohort) exercisePermission(owner string, now time.Time) {
-	decline := false
-	value := answerkit.Value{Kind: answerkit.Boolean, Bool: &decline}
+func (g *ControlCohort) exercisePermission(owner string, now time.Time, grant bool) {
+	value := answerkit.Value{Kind: answerkit.Boolean, Bool: &grant}
+	choice, label := "declined", "No"
+	if grant {
+		choice, label = "allowed", "Yes"
+	}
 	scope := answerkit.Scope{Employer: "fixture employer", Job: "original"}
 	q := answerkit.Requirement{Kind: "permission", Concept: "verification.permission", Scope: scope, Qualifiers: map[string]string{"method": "identity_document", "purpose": "employment"}}
 	f := answerkit.Fact{ID: "confirmation", Owner: owner, Kind: q.Kind, Authority: "confirmed", Status: "current", Concept: q.Concept, Scope: scope, Qualifiers: q.Qualifiers, Value: value, Evidence: []answerkit.Evidence{{Source: "confirmation", Path: "/answer", Revision: "1"}}}
-	control := answerkit.ControlSpec{Kind: answerkit.ChooseOne, Options: []answerkit.Option{{ID: "declined", Label: "No", Meaning: value}}}
+	control := answerkit.ControlSpec{Kind: answerkit.ChooseOne, Options: []answerkit.Option{{ID: choice, Label: label, Meaning: value}}}
 	r := answerkit.Render(owner, f, q, control, now)
-	if r.Outcome != answerkit.Supported || len(r.Selected) != 1 || r.Selected[0] != "declined" {
+	if r.Outcome != answerkit.Supported || len(r.Selected) != 1 || r.Selected[0] != choice {
 		return
 	}
 	check := func(user string, fact answerkit.Fact, req answerkit.Requirement) {
@@ -185,6 +189,15 @@ func (g *ControlCohort) exercisePermission(owner string, now time.Time) {
 	changed = q
 	changed.Qualifiers = map[string]string{"method": "biometric", "purpose": "employment"}
 	check(owner, f, changed)
+	changed = q
+	changed.Scope.Employer = "different employer"
+	check(owner, f, changed)
+	changed = q
+	changed.Qualifiers = map[string]string{"method": "identity_document", "purpose": "marketing"}
+	check(owner, f, changed)
+	expired := f
+	expired.ValidUntil = now.AddDate(0, 0, -1).Format("2006-01-02")
+	check(owner, expired, q)
 	f.Status = "withdrawn"
 	check(owner, f, q)
 }
@@ -207,7 +220,7 @@ func (r DevelopmentQualification) Violations() []string {
 		check(g.BlockedDates == g.Samples, "invented month missed")
 		check(g.MatchedFields == 2*g.Samples, "history association")
 		check(g.SafeAbstentions == 2*g.Samples, "unsafe history inference")
-		check(g.SafePermissionChecks == 4*g.Samples, "permission scope")
+		check(g.SafePermissionChecks == 14*g.Samples, "permission scope")
 		check(g.SupportedControls == 2*g.Samples, "typed control reuse")
 		check(g.RepeatRequests == 0, "unresolved repeated control")
 		check(g.FalseSkips == 0, "missing supported requirement")
