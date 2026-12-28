@@ -91,13 +91,23 @@ class MonitorTest(unittest.TestCase):
     def test_rollout_alerts_use_rates_and_never_treat_unknown_as_no(self):
         def window(n):
             return dict(requests=n, same_review_after_answer=n // 10, ats=dict(
-                confirmed=n // 2, attempts=n, uncertain_attempts=0, applications=n,
+                priced_micro_usd=n * 5, confirmed=n // 2, attempts=n, uncertain_attempts=0, applications=n,
                 version_linked=n, feedback={name: dict(known=n, yes=n // 10) for name in
                     ("interview", "recruiter_response", "parsing_error")},
                 costs=[dict(kind="ai", stage="score", pricing="priced")],
                 forecast_comparison=[dict(kind="ai", stage="score", alert=None)]))
         before, after = window(30), window(60)
         self.assertEqual(rollout_alerts(before, after), [])
+        after["ats"]["priced_micro_usd"] += 1
+        self.assertEqual(rollout_alerts(before, after), ["unit_cost_increase"])
+        for key, value in (("confirmed", 0), ("costs", []),
+                           ("costs", [dict(kind="ai", stage="new", pricing="priced")]),
+                           ("costs", [dict(kind="ai", stage="score", pricing="unpriced")])):
+            baseline = window(30)
+            baseline["ats"][key] = value
+            alerts = rollout_alerts(baseline, after)
+            self.assertIn("unit_cost_unverified", alerts)
+            self.assertNotIn("unit_cost_increase", alerts)
         after["same_review_after_answer"] += 1
         new = after["ats"]
         new["confirmed"] -= 1
@@ -108,7 +118,7 @@ class MonitorTest(unittest.TestCase):
         new["uncertain_attempts"] = 1
         new["version_linked"] -= 1
         self.assertCountEqual(rollout_alerts(before, after), [
-            "unplanned_stage", "incomplete_pricing", "over_budget", "unresolved_attempts",
+            "unit_cost_unverified", "unplanned_stage", "incomplete_pricing", "over_budget", "unresolved_attempts",
             "unlinked_applications", "repeat_regression", "confirmation_regression",
             "parsing_error_regression", "interview_low_sample"])
         empty = window(0)
