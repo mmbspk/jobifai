@@ -99,8 +99,15 @@ func ForScoringJob(p *domain.ResumeProfile, jobDesc string) domain.ResumeProfile
 	}
 	credentials := p.Certifications
 	if len(credentials) > scoringMaxCredentials {
-		credentials = append([]domain.Certification(nil), credentials...)
-		sort.SliceStable(credentials, func(i, j int) bool { return overlap(job, credentials[i].Name) > overlap(job, credentials[j].Name) })
+		// Retain the legacy stable score order and fill spare slots even
+		// when nothing matches. Score each record once with bounded storage.
+		indices := strongestRecords(len(credentials), scoringMaxCredentials, func(i int) int {
+			return 1 + overlap(job, credentials[i].Name)
+		})
+		credentials = make([]domain.Certification, len(indices))
+		for i, index := range indices {
+			credentials[i] = p.Certifications[index]
+		}
 	}
 	for i, c := range credentials {
 		if i >= scoringMaxCredentials {
@@ -225,6 +232,12 @@ func relevantSkills(skills []string, job map[string]bool) []string {
 // Keep the strongest matches regardless of where they appear. Ties prefer
 // the earlier record. Restore source order after selection and bound storage.
 func rankedRecords(n, limit int, score func(int) int) []int {
+	indexes := strongestRecords(n, limit, score)
+	sort.Ints(indexes)
+	return indexes
+}
+
+func strongestRecords(n, limit int, score func(int) int) []int {
 	var indexes []int
 	var scores []int
 	for i := 0; i < n; i++ {
@@ -244,7 +257,6 @@ func rankedRecords(n, limit int, score func(int) int) []int {
 		copy(indexes[pos+1:], indexes[pos:])
 		scores[pos], indexes[pos] = v, i
 	}
-	sort.Ints(indexes)
 	return indexes
 }
 

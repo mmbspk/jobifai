@@ -12,6 +12,24 @@ import (
 	"github.com/user/jobifai/internal/resume"
 )
 
+func TestLateLicenceKeepsExpiryAndStableTies(t *testing.T) {
+	p := &domain.ResumeProfile{}
+	for i := 0; i < 500; i++ {
+		p.Certifications = append(p.Certifications, domain.Certification{Name: fmt.Sprintf("Other %d", i)})
+	}
+	p.Certifications = append(p.Certifications, domain.Certification{Name: "Electrical licence", Date: "Expired 2020", ID: "private"}, domain.Certification{Name: "Electrical licence", Date: "Valid through 2030"})
+	t.Setenv("JOBIFAI_SCORING_EVIDENCE", "legacy")
+	require.Empty(t, resume.ForScoringJob(p, "Electrical licence").Certifications)
+	t.Setenv("JOBIFAI_SCORING_EVIDENCE", "")
+	got := resume.ForScoringJob(p, "Electrical licence").Certifications
+	require.Len(t, got, 10)
+	require.Equal(t, "Expired 2020", got[0].Date)
+	require.Empty(t, got[0].ID)
+	require.Equal(t, "Valid through 2030", got[1].Date)
+	require.Equal(t, "Other 7", got[9].Name)
+	require.Equal(t, "Other 0", p.Certifications[0].Name)
+}
+
 func TestLatePortfolioAndResearchEvidence(t *testing.T) {
 	p := &domain.ResumeProfile{}
 	for i := 0; i < 12; i++ {
