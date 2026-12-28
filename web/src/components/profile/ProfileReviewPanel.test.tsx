@@ -131,6 +131,39 @@ describe('ProfileReviewPanel', () => {
     expect(respond).toHaveBeenCalledTimes(1)
   })
 
+  it('keeps confidential responses collapsed until explicit keyboard editing', async () => {
+    const user = userEvent.setup()
+    vi.spyOn(settingsApi.resume, 'review').mockResolvedValue({ prompts: [], resolved: [{
+      ...item, answer_kinds: ['qualitative', 'confidential'],
+      response: { status: 'answered', answer_kind: 'confidential', text: 'Private note' },
+    }] })
+    renderPanel()
+    expect(await screen.findByText(/Confidential note saved/)).toBeInTheDocument()
+    expect(screen.queryByText(/Private note/)).toBeNull()
+    expect(screen.queryByRole('button', { name: /CV draft/ })).toBeNull()
+    screen.getByRole('button', { name: 'Edit' }).focus()
+    await user.keyboard('{Enter}')
+    expect(screen.getByLabelText('Your answer')).toHaveValue('Private note')
+    expect(screen.getByRole('status')).toHaveTextContent('cannot be copied')
+    expect(screen.queryByText(/Will be saved/)).toBeNull()
+  })
+
+  it('clears withdrawn confidential text when the same prompt reopens', async () => {
+    const prompt = { ...item, answer_kinds: ['qualitative', 'confidential'] }
+    vi.spyOn(settingsApi.resume, 'review')
+      .mockResolvedValueOnce({ prompts: [], resolved: [{
+        ...prompt, response: { status: 'answered', answer_kind: 'confidential', text: 'Private details' },
+      }] })
+      .mockResolvedValue({ prompts: [prompt], resolved: [] })
+    vi.spyOn(settingsApi.resume, 'withdrawReview').mockResolvedValue(undefined)
+    renderPanel()
+    await userEvent.click(await screen.findByRole('button', { name: 'Withdraw' }))
+    expect(await screen.findByLabelText('Your answer')).toHaveValue('')
+    expect(screen.getByLabelText('Type of answer')).toHaveValue('qualitative')
+    expect(screen.getByRole('button', { name: 'Save answer' })).toBeDisabled()
+    expect(screen.queryByDisplayValue('Private details')).toBeNull()
+  })
+
   it('supports skip, and withdrawing a resolved answer', async () => {
     vi.spyOn(settingsApi.resume, 'review').mockResolvedValue({
       prompts: [{ ...item, id: 'pr_2' }],

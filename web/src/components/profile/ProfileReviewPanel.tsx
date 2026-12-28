@@ -40,6 +40,7 @@ function PromptCard({ item, onSave, onWithdraw, busy, onDraft }: {
   const [editing, setEditing] = useState(!item.response)
   const inputId = `review-${item.id}`
   const resolved = item.response && !editing
+  const privateNote = item.response?.answer_kind === 'confidential'
 
   return (
     <li className="rounded-[var(--radius-md)] border border-[var(--color-border)] p-3 text-sm">
@@ -61,11 +62,11 @@ function PromptCard({ item, onSave, onWithdraw, busy, onDraft }: {
       {resolved ? (
         <div className="mt-2 flex flex-wrap items-center gap-3 text-xs">
           <span>
-            {item.response!.status === 'answered' ? <>Your answer: <q>{item.response!.text}</q></> : item.response!.status === 'skipped' ? 'Skipped' : "Marked as unknown"}
+            {privateNote ? 'Confidential note saved. Choose Edit to view it.' : item.response!.status === 'answered' ? <>Your answer: <q>{item.response!.text}</q></> : item.response!.status === 'skipped' ? 'Skipped' : "Marked as unknown"}
           </span>
           {item.kind === 'vague_responsibility' && !item.original_line && item.response?.status === 'answered' && <span>Check the current bullet and save your answer again before copying it into your CV.</span>}
           {item.kind === 'partial_dates' && !item.original_value && item.response?.status === 'answered' && <span>Profile dates changed; save a new answer before copying it into your CV.</span>}
-          {onDraft && <button type="button" disabled={busy} className="min-h-11 underline" onClick={onDraft}>
+          {onDraft && !privateNote && <button type="button" disabled={busy} className="min-h-11 underline" onClick={onDraft}>
             {draftAction(item)} in CV draft for documents and Q&A (review before saving)
           </button>}
           <button type="button" className="min-h-11 underline" onClick={() => setEditing(true)}>Edit</button>
@@ -85,7 +86,7 @@ function PromptCard({ item, onSave, onWithdraw, busy, onDraft }: {
             <label htmlFor={inputId} className="block text-xs text-[var(--color-text-dim)]">Your answer</label>
             <textarea id={inputId} value={text} maxLength={1000} onChange={e => setText(e.target.value)} rows={2} className="mt-1 w-full rounded border border-[var(--color-border)] bg-transparent px-2 py-1" />
           </div>
-          {text.trim() && <p className="text-xs text-[var(--color-text-dim)]">Will be saved with your profile notes as: <q>{text.trim()}</q>. Your profile and application settings are not changed.</p>}
+          {kind === 'confidential' ? <p role="status" className="text-xs text-[var(--color-text-dim)]">This note stays in profile review. It cannot be copied into a CV draft. Omit names and sensitive details.</p> : text.trim() && <p className="text-xs text-[var(--color-text-dim)]">Will be saved with your profile notes as: <q>{text.trim()}</q>. Your profile and application settings are not changed.</p>}
           <div className="flex flex-wrap gap-2">
             <button type="button" className="min-h-11 rounded border border-[var(--color-border)] px-3" disabled={busy || !text.trim()} onClick={() => { onSave({ status: 'answered', answer_kind: kinds.length ? kind : undefined, text: text.trim() }); setEditing(false) }}>Save answer</button>
             <button type="button" className="min-h-11 rounded border border-[var(--color-border)] px-3" disabled={busy} onClick={() => onSave({ status: 'skipped' })}>Skip</button>
@@ -128,7 +129,7 @@ export function ProfileReviewPanel({ profile, onDraft }: { profile?: ResumeProfi
       <ul className="mt-3 space-y-2">
         {[...open, ...resolved].map(item => {
           const next = profile && onDraft && reviewedDraft(profile, item)
-          return <PromptCard key={`${item.id}:${item.source_revision}`} item={item} busy={busy} onDraft={next && onDraft ? () => onDraft(next) : undefined}
+          return <PromptCard key={`${item.id}:${item.source_revision}:${item.response?.status ?? 'open'}:${item.response?.updated_at ?? ''}`} item={item} busy={busy} onDraft={next && onDraft ? () => onDraft(next) : undefined}
             onSave={r => save.mutate({ id: item.id, r: { ...r, source_revision: item.source_revision } })} onWithdraw={() => withdraw.mutate(item.id)} />
         })}
       </ul>
