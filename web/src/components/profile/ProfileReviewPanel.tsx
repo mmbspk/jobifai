@@ -129,7 +129,7 @@ export function ProfileReviewPanel({ profile, onDraft }: { profile?: ResumeProfi
       <ul className="mt-3 space-y-2">
         {[...open, ...resolved].map(item => {
           const next = profile && onDraft && reviewedDraft(profile, item)
-          return <PromptCard key={`${item.id}:${item.source_revision}`} item={item} busy={busy} onDraft={next && onDraft ? () => onDraft(next) : undefined}
+          return <PromptCard key={`${item.id}:${item.source_revision}:${item.response?.status ?? 'open'}:${item.response?.updated_at ?? ''}`} item={item} busy={busy} onDraft={next && onDraft ? () => onDraft(next) : undefined}
             onSave={r => save.mutate({ id: item.id, r: { ...r, source_revision: item.source_revision } })} onWithdraw={() => withdraw.mutate(item.id)} />
         })}
       </ul>
