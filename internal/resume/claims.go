@@ -115,6 +115,40 @@ func unsupportedYearFindings(text string, allowed map[string]bool, path string) 
 	return out
 }
 
+// An explicit "at North Clinic" must not inherit claims from "North".
+// Match each mention independently and retain all promotions at the same employer.
+func namedRoles(source *domain.ResumeProfile, sentence string) []domain.ExperienceDetail {
+	type mention struct {
+		end   int
+		roles []int
+	}
+	mentions := map[int]mention{}
+	for i, role := range source.ExperienceDetails {
+		name := strings.TrimSpace(role.Company)
+		if name == "" {
+			continue
+		}
+		re := regexp.MustCompile(`(?i)\b(?:at|with|for)\s+(` + regexp.QuoteMeta(name) + `)(?:[^\pL\pN]|$)`)
+		for _, loc := range re.FindAllStringSubmatchIndex(sentence, -1) {
+			m := mentions[loc[0]]
+			if loc[3] > m.end {
+				m = mention{end: loc[3]}
+			}
+			if loc[3] == m.end {
+				m.roles = append(m.roles, i)
+			}
+			mentions[loc[0]] = m
+		}
+	}
+	var roles []domain.ExperienceDetail
+	for _, m := range mentions {
+		for _, i := range m.roles {
+			roles = append(roles, source.ExperienceDetails[i])
+		}
+	}
+	return roles
+}
+
 func attributedYearFindings(source *domain.ResumeProfile, text, path string, allowed map[string]bool) []Finding {
 	var out []Finding
 	for _, sentence := range attributionSentences(source, text) {
@@ -124,15 +158,7 @@ func attributedYearFindings(source *domain.ResumeProfile, text, path string, all
 		}
 		employerYears := map[string]bool{}
 		matchedEmployer := false
-		for _, role := range source.ExperienceDetails {
-			company := strings.TrimSpace(role.Company)
-			if company == "" {
-				continue
-			}
-			match := regexp.MustCompile(`(?i)\b(?:at|with|for)\s+` + regexp.QuoteMeta(company) + `(?:[^\pL\pN]|$)`)
-			if !match.MatchString(sentence) {
-				continue
-			}
+		for _, role := range namedRoles(source, sentence) {
 			matchedEmployer = true
 			for year := range datesIn(role.EmploymentPeriod + " " + strings.Join(role.KeyResponsibilities, " ")) {
 				employerYears[year] = true
@@ -202,16 +228,9 @@ func attributedMetrics(source *domain.ResumeProfile, text, path string) []Findin
 			continue
 		}
 		var evidence []string
-		for _, role := range source.ExperienceDetails {
-			name := strings.TrimSpace(role.Company)
-			if name == "" {
-				continue
-			}
-			match := regexp.MustCompile(`(?i)\b(?:at|with|for)\s+` + regexp.QuoteMeta(name) + `(?:[^\pL\pN]|$)`)
-			if match.MatchString(sentence) {
-				evidence = append(evidence, role.KeyResponsibilities...)
-				evidence = append(evidence, role.Position)
-			}
+		for _, role := range namedRoles(source, sentence) {
+			evidence = append(evidence, role.KeyResponsibilities...)
+			evidence = append(evidence, role.Position)
 		}
 		if len(evidence) == 0 {
 			continue

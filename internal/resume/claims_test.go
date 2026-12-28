@@ -8,6 +8,21 @@ import (
 	"github.com/user/jobifai/internal/domain"
 )
 
+func TestEmployerPrefixDoesNotPoolNarrativeEvidence(t *testing.T) {
+	p := &domain.ResumeProfile{ExperienceDetails: []domain.ExperienceDetail{
+		{Company: "North", EmploymentPeriod: "2011 - 2014", KeyResponsibilities: []string{"Reduced delays by 45%"}},
+		{Company: "North Clinic", EmploymentPeriod: "2018 - 2020", KeyResponsibilities: []string{"Reduced delays by 12%"}},
+		{Company: "North Clinic", EmploymentPeriod: "2021 - 2023", KeyResponsibilities: []string{"Reduced delays by 19%"}},
+	}}
+	g := p.Clone()
+	g.Summary = "At North Clinic, I reduced delays by 45% in 2011."
+	for _, findings := range [][]Finding{ClaimFindings(p, &g, ""), LetterFindings(p, g.Summary, "")} {
+		assert.Contains(t, codes(findings, SeverityBlocking), "misattributed_metric")
+		assert.Contains(t, codes(findings, SeverityBlocking), "misattributed_date")
+	}
+	assert.NoError(t, BlockingError(LetterFindings(p, "At North Clinic, I reduced delays by 12% in 2018. At North Clinic, I reduced delays by 19% in 2021.", "")))
+}
+
 func claimSource() *domain.ResumeProfile {
 	return &domain.ResumeProfile{
 		Certifications: []domain.Certification{{Name: "Nursing Registration"}},
