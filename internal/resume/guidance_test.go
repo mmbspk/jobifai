@@ -2,6 +2,7 @@ package resume
 
 import (
 	"encoding/json"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -63,6 +64,40 @@ func TestGuidanceForProfessionPersonas(t *testing.T) {
 			assert.Equal(t, tc.focus, g.Focus)
 			assert.Equal(t, tc.change, g.CareerChange)
 			assert.NotEmpty(t, g.Text("resume"))
+			tc.profile.ApplicationDefaults.SalaryExpectation = "private-salary-marker"
+			files, err := filepath.Glob("../../resume_markets/market_*.yaml")
+			require.NoError(t, err)
+			require.GreaterOrEqual(t, len(files), 9)
+			for _, file := range files {
+				market, err := LoadMarket(file)
+				require.NoError(t, err)
+				for _, task := range []string{domain.TaskResumeTailoring, domain.TaskCoverLetter} {
+					prefix := market.TailoredPrompt
+					if task == domain.TaskCoverLetter {
+						prefix = market.CoverLetterPrompt
+					}
+					desc := prefix + "\nJob Description: " + tc.job
+					input, err := json.Marshal(map[string]any{"profile": tc.profile, "job_description": desc})
+					require.NoError(t, err)
+					got, err := ProviderMessages(task, input)
+					require.NoError(t, err)
+					if task == domain.TaskCoverLetter {
+						want, err := BuildCoverLetterMessages(&tc.profile, desc, "")
+						require.NoError(t, err)
+						require.Equal(t, want, got, file)
+					} else {
+						want, err := BuildTailorMessages(&tc.profile, desc)
+						require.NoError(t, err)
+						require.Equal(t, want, got, file)
+					}
+					require.Len(t, got, 2)
+					require.Contains(t, got[1].Content, tc.job, file)
+					require.Contains(t, got[1].Content, tc.profile.ExperienceDetails[0].Position, file)
+					for _, m := range got {
+						require.NotContains(t, m.Content, "private-salary-marker", file)
+					}
+				}
+			}
 		})
 	}
 }
