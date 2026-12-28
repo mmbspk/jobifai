@@ -3,6 +3,7 @@ package resume
 import (
 	"fmt"
 	"regexp"
+	"sort"
 	"strings"
 
 	"github.com/user/jobifai/internal/domain"
@@ -115,9 +116,19 @@ func unsupportedYearFindings(text string, allowed map[string]bool, path string) 
 	return out
 }
 
+type employerClause struct {
+	text  string
+	roles []domain.ExperienceDetail
+}
+
+var employerJoin = regexp.MustCompile(`(?i)\b(?:and|while|whereas|but|then|before|after|versus)\b|,\s+`)
+
 // An explicit "at North Clinic" must not inherit claims from "North".
 // Match each mention independently and retain all promotions at the same employer.
-func namedRoles(source *domain.ResumeProfile, sentence string) []domain.ExperienceDetail {
+func employerClauses(source *domain.ResumeProfile, sentence string) []employerClause {
+	if !reYear.MatchString(sentence) && !reMetric.MatchString(sentence) {
+		return nil
+	}
 	type mention struct {
 		end   int
 		roles []int
@@ -140,32 +151,56 @@ func namedRoles(source *domain.ResumeProfile, sentence string) []domain.Experien
 			mentions[loc[0]] = m
 		}
 	}
-	var roles []domain.ExperienceDetail
-	for _, m := range mentions {
-		for _, i := range m.roles {
-			roles = append(roles, source.ExperienceDetails[i])
-		}
+	starts := make([]int, 0, len(mentions))
+	for start := range mentions {
+		starts = append(starts, start)
 	}
-	return roles
+	sort.Ints(starts)
+	var clauses []employerClause
+	left := 0
+	for idx, start := range starts {
+		m := mentions[start]
+		right := len(sentence)
+		if idx+1 < len(starts) {
+			right = starts[idx+1]
+			if m.end > right {
+				continue
+			}
+			// Split only between matched names. This keeps "Smith and Co" intact.
+			// A trailing employer ("45% at A and 19% at B") needs the
+			// intervening claim on the right of the conjunction.
+			gap := sentence[m.end:right]
+			joins := employerJoin.FindAllStringIndex(gap, -1)
+			if len(joins) > 0 {
+				split := joins[len(joins)-1]
+				if strings.TrimSpace(gap[split[1]:]) != "" && strings.TrimSpace(gap[:joins[0][0]]) == "" && gap[joins[0][0]] != ',' {
+					split = joins[0]
+				}
+				right = m.end + split[1]
+			}
+		}
+		clause := employerClause{text: sentence[left:right]}
+		for _, i := range m.roles {
+			clause.roles = append(clause.roles, source.ExperienceDetails[i])
+		}
+		clauses = append(clauses, clause)
+		left = right
+	}
+	return clauses
 }
 
-func attributedYearFindings(source *domain.ResumeProfile, text, path string, allowed map[string]bool) []Finding {
+func attributedYearFindings(clauses []employerClause, path string, allowed map[string]bool) []Finding {
 	var out []Finding
-	for _, sentence := range attributionSentences(source, text) {
-		sentenceYears := datesIn(sentence)
+	for _, clause := range clauses {
+		sentenceYears := datesIn(clause.text)
 		if len(sentenceYears) == 0 {
 			continue
 		}
 		employerYears := map[string]bool{}
-		matchedEmployer := false
-		for _, role := range namedRoles(source, sentence) {
-			matchedEmployer = true
+		for _, role := range clause.roles {
 			for year := range datesIn(role.EmploymentPeriod + " " + strings.Join(role.KeyResponsibilities, " ")) {
 				employerYears[year] = true
 			}
-		}
-		if !matchedEmployer {
-			continue
 		}
 		for year := range sentenceYears {
 			if allowed[year] && !employerYears[year] {
@@ -176,7 +211,7 @@ func attributedYearFindings(source *domain.ResumeProfile, text, path string, all
 	return out
 }
 
-func attributionSentences(source *domain.ResumeProfile, text string) []string {
+func attributionClauses(source *domain.ResumeProfile, text string) []employerClause {
 	protectedPeriods := map[int]bool{}
 	for _, role := range source.ExperienceDetails {
 		company := strings.TrimSpace(role.Company)
@@ -192,16 +227,16 @@ func attributionSentences(source *domain.ResumeProfile, text string) []string {
 			}
 		}
 	}
-	var sentences []string
+	var clauses []employerClause
 	start := 0
 	for _, boundary := range attributionBreak.FindAllStringIndex(text, -1) {
 		if text[boundary[0]] == '.' && protectedPeriods[boundary[0]] {
 			continue
 		}
-		sentences = append(sentences, text[start:boundary[0]])
+		clauses = append(clauses, employerClauses(source, text[start:boundary[0]])...)
 		start = boundary[1]
 	}
-	return append(sentences, text[start:])
+	return append(clauses, employerClauses(source, text[start:])...)
 }
 
 func profileText(p *domain.ResumeProfile) string {
@@ -220,15 +255,16 @@ func profileText(p *domain.ResumeProfile) string {
 }
 
 // Check explicit employer attributions separately from unscoped career totals.
-func attributedMetrics(source *domain.ResumeProfile, text, path string) []Finding {
+func attributedMetrics(source *domain.ResumeProfile, clauses []employerClause, path string) []Finding {
 	var findings []Finding
 	all := metricsIn(profileText(source))
-	for _, sentence := range attributionSentences(source, text) {
+	for _, clause := range clauses {
+		sentence := clause.text
 		if len(metricsIn(sentence)) == 0 {
 			continue
 		}
 		var evidence []string
-		for _, role := range namedRoles(source, sentence) {
+		for _, role := range clause.roles {
 			evidence = append(evidence, role.KeyResponsibilities...)
 			evidence = append(evidence, role.Position)
 		}
@@ -274,8 +310,9 @@ func ClaimFindings(source, generated *domain.ResumeProfile, jobDesc string) []Fi
 	}
 	check("/summary", generated.Summary, allowed)
 	out = append(out, unsupportedYearFindings(generated.Summary, allowedYears, "/summary")...)
-	out = append(out, attributedYearFindings(source, generated.Summary, "/summary", allowedYears)...)
-	out = append(out, attributedMetrics(source, generated.Summary, "/summary")...)
+	clauses := attributionClauses(source, generated.Summary)
+	out = append(out, attributedYearFindings(clauses, "/summary", allowedYears)...)
+	out = append(out, attributedMetrics(source, clauses, "/summary")...)
 	out = append(out, narrativeFindings(source, generated.Summary, "/summary")...)
 	for i, r := range generated.ExperienceDetails {
 		var src domain.ExperienceDetail
@@ -415,8 +452,9 @@ func LetterFindings(source *domain.ResumeProfile, letter, _ string) []Finding {
 	out := narrativeFindings(source, letter, "/cover_letter")
 	allowedYears := sourceYears(source)
 	out = append(out, unsupportedYearFindings(letter, allowedYears, "/cover_letter")...)
-	out = append(out, attributedYearFindings(source, letter, "/cover_letter", allowedYears)...)
-	out = append(out, attributedMetrics(source, letter, "/cover_letter")...)
+	clauses := attributionClauses(source, letter)
+	out = append(out, attributedYearFindings(clauses, "/cover_letter", allowedYears)...)
+	out = append(out, attributedMetrics(source, clauses, "/cover_letter")...)
 	for m := range metricsIn(letter) {
 		if !allowed[m] {
 			out = append(out, Finding{SeverityBlocking, "invented_metric", "/cover_letter", fmt.Sprintf("the figure %q is not in your profile", m)})

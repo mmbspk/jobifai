@@ -148,6 +148,22 @@ describe('ProfileReviewPanel', () => {
     expect(screen.queryByText(/Will be saved/)).toBeNull()
   })
 
+  it('clears withdrawn confidential text when the same prompt reopens', async () => {
+    const prompt = { ...item, answer_kinds: ['qualitative', 'confidential'] }
+    vi.spyOn(settingsApi.resume, 'review')
+      .mockResolvedValueOnce({ prompts: [], resolved: [{
+        ...prompt, response: { status: 'answered', answer_kind: 'confidential', text: 'Private details' },
+      }] })
+      .mockResolvedValue({ prompts: [prompt], resolved: [] })
+    vi.spyOn(settingsApi.resume, 'withdrawReview').mockResolvedValue(undefined)
+    renderPanel()
+    await userEvent.click(await screen.findByRole('button', { name: 'Withdraw' }))
+    expect(await screen.findByLabelText('Your answer')).toHaveValue('')
+    expect(screen.getByLabelText('Type of answer')).toHaveValue('qualitative')
+    expect(screen.getByRole('button', { name: 'Save answer' })).toBeDisabled()
+    expect(screen.queryByDisplayValue('Private details')).toBeNull()
+  })
+
   it('supports skip, and withdrawing a resolved answer', async () => {
     vi.spyOn(settingsApi.resume, 'review').mockResolvedValue({
       prompts: [{ ...item, id: 'pr_2' }],
