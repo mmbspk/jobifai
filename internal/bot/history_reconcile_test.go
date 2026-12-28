@@ -101,6 +101,23 @@ func TestHistoryReconciliationBrowser(t *testing.T) {
 			require.NoError(t, result.Err)
 			require.True(t, result.Filled)
 			require.Equal(t, "Perth", page.MustEval(`()=>document.getElementById('loc').value`).String())
+			// Recreate the interpreter and bot against the surviving form.
+			b = newTestBot(t)
+			b.cfg.Platform, b.cfg.UserID, b.cfg.Profile = platform, "owner", p
+			_, accepted := scan()
+			require.False(t, accepted.Pending)
+			require.Equal(t, ActionSkip, accepted.Action)
+			page.MustEval(`()=>document.getElementById('loc').setCustomValidity('Location not accepted')`)
+			_, invalid := scan()
+			require.True(t, invalid.Pending)
+			require.Equal(t, ActionSkip, invalid.Action)
+			page.MustEval(`()=>{document.getElementById('loc').value=''}`)
+			require.ErrorIs(t, fillAdaptiveControl(ctx, page, f, r.Value, p).Err, errAdaptiveQuestionReview)
+			require.Empty(t, page.MustEval(`()=>document.getElementById('loc').value`).String())
+			page.MustEval(`()=>document.getElementById('loc').setCustomValidity('')`)
+			_, retry := scan()
+			require.Equal(t, ActionFill, retry.Action)
+			require.Equal(t, "Perth", retry.Value)
 		})
 	}
 }

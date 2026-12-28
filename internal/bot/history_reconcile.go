@@ -39,6 +39,9 @@ function historyRows(scope) {
   const values={},keys=new Set();
   let ambiguous=false;
   for(const [key,el] of named){
+   // Empty required fields can be filled. A custom rejection or an invalid
+   // existing value must survive a rescan even without aria-invalid.
+   if(el.validity?.customError||(read(el)&&el.validity?.valid===false))ambiguous=true;
    if(keys.has(key)||el.multiple||read(el).length>250||el.type==='password'||el.type==='hidden'||el.getAttribute('aria-invalid')==='true')ambiguous=true;
    if(el.getAttribute('aria-label')&&names.get(clean(el.getAttribute('aria-label')).toLowerCase().replace(/[ *:]+$/,''))!==key)ambiguous=true;
    keys.add(key);values[key]=read(el);
