@@ -64,6 +64,11 @@ safety review, rollback rehearsal and release sign-off.
   confirmed false skip. Document owner restores the previous compatible
   generation, readiness and export build on any wrong version or lost field.
   Keep strict upload protections or pause uploads. Never downgrade the database.
+* Investigate `unit_cost_increase` when priced micro-USD per confirmed submission
+  increases between windows. `unit_cost_unverified` indicates different or missing
+  measured stages, incomplete pricing or no confirmations in either window.
+  Check forecast coverage separately. Window totals include failed work and do
+  not establish causation or individual application costs.
 * Finance holds expansion on any over_budget or incomplete alert, missing
   forecast stage or uncalibrated server cost. Release lead holds on a rise in
   repeats per request, lower confirmed share or higher observed parse-error

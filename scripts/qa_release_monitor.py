@@ -148,6 +148,19 @@ def rollout_alerts(before, after):
     if new["applications"] != new["version_linked"]:
         alerts.append("unlinked_applications")
 
+    # Only compare the same measured stages with complete pricing in both
+    # windows. A missing denominator or rate is not a zero-cost application.
+    def priced_stages(window):
+        if not window["costs"] or any(c["pricing"] != "priced" for c in window["costs"]):
+            return set()
+        return {(c["kind"], c["stage"]) for c in window["costs"]}
+
+    stages = priced_stages(old)
+    if not stages or stages != priced_stages(new) or not old["confirmed"] or not new["confirmed"]:
+        alerts.append("unit_cost_unverified")
+    elif new["priced_micro_usd"] * old["confirmed"] > old["priced_micro_usd"] * new["confirmed"]:
+        alerts.append("unit_cost_increase")
+
     def compare_rate(metric, first, second, higher_is_worse):
         a, n = first
         b, m = second
