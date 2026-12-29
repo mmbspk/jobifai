@@ -23,7 +23,7 @@ type requirementMatch struct {
 
 var explicitRequirement = regexp.MustCompile(`(?i)^(?:(mandatory|required|essential|preferred|desirable|optional|must have|eligibility)[: ]+)?(?:(skill|credential|certification|licence|license|language)[: ]+)?([^:;]{1,80}?)(?: +(required|preferred|essential|mandatory))?[.]?$`)
 var rightsRequirement = regexp.MustCompile(`(?i)\b(work rights|work authori[sz]ation|right to work|sponsorship|eligible to work)\b`)
-var inactiveCredential = regexp.MustCompile(`(?i)\b(expired|revoked|suspended)\b`)
+var inactiveCredential = regexp.MustCompile(`(?i)\b(expired|revoked|suspended|inactive|withdrawn|lapsed)\b`)
 
 func matchRequirements(p domain.ResumeProfile, job string) []requirementMatch {
 	var out []requirementMatch
@@ -62,7 +62,7 @@ func matchRequirements(p domain.ResumeProfile, job string) []requirementMatch {
 			// skill keyword cannot override an explicit revocation of that credential.
 			concept = "skill"
 			for _, c := range p.Certifications {
-				if name != "" && strings.EqualFold(strings.TrimSpace(c.Name), name) {
+				if name != "" && credentialKey(c.Name) == credentialKey(name) {
 					concept = "credential"
 					break
 				}
@@ -84,7 +84,7 @@ func matchRequirements(p domain.ResumeProfile, job string) []requirementMatch {
 			switch concept {
 			case "credential":
 				for i, c := range p.Certifications {
-					if strings.EqualFold(strings.TrimSpace(c.Name), name) {
+					if credentialKey(c.Name) == credentialKey(name) {
 						record(fmt.Sprintf("/certifications/%d", i), inactiveCredential.MatchString(c.Date))
 					}
 				}
