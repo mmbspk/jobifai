@@ -122,11 +122,23 @@ func matchRequirements(p domain.ResumeProfile, job string) []requirementMatch {
 	return out
 }
 
-func scoringContext(p domain.ResumeProfile, job string) string {
+func scoringContext(p domain.ResumeProfile, source *domain.ResumeProfile, job string) string {
 	if os.Getenv(legacyScoringEnv) == "legacy" {
 		return ""
 	}
 	matches := matchRequirements(p, job)
+	// A record cap can hide an expired or renewed licence. Never promote
+	// evidence excluded from the snapshot or emit paths into the full profile.
+	if source != nil && len(source.Certifications) > len(p.Certifications) {
+		full := matchRequirements(domain.ResumeProfile{Certifications: source.Certifications}, job)
+		for i, m := range full {
+			if m.Requirement.Concept == "credential" && (matches[i].Requirement.Concept != "credential" || matches[i].Status != m.Status) {
+				matches[i].Requirement = m.Requirement
+				matches[i].Status = "unknown"
+				matches[i].Sources = nil
+			}
+		}
+	}
 	if len(matches) == 0 {
 		return ""
 	}
