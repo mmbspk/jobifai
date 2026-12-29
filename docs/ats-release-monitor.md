@@ -20,6 +20,10 @@ length. Omit --ats for the original Q&A report. The monitor opens a read-only
 transaction. A missing table stops the comparison. Require complete windows
 and the same follow-up time for feedback. Record the export cutoff separately.
 
+* Review `unmatched_feedback_count` when `unmatched_feedback` appears. These
+  rows did not match the exact owner, application and saved document versions
+  in either observation window. Check export dates and version links privately.
+  Do not count unmatched rows as negative outcomes or relax ownership checks.
 * Confirmed submissions use all attempts started in the window, including
   retries. Uncertain attempts require investigation before retry. These are
   distinct from applications counted by applied date.
