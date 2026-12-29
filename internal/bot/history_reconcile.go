@@ -37,11 +37,13 @@ function historyRows(scope) {
   const named=controls.map(el=>[names.get(label(el)),el]).filter(([key])=>key);
   if(!named.some(([key])=>key==='School'||key==='Employer'))continue;
   const values={},keys=new Set();
-  let ambiguous=false;
+  // A framework may keep the old controls visible during asynchronous
+  // replacement. Defer through the existing review path until the row settles.
+  let ambiguous=!!group.closest('[aria-busy="true" i],[inert]');
   for(const [key,el] of named){
    // Empty required fields can be filled. A custom rejection or an invalid
    // existing value must survive a rescan even without aria-invalid.
-   if(el.validity?.customError||(read(el)&&el.validity?.valid===false))ambiguous=true;
+   if(el.closest('[aria-busy="true" i],[inert]')||el.validity?.customError||(read(el)&&el.validity?.valid===false))ambiguous=true;
    if(keys.has(key)||el.multiple||read(el).length>250||el.type==='password'||el.type==='hidden'||el.getAttribute('aria-invalid')==='true')ambiguous=true;
    if(el.getAttribute('aria-label')&&names.get(clean(el.getAttribute('aria-label')).toLowerCase().replace(/[ *:]+$/,''))!==key)ambiguous=true;
    keys.add(key);values[key]=read(el);

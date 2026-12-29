@@ -118,6 +118,15 @@ func TestHistoryReconciliationBrowser(t *testing.T) {
 			_, retry := scan()
 			require.Equal(t, ActionFill, retry.Action)
 			require.Equal(t, "Perth", retry.Value)
+			for _, attr := range []string{"aria-busy", "inert"} {
+				page.MustEval(`(attr)=>document.getElementById('loc').closest('fieldset').setAttribute(attr,'true')`, attr)
+				require.ErrorIs(t, fillAdaptiveControl(ctx, page, f, r.Value, p).Err, errAdaptiveQuestionReview)
+				require.Empty(t, page.MustEval(`()=>document.getElementById('loc').value`).String())
+				page.MustEval(`(attr)=>document.getElementById('loc').closest('fieldset').removeAttribute(attr)`, attr)
+				_, ready := scan()
+				require.Equal(t, ActionFill, ready.Action)
+				require.Equal(t, "Perth", ready.Value)
+			}
 		})
 	}
 }
