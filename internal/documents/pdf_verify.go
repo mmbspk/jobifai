@@ -45,7 +45,13 @@ func (r PDFReport) Rejected() bool {
 // readable text, and that the expected lines appear in order. maxBytes <= 0
 // disables the size check. Extraction failure is a warning, not a rejection,
 // because the destination may still accept the file.
-func VerifyPDF(data []byte, expected []string, maxBytes int) (result PDFReport) {
+func VerifyPDF(data []byte, expected []string, maxBytes int) PDFReport {
+	return verifyWithTextLimit(data, expected, maxBytes, 4<<20)
+}
+
+// Bound retained plain text separately from compressed file size. The PDF
+// library still allocates individual pages before returning them.
+func verifyWithTextLimit(data []byte, expected []string, maxBytes, textLimit int) (result PDFReport) {
 	defer func() {
 		if recover() != nil {
 			result = PDFReport{Bytes: len(data), Issues: []PDFIssue{{PDFReject, "unreadable", "invalid PDF structure"}}}
@@ -85,6 +91,10 @@ func VerifyPDF(data []byte, expected []string, maxBytes int) (result PDFReport) 
 		if err != nil {
 			add(PDFWarning, "page_text", fmt.Sprintf("text on page %d could not be extracted", i))
 			continue
+		}
+		if len(t) >= textLimit-text.Len() {
+			add(PDFWarning, "text_limit", "local text extraction limit reached; reading order is unverified")
+			return rep
 		}
 		text.WriteString(t)
 		text.WriteRune('\n')

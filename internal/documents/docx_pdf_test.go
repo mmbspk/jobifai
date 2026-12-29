@@ -154,6 +154,18 @@ func issueCodes(r PDFReport) []string {
 	return out
 }
 
+func TestPDFTextLimitDoesNotReportPartialSuccess(t *testing.T) {
+	data := minimalPDF([]string{"First", "Second"})
+	one := verifyWithTextLimit(minimalPDF([]string{"First"}), nil, 0, 10)
+	assert.True(t, one.Extracted)
+	report := verifyWithTextLimit(data, []string{"First", "Second"}, 0, 10)
+	assert.False(t, report.Extracted)
+	assert.False(t, report.Rejected())
+	assert.Equal(t, []string{"warning:text_limit"}, issueCodes(report))
+	assert.True(t, VerifyPDF(data, nil, 0).Extracted)
+	assert.True(t, verifyWithTextLimit(data, nil, 5, 10).Rejected())
+}
+
 func TestVerifyPDF(t *testing.T) {
 	expected := []string{"Jane Doe", "Registered Nurse", "City Hospital"}
 	ok := VerifyPDF(minimalPDF(expected), expected, 1<<20)
