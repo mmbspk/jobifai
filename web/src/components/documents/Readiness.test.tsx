@@ -46,6 +46,22 @@ it('retries an unavailable check and never implies external verification', async
   expect(await screen.findByText(/Employer autofill is unverified/)).toBeInTheDocument()
 })
 
+it('does not hide replacement findings or claim success on unreadable files', async () => {
+  const user = userEvent.setup()
+  vi.mocked(apiGet).mockResolvedValueOnce(report)
+  const client = panel()
+  await user.tab()
+  await user.keyboard('{Enter}')
+  await user.click(await screen.findByRole('button', { name: 'Dismiss suggestion' }))
+  const key = ['document-readiness', 'owner', 'v1']
+  client.setQueryData(key, { ...report, blocked: false, findings: [{ ...report.findings[0], action: 'Review school dates', record: 'r2' }] })
+  expect(await screen.findByText('Review school dates')).toBeVisible()
+  expect(screen.getByRole('link')).toHaveAttribute('href', '/settings/resume?entry=experience-r2')
+  client.setQueryData(key, { ...report, blocked: false, findings: [] })
+  await waitFor(() => expect(screen.queryByText('Review school dates')).toBeNull())
+  expect(screen.getByRole('heading')).toHaveTextContent('Text unverified')
+})
+
 it('marks cached reports stale after profile updates and clears the notice after rechecking', async () => {
   const user = userEvent.setup()
   vi.mocked(apiGet).mockResolvedValueOnce(report).mockResolvedValueOnce(report)

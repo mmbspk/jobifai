@@ -26,7 +26,7 @@ export function Readiness({ version, label = 'Check readiness' }: { version?: st
 
 function Checks({ version }: { version: string }) {
   const { user } = useAuth()
-  const [hidden, setHidden] = useState<number[]>([])
+  const [hidden, setHidden] = useState<string[]>([])
   const result = useQuery({
     queryKey: ['document-readiness', user?.id, version],
     enabled: !!user, retry: false, staleTime: 60_000, refetchOnWindowFocus: false,
@@ -37,25 +37,27 @@ function Checks({ version }: { version: string }) {
     },
   })
   const r = result.data
+  // A cache refresh can replace or reorder findings without remounting this panel.
+  const keyFor = (f: Finding) => JSON.stringify([user?.id, version, f.group, f.record, f.section, f.source, f.action])
   return <section aria-label="Saved document checks" className="max-w-3xl space-y-3 border-l-2 border-[var(--color-border)] pl-3 text-left text-sm text-[var(--color-text)] [overflow-wrap:anywhere]">
     {result.isFetching ? <p role="status">Checking saved file…</p> : result.isError || !r ?
       <p role="alert">Could not check this version. Refresh Documents or choose another saved PDF.</p> :
       <>
         {result.isStale && <p role="status">This readiness report may be out of date. Recheck before using this version.</p>}
-        <h3 className="font-semibold">Version {r.version_number} · {r.blocked ? 'Upload blocked' : r.findings.length ? 'Review suggested' : 'Local checks passed'}</h3>
+        <h3 className="font-semibold">Version {r.version_number} · {r.blocked ? 'Upload blocked' : !r.readable ? 'Text unverified' : r.findings.length ? 'Review suggested' : 'Local checks passed'}</h3>
         <p className="text-xs text-[var(--color-text-muted)]">PDF · {r.pages} pages · {Math.ceil(r.bytes / 1024)} KB of {r.limit / 1048576} MB local limit · {r.readable ? 'Text extracted' : 'Text unverified'}. Employer autofill is unverified.</p>
         {r.total > 0 && <p>{r.present} of {r.total} role and education fields present</p>}
         {r.profile_state === 'different' && <p>This version differs from your current profile. Check the changes before using it.</p>}
         {r.profile_state === 'unknown' && <p>Current profile comparison unavailable.</p>}
         {Object.entries(groups).map(([group, title]) => {
-          const rows = r.findings.map((f, index) => ({ f, index })).filter(({ f, index }) => f.group === group && (f.blocking || !hidden.includes(index)))
+          const rows = r.findings.map((f, index) => ({ f, index })).filter(({ f }) => f.group === group && (f.blocking || !hidden.includes(keyFor(f))))
           return rows.length > 0 && <div key={group} className="border-t border-[var(--color-border)] pt-2">
             <h4 className="font-medium">{title}</h4>
             {rows.map(({ f, index }) => <div key={index} className="mt-2 text-xs">
               <p className="text-[var(--color-text-muted)]">{f.source}</p>
               <p>{f.action}</p>
               {f.section && <a className="mr-4 inline-flex min-h-11 items-center underline" href={'/settings/resume' + (f.record ? '?entry=' + encodeURIComponent(f.section + '-' + f.record) : '')}>{f.record ? 'Review entry' : 'Review profile'}</a>}
-              {!f.blocking && <button type="button" className="min-h-11 underline" onClick={() => setHidden([...hidden, index])}>Dismiss suggestion</button>}
+              {!f.blocking && <button type="button" className="min-h-11 underline" onClick={() => setHidden(prev => [...prev, keyFor(f)])}>Dismiss suggestion</button>}
             </div>)}
           </div>
         })}
