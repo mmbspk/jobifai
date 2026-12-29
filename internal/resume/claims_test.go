@@ -150,6 +150,22 @@ func TestNarrativeEvidence(t *testing.T) {
 	}
 }
 
+func TestRecheckNursingRegistrationAfterRevocation(t *testing.T) {
+	p := &domain.ResumeProfile{Certifications: []domain.Certification{{Name: "RN"}}}
+	for _, s := range []string{"I am a registered nurse.", "I hold an active RN license.", "I'm an RN."} {
+		p.Certifications[0].Date = "current"
+		assert.NoError(t, BlockingError(LetterFindings(p, s, "")))
+		p.Certifications[0].Date = "revoked"
+		g := p.Clone()
+		g.Summary = s
+		assert.Contains(t, codes(ClaimFindings(p, &g, ""), SeverityBlocking), "unsupported_credential")
+		assert.Contains(t, codes(LetterFindings(p, s, ""), SeverityBlocking), "unsupported_credential")
+	}
+	for _, s := range []string{"My RN supervisor trained me.", "I plan to become a registered nurse."} {
+		assert.NoError(t, BlockingError(LetterFindings(p, s, "")))
+	}
+}
+
 func TestCredentialAndOwnershipBoundaries(t *testing.T) {
 	p := &domain.ResumeProfile{Certifications: []domain.Certification{{Name: "First Aid"}, {Name: "RN", Date: "revoked"}}, ExperienceDetails: []domain.ExperienceDetail{{Position: "Assistant", KeyResponsibilities: []string{"Supported a team led by a physician"}}}}
 	assert.NoError(t, BlockingError(ClaimFindings(p, p, "")))

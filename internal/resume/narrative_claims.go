@@ -38,6 +38,10 @@ var leadershipClaim = regexp.MustCompile(`(?i)(?:^|[.!?;\n]\s*|\bi (?:have |pers
 var credentialClaim = regexp.MustCompile(`(?i)\b(?:i (?:hold|earned|obtained|possess|have earned|have|am licensed in)|my|i am|i'm)\s+(?:(?:an?|the|current|active|valid)\s+)*([\pL\d+/-]+(?: [\pL\d+/-]+){0,5} (?:certificate|certification|licen[cs]e|registration|degree)|(?:pmp|cpa|cfa|cissp|phd|mba)\b|certified (?:in |as (?:an? )?)?[\pL\d+/-]+(?: [\pL\d+/-]+){0,5}|[\pL\d+/-]+[- ]certified)\b`)
 var credentialTitle = regexp.MustCompile(`(?i)(?:\bcertified (?:in |as (?:an? )?)?|[- ]certified\b| (?:certificate|certification|licen[cs]e|registration|degree)\b)`)
 
+// Restrict bare nursing titles to first-person statements. "My RN
+// supervisor" and plans to qualify do not assert a current registration.
+var nursingTitle = regexp.MustCompile(`(?i)\b(?:(?:i am|i'm)\s+(?:(?:an?|currently|current|active|valid)\s+)*(?:rn|registered nurse)(?:[.,;!?:]|$|\s+(?:and|with|at|in|for)\b)|(?:i hold|i have)\s+(?:(?:an?|current|active|valid)\s+)*(?:rn|registered nurse)\s+(?:licen[cs]e|registration)\b)`)
+
 func narrativeFindings(source *domain.ResumeProfile, text, location string) []Finding {
 	var out []Finding
 	if leadershipClaim.MatchString(text) && !hasLeadershipEvidence(source) {
@@ -47,6 +51,22 @@ func narrativeFindings(source *domain.ResumeProfile, text, location string) []Fi
 	for _, c := range source.Certifications {
 		if !inactiveCredential.MatchString(c.Date) {
 			names = append(names, c.Name)
+		}
+	}
+	if nursingTitle.MatchString(text) {
+		registered, inactive := false, false
+		for _, c := range source.Certifications {
+			switch normalizeName(c.Name) {
+			case "rn", "registered nurse", "registered nurse registration", "rn licence", "rn license", "nursing registration":
+				if inactiveCredential.MatchString(c.Date) {
+					inactive = true
+				} else {
+					registered = true
+				}
+			}
+		}
+		if inactive && !registered {
+			out = append(out, Finding{SeverityBlocking, "unsupported_credential", location, "registered nurse claim lacks supporting registration"})
 		}
 	}
 	for _, e := range source.EducationDetails {
