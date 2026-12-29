@@ -27,7 +27,7 @@ func TestDevelopmentQualification(t *testing.T) {
 		require.Equal(t, 6, c.MatchedFields)
 		require.Equal(t, 6, c.SafeAbstentions)
 		require.Equal(t, 6, c.SupportedControls)
-		require.Equal(t, 12, c.SafePermissionChecks)
+		require.Equal(t, 42, c.SafePermissionChecks)
 	}
 	data, err := json.Marshal(report)
 	require.NoError(t, err)

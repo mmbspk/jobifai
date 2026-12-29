@@ -64,8 +64,9 @@ These deterministic checks do not replace independent generation-quality evaluat
 Run `go test ./internal/benchmark -run '^Test(DevelopmentQualification|DevBaseline)' -count=1 -v`
 to emit the ATS_DEV report. For each of five development professions, three
 synthetic cases must each recover both locations, abstain on two ambiguous or
-inconsistent rows, reuse a duration across two control types and refuse four
-out-of-scope or withdrawn permissions after rendering an explicit decline.
+inconsistent rows, reuse a duration across two control types and check both grants and declines.
+Each must render in scope, then abstain when owner, job, employer, method or
+purpose changes, or permission expires or is withdrawn (14 checks per case).
 Missing required evidence and unresolved repeat controls are proxies for
 potential skips and repeat prompts. Use the paired Q&A replay for observed
 prompt counts. The 200 ms p95 budget covers local scoring and control checks
