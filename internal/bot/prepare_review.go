@@ -20,12 +20,37 @@ import (
 // The handler treats this as a no-op rather than a success or failure.
 var ErrPrepareSuperseded = errors.New("prepare: run superseded by a newer preparation")
 
+// LinkedIn may render the dialog shell before its fields and navigation.
+// Wait read-only for a recognizable action. The regular scan still owns
+// identity, field, navigation and final-review checks, including on timeout.
+func (b *Bot) waitForPrepareControls(ctx context.Context, page *rod.Page) error {
+	wait, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		_, _, found, _, err := b.peekEasyApplyPrimary(page.Context(wait))
+		if found || err != nil {
+			return ctx.Err()
+		}
+		select {
+		case <-wait.Done():
+			return ctx.Err()
+		case <-time.After(250 * time.Millisecond):
+		}
+	}
+}
+
 // scanApplyStepsForPrepare fills fields and prepares attachments, but never submits.
 func (b *Bot) scanApplyStepsForPrepare(ctx context.Context, page *rod.Page, lazy *lazyDocGen) error {
 	if lazy == nil {
 		return fmt.Errorf("%w: missing declared job", errLinkedInIdentity)
 	}
 	expectedPath := linkedInJobPath(lazy.job.URL)
+	if err := b.waitForPrepareControls(ctx, page); err != nil {
+		return err
+	}
 	prevStepHash := ""
 	stuckSteps := 0
 	for step := 0; step < maxPrepareApplySteps; step++ {

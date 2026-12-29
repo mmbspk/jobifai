@@ -73,18 +73,25 @@ describe('entry points', () => {
     expect(screen.queryByRole('button', { name: 'View questions' })).not.toBeInTheDocument()
   })
 
-  it('counts waiting and deferred applications and explains paused intake', async () => {
+  it('counts waiting and deferred questions and explains paused intake', async () => {
     summary = { waiting: 1, deferred: 1, intake_paused: true }
     mount(<><ApplicationInputBanner /><ApplicationInputHeaderButton /></>)
-    expect(await screen.findByText('2 applications need your answer')).toBeInTheDocument()
+    expect(await screen.findByText('2 questions need your answer')).toBeInTheDocument()
     expect(screen.getByText(/New applications are paused/)).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Answers needed · 2' })).toBeInTheDocument()
+  })
+
+  it('counts multiple deferred questions without assuming separate applications', async () => {
+    summary = { waiting: 0, deferred: 3, intake_paused: false }
+    mount(<ApplicationInputBanner />)
+    expect(await screen.findByText('3 questions need your answer')).toBeInTheDocument()
+    expect(screen.getByText('Answer the questions before retrying.')).toBeInTheDocument()
   })
 
   it('uses singular copy and says other work continues', async () => {
     summary = { waiting: 1, deferred: 0, intake_paused: false }
     mount(<ApplicationInputBanner />)
-    expect(await screen.findByText('1 application needs your answer')).toBeInTheDocument()
+    expect(await screen.findByText('1 question needs your answer')).toBeInTheDocument()
     expect(screen.getByText('Other applications continue in the meantime.')).toBeInTheDocument()
   })
 })
@@ -199,7 +206,7 @@ describe('ready to retry', () => {
 
   it('does not fetch the list for the link while the banner is showing', async () => {
     mount(<ApplicationInputBanner />)
-    expect(await screen.findByText('2 applications need your answer')).toBeInTheDocument()
+    expect(await screen.findByText('2 questions need your answer')).toBeInTheDocument()
     expect(api.requests).not.toHaveBeenCalled()
   })
 })

@@ -486,13 +486,16 @@ const jsAdaptiveFillControl = `(field, value, checkboxSelection,history) => {` +
    if(group.some((control,index)=>!control||(control.disabled&&(selected.has(index)||control.checked))))return null;
    return group;
   };
-  if(!resolveGroup())return false;
+  // A read-only pass cannot rerender the page. Rebind the whole group
+  // after every mutation, including the last, before trusting its state.
+  let group=resolveGroup();if(!group)return false;
   for(let index=0;index<options.length;index++){
-   const group=resolveGroup();if(!group)return false;
    const control=group[index];
-   if(control.checked!==selected.has(index)){control.click();fire(control);}
+   if(control.checked!==selected.has(index)){
+    control.click();fire(control);
+    group=resolveGroup();if(!group)return false;
+   }
   }
-  const group=resolveGroup();
   return !!group&&group.every((control,index)=>control.checked===selected.has(index)&&control.checkValidity());
  }
  if(field.type==='radio'){

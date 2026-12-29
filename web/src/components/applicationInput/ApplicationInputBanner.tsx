@@ -2,7 +2,7 @@ import { MessageCircleQuestion } from 'lucide-react'
 import { useApplicationInputRequests, useApplicationInputSummary } from '../../hooks/useApplicationInput'
 import { applicationInputStore } from '../../state/applicationInputStore'
 import { Button } from '../Button'
-import { applicationsNeedAnswer } from '../../lib/applicationInput'
+import { questionsNeedAnswer } from '../../lib/applicationInput'
 
 function ReadyToRetryLink() {
   const requests = useApplicationInputRequests(true, false)
@@ -21,12 +21,12 @@ export function ApplicationInputBanner({ hidden = false }: { hidden?: boolean })
   if (total === 0) return isSuccess ? <ReadyToRetryLink /> : null
   const detail = intakePaused
     ? 'New applications are paused until you answer or time runs out. They start again automatically.'
-    : waiting > 0 ? 'Other applications continue in the meantime.' : 'These applications were set aside until you answer.'
+    : waiting > 0 ? 'Other applications continue in the meantime.' : 'Answer the questions before retrying.'
   return <div className="mb-5 flex flex-col gap-3 rounded-lg border border-[var(--color-accent)]/30 bg-[var(--color-accent-soft)] px-4 py-3 text-sm sm:flex-row sm:items-center sm:justify-between">
     <div className="flex min-w-0 items-start gap-2">
       <MessageCircleQuestion size={16} aria-hidden className="mt-0.5 shrink-0 text-[var(--color-accent)]" />
       <div className="min-w-0">
-        <p className="font-medium text-[var(--color-text)]">{applicationsNeedAnswer(total)}</p>
+        <p className="font-medium text-[var(--color-text)]">{questionsNeedAnswer(total)}</p>
         <p className="text-xs text-[var(--color-text-muted)]">{detail}</p>
       </div>
     </div>

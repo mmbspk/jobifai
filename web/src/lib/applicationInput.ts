@@ -66,8 +66,8 @@ export function reuseSummary(item: ApplicationInputRequest, scope: AnswerMeaning
   return 'Jobifai will use this answer only for this question in this application.' + (item.kind === 'permission' ? ' Other employers will still ask you.' : '')
 }
 
-export function applicationsNeedAnswer(n: number) {
-  return `${n} ${n === 1 ? 'application needs' : 'applications need'} your answer`
+export function questionsNeedAnswer(n: number) {
+  return `${n} ${n === 1 ? 'question needs' : 'questions need'} your answer`
 }
 
 export function isWaitingNow(entry: ApplicationInputEntry) {
