@@ -106,13 +106,21 @@ func verifyWithTextLimit(data []byte, expected []string, maxBytes, textLimit int
 	}
 	rep.Extracted = true
 	pos := 0
+	// Limit repeated full-text searches when fields are missing. Retain
+	// the first actionable findings and explicitly mark incomplete checks.
+	misses := 0
 	for _, line := range expected {
+		if misses >= 32 {
+			add(PDFWarning, "comparison_limit", "too many unmatched fields; remaining reading order is unverified")
+			break
+		}
 		want := normalizeSpace(line)
 		if want == "" {
 			continue
 		}
 		i := strings.Index(got[pos:], want)
 		if i < 0 {
+			misses++
 			if strings.Contains(got, want) {
 				add(PDFWarning, "order", fmt.Sprintf("%q appears out of the expected reading order", truncate(line)))
 			} else {

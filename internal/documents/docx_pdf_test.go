@@ -166,6 +166,17 @@ func TestPDFTextLimitDoesNotReportPartialSuccess(t *testing.T) {
 	assert.True(t, verifyWithTextLimit(data, nil, 5, 10).Rejected())
 }
 
+func TestPDFComparisonBudget(t *testing.T) {
+	data := minimalPDF([]string{"Candidate"})
+	fields := strings.Fields(strings.Repeat("missing ", 10000))
+	report := VerifyPDF(data, fields, MaxVerifiedPDFBytes)
+	require.Len(t, report.Issues, 33)
+	assert.Equal(t, "missing_text", report.Issues[0].Code)
+	assert.Equal(t, "comparison_limit", report.Issues[32].Code)
+	assert.False(t, report.Rejected())
+	assert.Len(t, VerifyPDF(data, fields[:32], MaxVerifiedPDFBytes).Issues, 32)
+}
+
 func TestVerifyPDF(t *testing.T) {
 	expected := []string{"Jane Doe", "Registered Nurse", "City Hospital"}
 	ok := VerifyPDF(minimalPDF(expected), expected, 1<<20)

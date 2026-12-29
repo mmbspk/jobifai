@@ -11,7 +11,7 @@ import (
 
 const (
 	// Bump when VerifyPDF behavior or its applicable limits change.
-	pdfVerificationPolicyRevision  = "pdf-verification-v2"
+	pdfVerificationPolicyRevision  = "pdf-verification-v3"
 	pdfVerificationCacheLimit      = 256
 	pdfVerificationCacheableIssues = 128
 )
