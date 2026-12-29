@@ -29,7 +29,7 @@ it('only checks on request, preserves blocking issues and refuses stale response
   expect(await screen.findByText('Replace the file')).toBeInTheDocument()
   expect(screen.getByText(/differs from/)).toBeInTheDocument()
   expect(screen.getByRole('link')).toHaveAttribute('href', '/settings/resume?entry=experience-r1')
-  await user.click(screen.getByRole('button', { name: 'Dismiss suggestion' }))
+  await user.click(screen.getByRole('button', { name: 'Dismiss suggestion for Role 1: Add location' }))
   expect(screen.queryByText('Add location')).not.toBeInTheDocument()
   expect(screen.getByText('Replace the file')).toBeInTheDocument()
   await user.click(screen.getByText('Recheck'))
@@ -52,7 +52,7 @@ it('does not hide replacement findings or claim success on unreadable files', as
   const client = panel()
   await user.tab()
   await user.keyboard('{Enter}')
-  await user.click(await screen.findByRole('button', { name: 'Dismiss suggestion' }))
+  await user.click(await screen.findByRole('button', { name: 'Dismiss suggestion for Role 1: Add location' }))
   const key = ['document-readiness', 'owner', 'v1']
   client.setQueryData(key, { ...report, blocked: false, findings: [{ ...report.findings[0], action: 'Review school dates', record: 'r2' }] })
   expect(await screen.findByText('Review school dates')).toBeVisible()
@@ -60,6 +60,21 @@ it('does not hide replacement findings or claim success on unreadable files', as
   client.setQueryData(key, { ...report, blocked: false, findings: [] })
   await waitFor(() => expect(screen.queryByText('Review school dates')).toBeNull())
   expect(screen.getByRole('heading')).toHaveTextContent('Text unverified')
+})
+
+it('withdraws a passing verdict when profile changes invalidate the report', async () => {
+  const user = userEvent.setup()
+  const clean = { ...report, profile_state: 'same', findings: [], readable: true, blocked: false }
+  vi.mocked(apiGet).mockResolvedValueOnce(clean).mockResolvedValueOnce(clean)
+  const client = panel()
+  await user.click(screen.getByRole('button'))
+  expect(await screen.findByText(/Local checks passed/)).toBeVisible()
+  await client.invalidateQueries({ queryKey: ['document-readiness', 'owner', 'v1'], refetchType: 'none' })
+  expect(await screen.findByText(/Recheck needed/)).toBeVisible()
+  expect(screen.queryByText(/Local checks passed/)).toBeNull()
+  screen.getByRole('button', { name: 'Recheck' }).focus()
+  await user.keyboard('{Enter}')
+  expect(await screen.findByText(/Local checks passed/)).toBeVisible()
 })
 
 it('marks cached reports stale after profile updates and clears the notice after rechecking', async () => {
