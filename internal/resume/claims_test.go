@@ -8,6 +8,50 @@ import (
 	"github.com/user/jobifai/internal/domain"
 )
 
+func TestEmployerPrefixDoesNotPoolNarrativeEvidence(t *testing.T) {
+	p := &domain.ResumeProfile{ExperienceDetails: []domain.ExperienceDetail{
+		{Company: "North", EmploymentPeriod: "2011 - 2014", KeyResponsibilities: []string{"Reduced delays by 45%"}},
+		{Company: "North Clinic", EmploymentPeriod: "2018 - 2020", KeyResponsibilities: []string{"Reduced delays by 12%"}},
+		{Company: "North Clinic", EmploymentPeriod: "2021 - 2023", KeyResponsibilities: []string{"Reduced delays by 19%"}},
+	}}
+	g := p.Clone()
+	g.Summary = "At North Clinic, I reduced delays by 45% in 2011."
+	for _, findings := range [][]Finding{ClaimFindings(p, &g, ""), LetterFindings(p, g.Summary, "")} {
+		assert.Contains(t, codes(findings, SeverityBlocking), "misattributed_metric")
+		assert.Contains(t, codes(findings, SeverityBlocking), "misattributed_date")
+	}
+	assert.NoError(t, BlockingError(LetterFindings(p, "At North Clinic, I reduced delays by 12% in 2018. At North Clinic, I reduced delays by 19% in 2021.", "")))
+}
+
+func TestNamedEmployerClauses(t *testing.T) {
+	p := &domain.ResumeProfile{ExperienceDetails: []domain.ExperienceDetail{
+		{Company: "North", EmploymentPeriod: "2011 - 2014", KeyResponsibilities: []string{"Reduced delays by 45%"}},
+		{Company: "North Clinic", EmploymentPeriod: "2021 - 2023", KeyResponsibilities: []string{"Reduced delays by 19%"}},
+	}}
+	for _, tc := range []struct {
+		text    string
+		swapped bool
+	}{
+		{"At North Clinic, I reduced delays by 45% in 2011 and at North, I reduced delays by 19% in 2021.", true},
+		{"At North Clinic, I reduced delays by 19% in 2021 and at North, I reduced delays by 45% in 2011.", false},
+		{"I reduced delays by 45% in 2011 at North Clinic and by 19% in 2021 at North.", true},
+		{"I reduced delays by 19% in 2021 at North Clinic and by 45% in 2011 at North.", false},
+		{"At North, I reduced delays by 45% in 2011 and I reduced delays by 19% in 2021 at North Clinic.", false},
+		{"At North, I reduced delays by 45% in 2011, while at North Clinic I reduced delays by 19% in 2021.", false},
+	} {
+		g := p.Clone()
+		g.Summary = tc.text
+		for _, fs := range [][]Finding{ClaimFindings(p, &g, ""), LetterFindings(p, tc.text, "")} {
+			if tc.swapped {
+				assert.Contains(t, codes(fs, SeverityBlocking), "misattributed_metric", tc.text)
+				assert.Contains(t, codes(fs, SeverityBlocking), "misattributed_date", tc.text)
+			} else {
+				assert.NoError(t, BlockingError(fs), tc.text)
+			}
+		}
+	}
+}
+
 func claimSource() *domain.ResumeProfile {
 	return &domain.ResumeProfile{
 		Certifications: []domain.Certification{{Name: "Nursing Registration"}},
