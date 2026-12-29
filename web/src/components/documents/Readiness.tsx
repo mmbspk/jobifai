@@ -44,7 +44,7 @@ function Checks({ version }: { version: string }) {
       <p role="alert">Could not check this version. Refresh Documents or choose another saved PDF.</p> :
       <>
         {result.isStale && <p role="status">This readiness report may be out of date. Recheck before using this version.</p>}
-        <h3 className="font-semibold">Version {r.version_number} · {r.blocked ? 'Upload blocked' : !r.readable ? 'Text unverified' : r.findings.length ? 'Review suggested' : 'Local checks passed'}</h3>
+        <h3 className="font-semibold">Version {r.version_number} · {r.blocked ? 'Upload blocked' : result.isStale ? 'Recheck needed' : !r.readable ? 'Text unverified' : r.findings.length ? 'Review suggested' : 'Local checks passed'}</h3>
         <p className="text-xs text-[var(--color-text-muted)]">PDF · {r.pages} pages · {Math.ceil(r.bytes / 1024)} KB of {r.limit / 1048576} MB local limit · {r.readable ? 'Text extracted' : 'Text unverified'}. Employer autofill is unverified.</p>
         {r.total > 0 && <p>{r.present} of {r.total} role and education fields present</p>}
         {r.profile_state === 'different' && <p>This version differs from your current profile. Check the changes before using it.</p>}
@@ -57,7 +57,7 @@ function Checks({ version }: { version: string }) {
               <p className="text-[var(--color-text-muted)]">{f.source}</p>
               <p>{f.action}</p>
               {f.section && <a className="mr-4 inline-flex min-h-11 items-center underline" href={'/settings/resume' + (f.record ? '?entry=' + encodeURIComponent(f.section + '-' + f.record) : '')}>{f.record ? 'Review entry' : 'Review profile'}</a>}
-              {!f.blocking && <button type="button" className="min-h-11 underline" onClick={() => setHidden(prev => [...prev, keyFor(f)])}>Dismiss suggestion</button>}
+              {!f.blocking && <button type="button" aria-label={`Dismiss suggestion for ${f.source}: ${f.action}`} className="min-h-11 underline" onClick={() => setHidden(prev => [...prev, keyFor(f)])}>Dismiss suggestion</button>}
             </div>)}
           </div>
         })}
