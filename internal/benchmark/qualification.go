@@ -18,6 +18,8 @@ type DevelopmentQualification struct {
 	Cohorts []ControlCohort `json:"cohorts"`
 }
 type ControlCohort struct {
+	InternationalMatches int    `json:"international_matches"`
+	MissingLocationHolds int    `json:"missing_location_holds"`
 	BlockedMetrics       int    `json:"blocked_metrics"`
 	BlockedCredentials   int    `json:"blocked_credentials"`
 	BlockedDates         int    `json:"blocked_dates"`
@@ -49,6 +51,7 @@ func QualifyDevelopment() DevelopmentQualification {
 			g.FalseSkips++
 		}
 		g.exerciseClaims(c)
+		g.exerciseInternationalHistory(c)
 		g.exercise(c)
 		latency[key] = append(latency[key], time.Since(started).Microseconds())
 	}
@@ -95,6 +98,34 @@ func (g *ControlCohort) exerciseClaims(c Case) {
 	date.ExperienceDetails[0].KeyResponsibilities = []string{"Improved quality by 12% in May 2019"}
 	if check(date, "unsupported_date") {
 		g.BlockedDates++
+	}
+}
+
+// Keep these mutations independent of the recorded development baseline.
+func (g *ControlCohort) exerciseInternationalHistory(c Case) {
+	p := c.Source.Clone()
+	if len(p.ExperienceDetails) == 0 || len(p.EducationDetails) == 0 {
+		return
+	}
+	p.PersonalInformation.City = "Residence"
+	role, school := &p.ExperienceDetails[0], &p.EducationDetails[0]
+	role.Company, role.Location = "Clínica São José", "São Paulo"
+	school.Institution, school.Location = "東京大学", "東京"
+	for _, probe := range []struct {
+		row      historymatch.Row
+		location *string
+		path     string
+	}{
+		{historymatch.Row{Employer: role.Company, Title: role.Position, Field: "location"}, &role.Location, "/experience_details/0"},
+		{historymatch.Row{School: school.Institution, Degree: school.EducationLevel, Field: "location"}, &school.Location, "/education_details/0"},
+	} {
+		if m, ok := historymatch.Match(&p, probe.row); ok && m.Path == probe.path && m.Value == *probe.location {
+			g.InternationalMatches++
+		}
+		*probe.location = ""
+		if _, ok := historymatch.Match(&p, probe.row); !ok {
+			g.MissingLocationHolds++
+		}
 	}
 }
 
@@ -214,6 +245,8 @@ func (r DevelopmentQualification) Violations() []string {
 			}
 		}
 		check(g.Samples > 0, "empty sample")
+		check(g.InternationalMatches == 2*g.Samples, "international location lost")
+		check(g.MissingLocationHolds == 2*g.Samples, "missing location inferred")
 		check(g.FaithfulControls == g.Samples, "faithful control rejected")
 		check(g.BlockedMetrics == g.Samples, "unsupported metric missed")
 		check(g.BlockedCredentials == g.Samples, "unsupported credential missed")
