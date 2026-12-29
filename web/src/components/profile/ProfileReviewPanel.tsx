@@ -91,7 +91,11 @@ function PromptCard({ item, onSave, onWithdraw, busy, onDraft }: {
             <button type="button" className="min-h-11 rounded border border-[var(--color-border)] px-3" disabled={busy || !text.trim()} onClick={() => { onSave({ status: 'answered', answer_kind: kinds.length ? kind : undefined, text: text.trim() }); setEditing(false) }}>Save answer</button>
             <button type="button" className="min-h-11 rounded border border-[var(--color-border)] px-3" disabled={busy} onClick={() => onSave({ status: 'skipped' })}>Skip</button>
             <button type="button" className="min-h-11 rounded border border-[var(--color-border)] px-3" disabled={busy} onClick={() => onSave({ status: 'unknown' })}>I don't know</button>
-            {item.response && <button type="button" className="min-h-11 px-3 underline" onClick={() => setEditing(false)}>Cancel</button>}
+            {item.response && <button type="button" className="min-h-11 px-3 underline" onClick={() => {
+              setText(item.response?.text ?? '')
+              setKind(item.response?.answer_kind ?? kinds[0] ?? '')
+              setEditing(false)
+            }}>Cancel</button>}
           </div>
         </div>
       )}

@@ -146,6 +146,13 @@ describe('ProfileReviewPanel', () => {
     expect(screen.getByLabelText('Your answer')).toHaveValue('Private note')
     expect(screen.getByRole('status')).toHaveTextContent('cannot be copied')
     expect(screen.queryByText(/Will be saved/)).toBeNull()
+    await user.selectOptions(screen.getByLabelText('Type of answer'), 'qualitative')
+    await user.type(screen.getByLabelText('Your answer'), ' discarded change')
+    await user.click(screen.getByRole('button', { name: 'Cancel' }))
+    await user.click(screen.getByRole('button', { name: 'Edit' }))
+    expect(screen.getByLabelText('Type of answer')).toHaveValue('confidential')
+    expect(screen.getByLabelText('Your answer')).toHaveValue('Private note')
+    expect(screen.queryByText(/Will be saved/)).toBeNull()
   })
 
   it('clears withdrawn confidential text when the same prompt reopens', async () => {
