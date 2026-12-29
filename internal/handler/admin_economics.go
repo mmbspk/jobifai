@@ -346,16 +346,16 @@ func (h *AdminHandlers) EconomicsApplication(w http.ResponseWriter, r *http.Requ
 	// cannot make the returned stage costs disagree with the overall total.
 	rows, err := h.svc.DB.QueryContext(r.Context(), `
 		SELECT kind,stage,COUNT(*),SUM(raw),SUM(loaded),SUM(credits),
-		       SUM(success=0),SUM(cached),SUM(unpriced),SUM(wall)
+		       SUM(success=0),SUM(cached),SUM(unpriced),SUM(wall),SUM(pricing_status IS NOT 'priced')
 		FROM (
 		    SELECT 'ai' kind,task stage,raw_cost_usd_micro raw,loaded_cost_usd_micro loaded,
-		           credits_burned credits,success,cache_read_tokens>0 cached,0 unpriced,0 wall
+		           credits_burned credits,success,cache_read_tokens>0 cached,0 unpriced,0 wall,pricing_status
 		    FROM llm_usage_events WHERE job_id=? AND (?='' OR (user_id=? AND application_id=?))
 		    UNION ALL
 		    SELECT 'resource',COALESCE(NULLIF(work_category,''),resource_type),
 		           raw_cost_usd_micro,loaded_cost_usd_micro,credits_burned,success,0,
 		           resource_type='server_compute' AND pricing_status='unpriced' AND unit='server_wall_ms',
-		           CASE WHEN resource_type='server_compute' AND pricing_status='unpriced' AND unit='server_wall_ms' THEN duration_ms ELSE 0 END
+		           CASE WHEN resource_type='server_compute' AND pricing_status='unpriced' AND unit='server_wall_ms' THEN duration_ms ELSE 0 END,pricing_status
 		    FROM resource_usage_events WHERE job_id=? AND (?='' OR (user_id=? AND application_id=?))
 		) GROUP BY kind,stage ORDER BY kind,stage`, jobID, owner, owner, app, jobID, owner, owner, app)
 	if err != nil {
@@ -374,17 +374,19 @@ func (h *AdminHandlers) EconomicsApplication(w http.ResponseWriter, r *http.Requ
 		CacheReads int64  `json:"cache_reads"`
 		Unpriced   int64  `json:"server_unpriced_events"`
 		Wall       int64  `json:"server_unpriced_ms"`
+		Incomplete int64  `json:"incompletely_priced_events"`
 	}
 	stages := []stageCost{}
-	var raw, loaded, credits, calls int64
+	var raw, loaded, credits, calls, incomplete int64
 	var resourceRaw, resourceLoaded, resourceCredits, resourceEvents, serverUnpricedEvents, serverUnpricedMS int64
 	for rows.Next() {
 		var s stageCost
-		if err := rows.Scan(&s.Kind, &s.Stage, &s.Events, &s.Raw, &s.Loaded, &s.Credits, &s.Failures, &s.CacheReads, &s.Unpriced, &s.Wall); err != nil {
+		if err := rows.Scan(&s.Kind, &s.Stage, &s.Events, &s.Raw, &s.Loaded, &s.Credits, &s.Failures, &s.CacheReads, &s.Unpriced, &s.Wall, &s.Incomplete); err != nil {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"message": "invalid economics row"})
 			return
 		}
 		stages = append(stages, s)
+		incomplete += s.Incomplete
 		if s.Kind == "ai" {
 			raw += s.Raw
 			loaded += s.Loaded
@@ -406,7 +408,9 @@ func (h *AdminHandlers) EconomicsApplication(w http.ResponseWriter, r *http.Requ
 
 	report := map[string]any{
 		"job_id": jobID, "calls": calls, "stages": stages,
-		"raw_cost_usd_micro": raw, "loaded_cost_usd_micro": loaded, "credits_burned": credits,
+		"incompletely_priced_events": incomplete,
+		"pricing_complete":           calls+resourceEvents > 0 && incomplete == 0,
+		"raw_cost_usd_micro":         raw, "loaded_cost_usd_micro": loaded, "credits_burned": credits,
 		"resource_events":             resourceEvents,
 		"resource_raw_cost_usd_micro": resourceRaw, "resource_loaded_cost_usd_micro": resourceLoaded,
 		"resource_credits_burned": resourceCredits,
