@@ -414,6 +414,12 @@ func TestEconomicsApplicationScopedStages(t *testing.T) {
 		require.NotContains(t, base, "server_work_scenario_cost_usd_micro")
 		scenario := read("&server_usd_per_hour=1")
 		require.Equal(t, tc.estimate, scenario["server_work_scenario_cost_usd_micro"])
+		require.Equal(t, false, scenario["pricing_complete"])
+		if tc.app == "app" {
+			require.GreaterOrEqual(t, scenario["incompletely_priced_events"].(float64), 2.0)
+		} else {
+			require.Equal(t, 0.0, scenario["incompletely_priced_events"])
+		}
 		require.Equal(t, tc.raw, scenario["total_raw_cost_usd_micro"])
 		require.Equal(t, tc.credits, scenario["total_credits_burned"])
 		require.Equal(t, base, read(""))
