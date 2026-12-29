@@ -7,6 +7,25 @@ import (
 	"testing"
 )
 
+func TestScoringCapPreservesConflictingCredentialUncertainty(t *testing.T) {
+	t.Setenv(legacyScoringEnv, "")
+	for _, reverse := range []bool{false, true} {
+		p := domain.ResumeProfile{}
+		for i := 0; i <= scoringMaxCredentials; i++ {
+			c := domain.Certification{Name: "RN"}
+			if (i == scoringMaxCredentials) != reverse {
+				c.Date = "revoked"
+			}
+			p.Certifications = append(p.Certifications, c)
+		}
+		trimmed := ForScoringJob(&p, "RN required")
+		require.NotEqual(t, "unknown", matchRequirements(trimmed, "RN required")[0].Status)
+		checks := scoringContext(trimmed, &p, "RN required")
+		require.Contains(t, checks, `"status":"unknown"`)
+		require.NotContains(t, checks, "/certifications/")
+	}
+}
+
 func TestUnlabelledCredentialRequirement(t *testing.T) {
 	p := domain.ResumeProfile{Skills: []string{"RN"}, Certifications: []domain.Certification{{Name: "RN", Date: "revoked"}}}
 	for _, job := range []string{"RN required", "Mandatory: RN", "Required licence: RN"} {
