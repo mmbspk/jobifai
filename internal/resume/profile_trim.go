@@ -54,7 +54,19 @@ func ForCoverLetterJob(p *domain.ResumeProfile, jobDesc string) domain.ResumePro
 	}
 	out := ForScoringJob(p, jobDesc)
 	out.PersonalInformation = p.PersonalInformation
-	out.Projects, out.Publications, out.Languages = nil, nil, nil
+	// Preserve the scoring projection's bounded matching research and
+	// portfolio evidence. Avoid unrelated language and no-job defaults.
+	job := terms(jobDesc)
+	if len(job) == 0 {
+		out.Projects, out.Publications = nil, nil
+	}
+	languages := out.Languages
+	out.Languages = nil
+	for _, l := range languages {
+		if overlap(job, l.Language) > 0 {
+			out.Languages = append(out.Languages, l)
+		}
+	}
 	clearRecordIDs(&out)
 	return out
 }

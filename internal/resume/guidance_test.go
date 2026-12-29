@@ -121,6 +121,27 @@ func TestGuidanceDoesNotMisreadOrdinaryWords(t *testing.T) {
 	assert.Equal(t, FocusGeneral, GuidanceFor(&p, "").Focus)
 }
 
+func TestCoverLetterRelevantEvidence(t *testing.T) {
+	t.Setenv(legacyScoringEnv, "")
+	p := domain.ResumeProfile{
+		Languages:    []domain.Language{{Language: "French"}, {Language: "Swedish"}},
+		Projects:     []domain.Project{{Name: "Literacy outreach", Description: "private project details"}, {Name: "Unrelated"}},
+		Publications: []domain.Publication{{Title: "Literacy outcomes"}, {Title: "Botany"}},
+	}
+	msg, err := BuildCoverLetterPrompt(&p, "French literacy teacher")
+	require.NoError(t, err)
+	for _, term := range []string{"French", "Literacy outreach", "Literacy outcomes"} {
+		require.Contains(t, msg, term)
+	}
+	for _, term := range []string{"Swedish", "Botany", "Unrelated", "private project details"} {
+		require.NotContains(t, msg, term)
+	}
+	require.Len(t, ForCoverLetterJob(&p, "French literacy teacher").Languages, 1)
+	require.Empty(t, ForCoverLetterJob(&p, "").Projects)
+	t.Setenv(legacyScoringEnv, "legacy")
+	require.Empty(t, ForCoverLetterJob(&p, "French literacy teacher").Projects)
+}
+
 func TestCoverLetterKeepsCredentialsAndRelevantOlderRole(t *testing.T) {
 	fixedNow(t)
 	p := domain.ResumeProfile{
