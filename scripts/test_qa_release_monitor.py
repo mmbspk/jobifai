@@ -68,6 +68,11 @@ class MonitorTest(unittest.TestCase):
             def read(rows):
                 return compare(path, date(2026, 1, 2), 1, ats=True, feedback=rows)
             result = read([row, dict(row, user_id="other", application_id="c")])
+            self.assertEqual(result["unmatched_feedback_count"], 1)
+            self.assertIn("unmatched_feedback", result["rollout_alerts"])
+            matched = read([row])
+            self.assertEqual(matched["unmatched_feedback_count"], 0)
+            self.assertNotIn("unmatched_feedback", matched["rollout_alerts"])
             self.assertIsNone(result["before"]["ats"]["priced_micro_usd_per_confirmation"])
             after = result["after"]["ats"]
             self.assertEqual((after["attempts"], after["confirmed"], after["uncertain_attempts"]), (2, 1, 1))

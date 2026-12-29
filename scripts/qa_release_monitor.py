@@ -52,7 +52,7 @@ def window(db, start, end):
                 meaning_rejections=rejections)
 
 
-def ats_window(db, start, end, feedback):
+def ats_window(db, start, end, feedback, *, unmatched=None):
     bounds = (start.isoformat(), end.isoformat())
     attempts, confirmed, unknown = db.execute("""
         SELECT count(*), count(*) FILTER (WHERE outcome='submitted_confirmed'),
@@ -77,7 +77,10 @@ def ats_window(db, start, end, feedback):
         if not (resume or letter):
             continue
         linked += 1
-        row = feedback.get((owner, app, resume, letter), {})
+        scope = (owner, app, resume, letter)
+        if unmatched is not None:
+            unmatched.discard(scope)
+        row = feedback.get(scope, {})
         for key, counts in outcomes.items():
             if row.get(key) is not None:
                 counts["known"] += 1
@@ -209,12 +212,17 @@ def compare(snapshot, rollout, days, *, ats=False, feedback=(), forecasts=()):
                   "after": window(db, rollout, rollout + span)}
         if ats:
             index = feedback_index(feedback)
+            unmatched = set(index)
             for part in result.values():
                 part["ats"] = ats_window(db, date.fromisoformat(part["start"]),
-                                         date.fromisoformat(part["end_exclusive"]), index)
+                                         date.fromisoformat(part["end_exclusive"]), index,
+                                         unmatched=unmatched)
             after = result["after"]["ats"]
             after["forecast_comparison"] = reconcile(after["costs"], forecasts)
             result["rollout_alerts"] = rollout_alerts(result["before"], result["after"])
+            result["unmatched_feedback_count"] = len(unmatched)
+            if unmatched:
+                result["rollout_alerts"].append("unmatched_feedback")
         return result
 
 
